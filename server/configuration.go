@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pkg/errors"
 )
 
@@ -62,6 +63,8 @@ type configuration struct {
 	GoogleGroupsSyncAlternateDomain           string
 	GoogleGroupsSyncAdminUsers                []string
 	GoogleGroupsUsergroupSyncs                []googleUsergroupSync
+	GoogleGroupsUsergroupSyncReportOnly       bool
+	GoogleGroupsUsergroupSyncReportChannelID  string
 	GoogleGroupsSyncMode                      string
 	GoogleGroupsSyncDelaySeconds              int
 	GoogleGroupChannelTeamAdminThreshold      int
@@ -146,6 +149,7 @@ func (p *Plugin) setConfiguration(configuration *configuration) {
 		panic("setConfiguration called with the existing configuration")
 	}
 
+	oldConfiguration := p.configuration
 	p.configuration = configuration
 	if p.googleSyncWake != nil {
 		select {
@@ -153,6 +157,26 @@ func (p *Plugin) setConfiguration(configuration *configuration) {
 		default:
 		}
 	}
+	if p.googleUsergroupSyncWake != nil && !sameGoogleUsergroupSyncSettings(oldConfiguration, configuration) {
+		select {
+		case p.googleUsergroupSyncWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func sameGoogleUsergroupSyncSettings(a, b *configuration) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.GoogleGroupsSyncServiceAccountKey == b.GoogleGroupsSyncServiceAccountKey &&
+		a.GoogleGroupsSyncAdminEmail == b.GoogleGroupsSyncAdminEmail &&
+		a.GoogleGroupsSyncFallbackEmail == b.GoogleGroupsSyncFallbackEmail &&
+		a.GoogleGroupsSyncDomain == b.GoogleGroupsSyncDomain &&
+		a.GoogleGroupsSyncAlternateDomain == b.GoogleGroupsSyncAlternateDomain &&
+		a.GoogleGroupsUsergroupSyncReportOnly == b.GoogleGroupsUsergroupSyncReportOnly &&
+		a.GoogleGroupsUsergroupSyncReportChannelID == b.GoogleGroupsUsergroupSyncReportChannelID &&
+		reflect.DeepEqual(a.GoogleGroupsUsergroupSyncs, b.GoogleGroupsUsergroupSyncs)
 }
 
 func (p *Plugin) wakeGoogleGroupSync() {
@@ -187,6 +211,9 @@ func (p *Plugin) OnConfigurationChange() error {
 	}
 	if err := validateGoogleUsergroupSyncs(configuration.GoogleGroupsUsergroupSyncs); err != nil {
 		return errors.Wrap(err, "invalid Google usergroup sync configuration")
+	}
+	if configuration.GoogleGroupsUsergroupSyncReportOnly && !model.IsValidId(configuration.GoogleGroupsUsergroupSyncReportChannelID) {
+		return errors.New("Google usergroup sync report channel must be a valid channel ID")
 	}
 	if configuration.GoogleGroupsSyncMode != "hourly" && configuration.GoogleGroupsSyncMode != "continuous" {
 		return errors.New("Google Groups Sync mode must be hourly or continuous")

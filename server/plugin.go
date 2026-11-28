@@ -23,9 +23,10 @@ type Plugin struct {
 	pluginBot     model.Bot
 	translatorBot model.Bot
 
-	categoryCancel context.CancelFunc
-	categoryDone   chan struct{}
-	googleSyncWake chan struct{}
+	categoryCancel          context.CancelFunc
+	categoryDone            chan struct{}
+	googleSyncWake          chan struct{}
+	googleUsergroupSyncWake chan struct{}
 
 	statsLock  sync.Mutex
 	statsStore *pluginapi.Client

@@ -480,7 +480,7 @@
                         "key": "GoogleGroupsSyncMode",
                         "display_name": "Google Groups Sync: team and channel sync mode",
                         "type": "radio",
-                        "help_text": "Hourly syncs run at the 23rd minute. Continuous syncs cycle through team and channel syncs with a delay between operations. Usergroup syncs remain hourly.",
+                        "help_text": "Hourly syncs run at the 23rd minute. Continuous syncs cycle through team and channel syncs with a delay between operations. Usergroup syncs run daily at 17:23 Stockholm time.",
                         "options": [
                             {"display_name": "Hourly", "value": "hourly"},
                             {"display_name": "Continuous", "value": "continuous"}
@@ -498,8 +498,22 @@
                         "key": "GoogleGroupsUsergroupSyncs",
                         "display_name": "Google Groups Sync: usergroups",
                         "type": "custom",
-                        "help_text": "Sync usergroups hourly using the admin account. Members not in the Google group and excluded users are removed. Syncs do not expire.",
+                        "help_text": "Sync usergroups daily at 17:23 Stockholm time, on startup, and when usergroup sync settings change, using the admin account. Members not in the Google group and excluded users are removed unless report-only mode is enabled. Syncs do not expire.",
                         "default": []
+                    },
+                    {
+                        "key": "GoogleGroupsUsergroupSyncReportOnly",
+                        "display_name": "Google Groups Sync: report usergroup changes instead",
+                        "type": "bool",
+                        "help_text": "Report required usergroup membership changes instead of applying them.",
+                        "default": false
+                    },
+                    {
+                        "key": "GoogleGroupsUsergroupSyncReportChannelID",
+                        "display_name": "Google Groups Sync: usergroup report channel ID",
+                        "type": "text",
+                        "help_text": "Channel ID for the usergroup changes report; required in report-only mode.",
+                        "default": ""
                     },
                     {
                         "key": "GoogleGroupsSyncOverview",

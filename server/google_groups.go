@@ -2352,7 +2352,6 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 
 	config := p.getConfiguration()
 	if !continuous {
-		_ = p.runGoogleUsergroupSyncs(ctx)
 		if p.getConfiguration().GoogleGroupsSyncMode == "continuous" {
 			return 0
 		}

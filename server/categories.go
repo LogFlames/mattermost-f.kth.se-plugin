@@ -152,21 +152,33 @@ func (p *Plugin) startCategoryWorker() error {
 	if err != nil {
 		return err
 	}
+	location, err := time.LoadLocation("Europe/Stockholm")
+	if err != nil {
+		return fmt.Errorf("load usergroup sync time zone: %w", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p.categoryCancel = cancel
 	p.categoryDone = make(chan struct{})
 	p.configurationLock.Lock()
 	p.googleSyncWake = make(chan struct{}, 1)
 	wake := p.googleSyncWake
+	p.googleUsergroupSyncWake = make(chan struct{}, 1)
+	usergroupWake := p.googleUsergroupSyncWake
 	p.configurationLock.Unlock()
 	go func() {
 		googleDone := make(chan struct{})
+		usergroupDone := make(chan struct{})
 		go func() {
 			defer close(googleDone)
 			p.runContinuousGoogleGroupSyncs(ctx, wake)
 		}()
+		go func() {
+			defer close(usergroupDone)
+			p.runGoogleUsergroupSyncWorker(ctx, usergroupWake, location, nextGoogleUsergroupSyncRun(time.Now(), location))
+		}()
 		defer close(p.categoryDone)
 		defer func() { <-googleDone }()
+		defer func() { <-usergroupDone }()
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		nextGoogleGroupSync := nextGoogleGroupSyncRun(time.Now())

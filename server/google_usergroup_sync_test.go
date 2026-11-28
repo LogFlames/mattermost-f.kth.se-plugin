@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 )
@@ -22,13 +23,149 @@ type usergroupSyncTestAPI struct {
 	lookupFail bool
 	listFail   bool
 	addFail    bool
+	posts      map[string]*model.Post
+	creates    int
+	updates    int
+	postFail   bool
+}
+
+type usergroupWorkerTestAPI struct {
+	*usergroupSyncTestAPI
+	attempts chan struct{}
+}
+
+type usergroupReportWorkerTestAPI struct {
+	*categoryTestAPI
+	reports chan struct{}
+}
+
+func (a *usergroupReportWorkerTestAPI) KVGet(key string) ([]byte, *model.AppError) {
+	if strings.HasPrefix(key, usergroupReportKeyPrefix) {
+		a.reports <- struct{}{}
+	}
+	return a.categoryTestAPI.KVGet(key)
+}
+
+func (a *usergroupWorkerTestAPI) GetGroupByName(string) (*model.Group, *model.AppError) {
+	a.attempts <- struct{}{}
+	return nil, testAppError(http.StatusInternalServerError)
+}
+
+func TestGoogleUsergroupDailySchedule(t *testing.T) {
+	location, err := time.LoadLocation("Europe/Stockholm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		want time.Time
+	}{
+		{"before", time.Date(2026, 1, 2, 16, 22, 59, 0, time.UTC), time.Date(2026, 1, 2, 16, 23, 0, 0, time.UTC)},
+		{"at deadline", time.Date(2026, 1, 2, 16, 23, 0, 0, time.UTC), time.Date(2026, 1, 3, 16, 23, 0, 0, time.UTC)},
+		{"spring DST", time.Date(2026, 3, 28, 16, 23, 0, 0, time.UTC), time.Date(2026, 3, 29, 15, 23, 0, 0, time.UTC)},
+		{"autumn DST", time.Date(2026, 10, 24, 15, 23, 0, 0, time.UTC), time.Date(2026, 10, 25, 16, 23, 0, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextGoogleUsergroupSyncRun(tc.now, location); !got.Equal(tc.want) {
+				t.Fatalf("next run = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGoogleUsergroupWorkerStartupAndConfiguration(t *testing.T) {
+	location, err := time.LoadLocation("Europe/Stockholm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &usergroupWorkerTestAPI{
+		usergroupSyncTestAPI: &usergroupSyncTestAPI{googleGroupSyncTestAPI: &googleGroupSyncTestAPI{
+			categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
+		}},
+		attempts: make(chan struct{}, 2),
+	}
+	config := &configuration{
+		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncAdminEmail: "admin@fysiksektionen.se",
+		GoogleGroupsUsergroupSyncs: []googleUsergroupSync{{Usergroup: "@target", GroupEmail: "team@fysiksektionen.se"}},
+	}
+	p := &Plugin{configuration: config, googleUsergroupSyncWake: make(chan struct{}, 1)}
+	p.SetAPI(api)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.runGoogleUsergroupSyncWorker(ctx, p.googleUsergroupSyncWake, location, nextGoogleUsergroupSyncRun(time.Now(), location))
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	waitAttempt := func() {
+		t.Helper()
+		select {
+		case <-api.attempts:
+		case <-time.After(3 * time.Second):
+			t.Fatal("worker did not attempt usergroup sync")
+		}
+	}
+	waitAttempt()
+	unrelated := config.Clone()
+	unrelated.DebugLogging = true
+	p.setConfiguration(unrelated)
+	select {
+	case <-api.attempts:
+		t.Fatal("unrelated configuration change triggered usergroup sync")
+	case <-time.After(150 * time.Millisecond):
+	}
+	changed := unrelated.Clone()
+	changed.GoogleGroupsSyncAdminEmail = "other@fysiksektionen.se"
+	p.setConfiguration(changed)
+	waitAttempt()
+}
+
+func TestGoogleUsergroupWorkerRunsDailyDeadline(t *testing.T) {
+	location, err := time.LoadLocation("Europe/Stockholm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &usergroupReportWorkerTestAPI{
+		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
+		reports:         make(chan struct{}, 2),
+	}
+	config := &configuration{GoogleGroupsUsergroupSyncReportOnly: true, GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
+	p := &Plugin{configuration: config}
+	p.SetAPI(api)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	deadline := time.Now().In(location).Add(250 * time.Millisecond)
+	go func() {
+		defer close(done)
+		p.runGoogleUsergroupSyncWorker(ctx, make(chan struct{}), location, deadline)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-api.reports:
+		case <-time.After(3 * time.Second):
+			t.Fatal("startup or daily sync did not run")
+		}
+	}
+	cancel()
+	<-done
+	if got := string(api.kv[usergroupDailySyncDateKey]); got != deadline.Format("2006-01-02") {
+		t.Fatalf("daily date = %q", got)
+	}
 }
 
 func (a *usergroupSyncTestAPI) GetGroupByName(name string) (*model.Group, *model.AppError) {
-	if name != "target" {
+	if name != "target" && name != "target2" {
 		return nil, testAppError(http.StatusNotFound)
 	}
-	return &model.Group{Id: "group"}, nil
+	return &model.Group{Id: name}, nil
 }
 
 func (a *usergroupSyncTestAPI) GetUserByEmail(email string) (*model.User, *model.AppError) {
@@ -66,6 +203,74 @@ func (a *usergroupSyncTestAPI) DeleteGroupMember(_, userID string) (*model.Group
 	return &model.GroupMember{}, nil
 }
 
+func (a *usergroupSyncTestAPI) GetPost(id string) (*model.Post, *model.AppError) {
+	if a.postFail {
+		return nil, testAppError(http.StatusInternalServerError)
+	}
+	post := a.posts[id]
+	if post == nil || post.DeleteAt != 0 {
+		return nil, testAppError(http.StatusNotFound)
+	}
+	copy := *post
+	return &copy, nil
+}
+
+func (a *usergroupSyncTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
+	if a.postFail {
+		return nil, testAppError(http.StatusInternalServerError)
+	}
+	a.creates++
+	copy := *post
+	copy.Id = fmt.Sprintf("post-%d", a.creates)
+	a.posts[copy.Id] = &copy
+	return &copy, nil
+}
+
+func (a *usergroupSyncTestAPI) UpdatePost(post *model.Post) (*model.Post, *model.AppError) {
+	if a.postFail {
+		return nil, testAppError(http.StatusInternalServerError)
+	}
+	a.updates++
+	copy := *post
+	a.posts[post.Id] = &copy
+	return &copy, nil
+}
+
+func (a *usergroupSyncTestAPI) DeletePost(id string) *model.AppError {
+	delete(a.posts, id)
+	return nil
+}
+
+func TestGoogleUsergroupReportConfiguration(t *testing.T) {
+	p, api := newDefaultChannelTestPlugin(t)
+	api.settings["GoogleGroupsUsergroupSyncReportOnly"] = true
+	if err := p.OnConfigurationChange(); err == nil {
+		t.Fatal("accepted missing report channel")
+	}
+	api.settings["GoogleGroupsUsergroupSyncReportChannelID"] = model.NewId()
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGoogleUsergroupReportSaveFailure(t *testing.T) {
+	api := &usergroupSyncTestAPI{
+		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}, failSave: true}},
+		posts:                  map[string]*model.Post{},
+	}
+	config := &configuration{GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
+	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
+	p.SetAPI(api)
+	changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "user", Username: "user"}}}}
+	if err := p.updateUsergroupReport(context.Background(), config, changes); err == nil || len(api.posts) != 0 {
+		t.Fatalf("unsaved report was not removed: err=%v posts=%v", err, api.posts)
+	}
+	api.failSave = false
+	if err := p.updateUsergroupReport(context.Background(), config, changes); err != nil || len(api.posts) != 1 {
+		t.Fatalf("retry failed: err=%v posts=%v", err, api.posts)
+	}
+}
+
 func TestValidateGoogleUsergroupSyncs(t *testing.T) {
 	valid := googleUsergroupSync{Usergroup: "@target", GroupEmail: "group@fysiksektionen.se", ExcludedUsers: []string{model.NewId()}}
 	for _, tc := range []struct {
@@ -85,6 +290,100 @@ func TestValidateGoogleUsergroupSyncs(t *testing.T) {
 				t.Fatalf("validation error = %v", err)
 			}
 		})
+	}
+}
+
+func TestGoogleUsergroupReport(t *testing.T) {
+	googleFailure := false
+	key := setupGoogleTestTransport(t, func(request *http.Request) (int, string) {
+		switch {
+		case request.URL.Host == "oauth2.googleapis.com":
+			return http.StatusOK, `{"access_token":"token"}`
+		case request.URL.Path == "/admin/directory/v1/groups/team@fysiksektionen.se":
+			return http.StatusOK, `{"id":"google","email":"team@fysiksektionen.se"}`
+		case request.URL.Path == "/admin/directory/v1/groups/google/members":
+			if googleFailure {
+				return http.StatusForbidden, `{}`
+			}
+			return http.StatusOK, `{"members":[{"email":"z@fysiksektionen.se","type":"USER"},{"email":"a@fysiksektionen.se","type":"USER"}]}`
+		default:
+			t.Fatalf("unexpected request %s", request.URL)
+			return http.StatusNotFound, `{}`
+		}
+	})
+	channelID := model.NewId()
+	config := &configuration{
+		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncAdminEmail: "admin@fysiksektionen.se",
+		GoogleGroupsSyncServiceAccountKey: key, GoogleGroupsUsergroupSyncReportOnly: true,
+		GoogleGroupsUsergroupSyncReportChannelID: channelID,
+		GoogleGroupsUsergroupSyncs: []googleUsergroupSync{
+			{Usergroup: "@target2", GroupEmail: "team@fysiksektionen.se"},
+			{Usergroup: "@target", GroupEmail: "team@fysiksektionen.se"},
+		},
+	}
+	api := &usergroupSyncTestAPI{
+		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}, systemAdmins: map[string]bool{"system": true}, users: map[string]*model.User{
+			"z@fysiksektionen.se": {Id: "z", Username: "z"},
+			"a@fysiksektionen.se": {Id: "a", Username: "a"},
+		}},
+		members: []*model.User{{Id: "old", Username: "old"}},
+		posts:   map[string]*model.Post{},
+	}
+	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
+	p.SetAPI(api)
+	run := func() error { return p.runGoogleUsergroupSyncs(context.Background()) }
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	want := "@channel 2 User Groups need updating. They can be updated on desktop in :mamo_products_button: => User Groups.\n\nThe required operations are:\n```\n@target\n- Add: @a, @z\n- Remove: @old\n\n@target2\n- Add: @a, @z\n- Remove: @old\n```"
+	post := api.posts["post-1"]
+	if post == nil || post.ChannelId != channelID || post.UserId != "bot" || post.Message != want || len(api.added)+len(api.removed) != 0 {
+		t.Fatalf("unexpected report: %+v, added=%v removed=%v", post, api.added, api.removed)
+	}
+	if err := run(); err != nil || api.creates != 1 || api.updates != 0 {
+		t.Fatalf("unchanged report: err=%v creates=%d updates=%d", err, api.creates, api.updates)
+	}
+	api.members = []*model.User{{Id: "a", Username: "a"}, {Id: "old", Username: "old"}}
+	r := httptest.NewRequest(http.MethodPost, "/google-groups/usergroup-syncs/run", nil)
+	r.Header.Set("Mattermost-User-Id", "system")
+	w := httptest.NewRecorder()
+	p.ServeHTTP(nil, w, r)
+	if w.Code != http.StatusOK || api.updates != 1 || !strings.Contains(api.posts["post-1"].Message, "- Add: @z\n- Remove: @old") || len(api.added)+len(api.removed) != 0 {
+		t.Fatalf("manual report update: status=%d body=%s post=%+v", w.Code, w.Body, api.posts["post-1"])
+	}
+	googleFailure = true
+	if err := run(); err == nil || api.updates != 1 {
+		t.Fatalf("failed sync changed report: err=%v updates=%d", err, api.updates)
+	}
+	googleFailure = false
+	api.members = []*model.User{{Id: "a", Username: "a"}, {Id: "z", Username: "z"}}
+	if err := run(); err != nil || api.updates != 2 || api.posts["post-1"].Message != "No User Groups need updating." {
+		t.Fatalf("cleared report: err=%v post=%+v updates=%d", err, api.posts["post-1"], api.updates)
+	}
+	if err := run(); err != nil || api.updates != 2 {
+		t.Fatalf("unchanged clear report: err=%v updates=%d", err, api.updates)
+	}
+	api.members = nil
+	api.posts["post-1"].DeleteAt = 1
+	if err := run(); err != nil || api.creates != 2 || api.posts["post-2"] == nil {
+		t.Fatalf("deleted report not recreated: err=%v creates=%d", err, api.creates)
+	}
+	api.postFail = true
+	if err := run(); err == nil {
+		t.Fatal("expected error reading report")
+	}
+	api.postFail = false
+	emptyConfig := config.Clone()
+	emptyConfig.GoogleGroupsUsergroupSyncs = nil
+	p.setConfiguration(emptyConfig)
+	if err := run(); err != nil || api.posts["post-2"].Message != "No User Groups need updating." {
+		t.Fatalf("empty configuration did not clear report: err=%v post=%+v", err, api.posts["post-2"])
+	}
+	otherConfig := emptyConfig.Clone()
+	otherConfig.GoogleGroupsUsergroupSyncReportChannelID = model.NewId()
+	p.setConfiguration(otherConfig)
+	if err := run(); err != nil || api.creates != 2 {
+		t.Fatalf("empty report was created: err=%v creates=%d", err, api.creates)
 	}
 }
 
@@ -153,6 +452,9 @@ func TestGoogleUsergroupSync(t *testing.T) {
 				if err == nil || len(api.removed) != 0 {
 					t.Fatalf("failure %s: error=%v, removals=%v", failure, err, api.removed)
 				}
+				if err := p.runLockedGoogleUsergroupSyncs(context.Background(), "2026-11-28", false); err == nil || len(api.kv[usergroupDailySyncDateKey]) != 0 {
+					t.Fatalf("failed daily sync was marked complete: error=%v date=%q", err, api.kv[usergroupDailySyncDateKey])
+				}
 				return
 			}
 			if err != nil || !reflect.DeepEqual(api.added, []string{"add"}) || len(api.removed) != 201 {
@@ -185,13 +487,36 @@ func TestGoogleUsergroupSync(t *testing.T) {
 			}
 			api.added = nil
 			api.removed = nil
+			hourlyConfig := config.Clone()
+			hourlyConfig.GoogleGroupsSyncMode = "hourly"
+			p.setConfiguration(hourlyConfig)
+			p.runGoogleGroupSyncJobs(context.Background())
+			if len(api.added) != 0 || len(api.removed) != 0 {
+				t.Fatalf("hourly worker ran usergroup sync: added=%v removed=%d", api.added, len(api.removed))
+			}
 			continuousConfig := config.Clone()
 			continuousConfig.GoogleGroupsSyncMode = "continuous"
 			continuousConfig.GoogleGroupsSyncDelaySeconds = 10
 			p.setConfiguration(continuousConfig)
 			p.runGoogleGroupSyncJobs(context.Background())
-			if !reflect.DeepEqual(api.added, []string{"add"}) || len(api.removed) != 201 {
-				t.Fatalf("hourly usergroup sync in continuous mode: added=%v removed=%d", api.added, len(api.removed))
+			if len(api.added) != 0 || len(api.removed) != 0 {
+				t.Fatalf("hourly worker ran usergroup sync: added=%v removed=%d", api.added, len(api.removed))
+			}
+			other := &Plugin{configuration: continuousConfig}
+			other.SetAPI(api)
+			if err := other.runLockedGoogleUsergroupSyncs(context.Background(), "2026-11-28", false); err != nil ||
+				!reflect.DeepEqual(api.added, []string{"add"}) || len(api.removed) != 201 {
+				t.Fatalf("daily sync: error=%v added=%v removed=%d", err, api.added, len(api.removed))
+			}
+			api.added = nil
+			api.removed = nil
+			if err := p.runLockedGoogleUsergroupSyncs(context.Background(), "2026-11-28", false); err != nil ||
+				len(api.added) != 0 || len(api.removed) != 0 {
+				t.Fatalf("duplicate daily sync: error=%v added=%v removed=%d", err, api.added, len(api.removed))
+			}
+			if err := p.runLockedGoogleUsergroupSyncs(context.Background(), "2026-11-28", true); err != nil ||
+				!reflect.DeepEqual(api.added, []string{"add"}) {
+				t.Fatalf("setup sync after daily sync: error=%v added=%v", err, api.added)
 			}
 		})
 	}

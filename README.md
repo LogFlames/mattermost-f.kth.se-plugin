@@ -116,14 +116,24 @@ In **Google Groups Sync: usergroups**, configure an existing Mattermost
 `@usergroup`, a full Google group address ending in `@fysiksektionen.se`, and
 any excluded Mattermost users. Each usergroup may appear only once. These
 syncs use the configured admin email directly, include indirect Google group
-members, and run at the 23rd minute of each hour without an expiry date.
+members, and run daily at 17:23 Europe/Stockholm time, on plugin startup, and
+when relevant usergroup sync settings change, without an expiry date.
 Matching uses the same email rules as channel syncs. Members absent from the
 Google group and excluded users are removed from the usergroup; removing a
 configuration entry does not change existing membership. Errors are logged
-and retried at the next run. Mattermost 10.7 or later is required for
+and scheduled or setup runs are retried after one minute. Mattermost 10.7 or later is required for
 usergroup membership changes.
 Use **Sync now** next to the usergroup matrix to run the saved configuration
 immediately; save any edits first.
+
+To report changes for manual application instead, enable **Google Groups Sync:
+report usergroup changes instead** and set **Google Groups Sync: usergroup
+report channel ID** to the destination channel ID. The plugin bot posts one
+report per channel and updates it only when its contents change. When no
+changes remain, an existing report is updated without an `@channel` mention;
+no new report is created. If a sync fails, the previous report is left intact
+and the error is logged. Changing the destination leaves the previous report
+in its old channel.
 
 Team and channel syncs default to the hourly schedule. To cycle continuously
 through them instead, set **Google Groups Sync: team and channel sync mode**
@@ -132,8 +142,8 @@ seconds** (default 10, minimum 1). The delay starts after each scheduled
 operation finishes, including failed attempts. Syncs are attempted in rotation,
 with team syncs ordered before channel syncs in each cycle. Configuration
 changes take effect without restarting the plugin. Initial and manual syncs
-remain immediate and are not subject to this delay. Usergroup syncs remain
-hourly in either mode. The sync list and admin overview show the minimum
+remain immediate and are not subject to this delay. Usergroup syncs keep their
+daily schedule in either mode. The sync list and admin overview show the minimum
 continuous cycle length, calculated from the current number of active team and
 channel syncs across all teams multiplied by the delay. Operation times and
 expired syncs awaiting cleanup can make a cycle longer. In continuous mode,
