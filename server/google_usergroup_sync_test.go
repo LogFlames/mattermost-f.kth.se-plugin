@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -134,7 +135,7 @@ func TestGoogleUsergroupSync(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			googleFailure = failure == "google"
 			api := &usergroupSyncTestAPI{
-				googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}, users: map[string]*model.User{
+				googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}, systemAdmins: map[string]bool{"system": true}, users: map[string]*model.User{
 					"kept@fysiksektionen.se":     {Id: "kept"},
 					"add@fysiksektionen.se":      {Id: "add"},
 					"excluded@fysiksektionen.se": {Id: excluded},
@@ -172,6 +173,15 @@ func TestGoogleUsergroupSync(t *testing.T) {
 			p.runGoogleUsergroupSyncs(context.Background())
 			if !reflect.DeepEqual(api.added, []string{"add"}) || len(api.removed) != 201 {
 				t.Fatalf("scheduled sync: added=%v removed=%d", api.added, len(api.removed))
+			}
+			api.added = nil
+			api.removed = nil
+			r := httptest.NewRequest(http.MethodPost, "/google-groups/usergroup-syncs/run", nil)
+			r.Header.Set("Mattermost-User-Id", "system")
+			w := httptest.NewRecorder()
+			p.ServeHTTP(nil, w, r)
+			if w.Code != http.StatusOK || !reflect.DeepEqual(api.added, []string{"add"}) || len(api.removed) != 201 {
+				t.Fatalf("manual sync: status=%d body=%s added=%v removed=%d", w.Code, w.Body, api.added, len(api.removed))
 			}
 			api.added = nil
 			api.removed = nil

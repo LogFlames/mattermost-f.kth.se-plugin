@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -39,29 +40,35 @@ func validateGoogleUsergroupSyncs(syncs []googleUsergroupSync) error {
 	return nil
 }
 
-func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) {
+func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
 	config := p.getConfiguration()
 	if len(config.GoogleGroupsUsergroupSyncs) == 0 {
-		return
+		return nil
 	}
 	if err := validateGoogleUsergroupSyncs(config.GoogleGroupsUsergroupSyncs); err != nil {
 		p.API.LogError("Invalid Google usergroup sync configuration", "error", err.Error())
-		return
+		return err
 	}
 	adminEmail := strings.TrimSpace(config.GoogleGroupsSyncAdminEmail)
 	normalizedAdmin, ok := p.googleOrganizationEmail(adminEmail)
 	if !ok || !strings.EqualFold(adminEmail, normalizedAdmin) {
 		p.API.LogError("Google usergroup sync requires a valid admin email")
-		return
+		return fmt.Errorf("Google usergroup sync requires a valid admin email")
 	}
+	var result error
 	for _, sync := range config.GoogleGroupsUsergroupSyncs {
-		if ctx.Err() != nil || p.getConfiguration() != config {
-			return
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
+		if p.getConfiguration() != config {
+			return errors.Join(result, fmt.Errorf("configuration changed during sync"))
 		}
 		if err := p.syncGoogleUsergroup(ctx, config, sync, adminEmail); err != nil {
 			p.API.LogError("Google usergroup sync failed", "usergroup", sync.Usergroup, "group", sync.GroupEmail, "error", err.Error())
+			result = errors.Join(result, fmt.Errorf("%s: %w", sync.Usergroup, err))
 		}
 	}
+	return result
 }
 
 func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config *configuration, sync googleUsergroupSync, adminEmail string) error {

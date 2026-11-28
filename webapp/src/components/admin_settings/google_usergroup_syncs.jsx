@@ -1,5 +1,8 @@
 import React from 'react';
 import PropTypes from 'prop-types';
+import Client4 from 'mattermost-redux/client/client4';
+
+import manifest from '../../manifest';
 
 import createMatrixSetting from './matrix_setting_factory';
 
@@ -34,6 +37,34 @@ export const validate = (entries) => {
 };
 
 export default function GoogleUsergroupSyncs(props) {
+    const [busy, setBusy] = React.useState(false);
+    const [message, setMessage] = React.useState('');
+    const [errorMessage, setErrorMessage] = React.useState('');
+    const mounted = React.useRef(true);
+    React.useEffect(() => () => {
+        mounted.current = false;
+    }, []);
+    const syncNow = async () => {
+        setBusy(true);
+        setMessage('');
+        setErrorMessage('');
+        try {
+            const client = new Client4();
+            client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
+            const result = await client.doFetch(`${client.getUrl()}/plugins/${manifest.id}/google-groups/usergroup-syncs/run`, {method: 'post'});
+            if (mounted.current) {
+                setMessage(result.message);
+            }
+        } catch (err) {
+            if (mounted.current) {
+                setErrorMessage(err.message || 'Could not run usergroup syncs. Please retry.');
+            }
+        } finally {
+            if (mounted.current) {
+                setBusy(false);
+            }
+        }
+    };
     const error = validate(props.value || []);
     const onChange = (id, value) => {
         props.onChange(id, value);
@@ -56,11 +87,23 @@ export default function GoogleUsergroupSyncs(props) {
                 >
                     {error}
                 </div>}
+            <p className='help-text'>{'Sync now uses the saved configuration. Save changes before running.'}</p>
+            <button
+                type='button'
+                className='btn btn-primary'
+                disabled={busy}
+                onClick={syncNow}
+            >
+                {busy ? 'Syncing…' : 'Sync now'}
+            </button>
+            {message && <p role='status'>{message}</p>}
+            {errorMessage && <p role='alert'>{errorMessage}</p>}
         </React.Fragment>
     );
 }
 
 GoogleUsergroupSyncs.propTypes = {
+    config: PropTypes.object.isRequired,
     onChange: PropTypes.func.isRequired,
     setSaveNeeded: PropTypes.func.isRequired,
     value: PropTypes.array,

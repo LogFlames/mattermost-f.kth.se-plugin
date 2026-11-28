@@ -1,8 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
 import {act} from 'react-dom/test-utils';
+import Client4 from 'mattermost-redux/client/client4';
 
 import GoogleUsergroupSyncs, {validate} from './google_usergroup_syncs';
+
+jest.mock('mattermost-redux/client/client4');
 
 jest.mock('react-redux', () => ({
     connect: () => (Component) => (props) => {
@@ -42,6 +45,7 @@ test('emits a mapping with multi-selected user IDs', async () => {
         ReactDOM.render(
             <GoogleUsergroupSyncs
                 id='GoogleGroupsUsergroupSyncs'
+                config={{ServiceSettings: {}}}
                 value={[{usergroup: '@example', group_email: 'group@fysiksektionen.se', excluded_users: []}]}
                 onChange={onChange}
                 setSaveNeeded={setSaveNeeded}
@@ -50,6 +54,7 @@ test('emits a mapping with multi-selected user IDs', async () => {
         );
         await Promise.resolve();
     });
+
     act(() => container.querySelector('button').click());
     expect(onChange).toHaveBeenLastCalledWith('GoogleGroupsUsergroupSyncs', [{
         usergroup: '@example',
@@ -57,6 +62,33 @@ test('emits a mapping with multi-selected user IDs', async () => {
         excluded_users: ['excluded-user', 'second-user'],
     }]);
     expect(setSaveNeeded).toHaveBeenCalled();
+    ReactDOM.unmountComponentAtNode(container);
+    container.remove();
+});
+
+test('runs the saved usergroup configuration and reports failures', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const client = {setUrl: jest.fn(), getUrl: () => 'https://example.org', doFetch: jest.fn()};
+    Client4.mockImplementation(() => client);
+    client.doFetch.mockResolvedValueOnce({message: 'Usergroup syncs completed using the saved configuration.'}).mockRejectedValueOnce(new Error('Sync failed'));
+    await act(async () => {
+        ReactDOM.render(
+            <GoogleUsergroupSyncs
+                id='sync'
+                config={{ServiceSettings: {SiteURL: 'https://example.org/'}}}
+                value={[]}
+                onChange={jest.fn()}
+                setSaveNeeded={jest.fn()}
+            />, container,
+        );
+    });
+    const button = Array.from(container.querySelectorAll('button')).find((item) => item.textContent === 'Sync now');
+    await act(async () => button.click());
+    expect(client.doFetch).toHaveBeenCalledWith(expect.stringContaining('/google-groups/usergroup-syncs/run'), {method: 'post'});
+    expect(container.textContent).toContain('Usergroup syncs completed using the saved configuration.');
+    await act(async () => button.click());
+    expect(container.querySelector('[role="alert"]').textContent).toBe('Sync failed');
     ReactDOM.unmountComponentAtNode(container);
     container.remove();
 });

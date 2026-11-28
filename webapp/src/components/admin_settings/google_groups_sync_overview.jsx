@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import Client4 from 'mattermost-redux/client/client4';
 
 import manifest from '../../manifest';
+import ConfirmModal from '../widgets/confirmation_modal';
 
 function formatUTC(value) {
     const date = new Date(value);
@@ -22,7 +23,7 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
         this.client = new Client4();
         this.client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
         this.url = `${this.client.getUrl()}/plugins/${manifest.id}/google-groups/syncs`;
-        this.state = {syncs: [], cycle: '', busy: true, error: ''};
+        this.state = {syncs: [], cycle: '', busy: true, error: '', message: '', selected: null};
     }
 
     componentDidMount() {
@@ -67,6 +68,28 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
         return sync.last_synced_at ? 'None before deadline' : 'Pending first sync';
     };
 
+    stopSync = async () => {
+        const sync = this.state.selected;
+        if (!sync || this.state.busy) {
+            return;
+        }
+        this.setState({selected: null, busy: true, error: '', message: ''});
+        try {
+            const result = await this.client.doFetch(`${this.url}/stop`, {
+                method: 'post',
+                body: JSON.stringify({team_id: sync.team_id, channel_id: sync.channel_id || '', group_email: sync.group_email, record_hash: sync.record_hash}),
+            });
+            await this.refresh();
+            if (!this.unmounted) {
+                this.setState({message: result.message});
+            }
+        } catch (error) {
+            if (!this.unmounted) {
+                this.setState({busy: false, error: error.message || 'Could not stop the sync. Please retry.'});
+            }
+        }
+    };
+
     renderSync = (sync) => (
         <li
             key={sync.group_email}
@@ -78,6 +101,15 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
             <div>{`Creator: ${sync.creator_name ? `@${sync.creator_name}` : `Unknown user (${sync.created_by || 'no ID'})`}`}</div>
             <div>{`Scheduled Google account: ${sync.acting_email || 'Unknown'}`}</div>
             <div>{`Deadline: ${formatUTC(sync.deadline_at)}${sync.deadline_at <= Date.now() ? ' · Expired, awaiting cleanup' : ''}`}</div>
+            <button
+                type='button'
+                className='btn btn-link'
+                disabled={this.state.busy}
+                aria-label={`Stop syncing ${sync.group_email} to ${sync.channel_id ? `channel ${sync.channel_display_name || sync.channel_name || sync.channel_id}` : `team ${sync.team_name || sync.team_id}`}`}
+                onClick={() => this.setState({selected: sync})}
+            >
+                {'Stop sync'}
+            </button>
             {/* <div>{sync.last_synced_at ? `Last synced: ${formatUTC(sync.last_synced_at)}` : 'First sync pending'}</div> */}
             {/* <div>{`Next sync: ${this.nextSyncLabel(sync)}`}</div> */}
         </li>
@@ -157,8 +189,9 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
                     </button>
                 </div>
                 <p className='help-text'>
-                    {'Read-only overview of configured syncs across teams. Team syncs are listed before channel syncs. Use /google group sync commands to change them. Expired syncs are shown until they are cleaned up.'}
+                    {'Configured syncs across teams. Team syncs are listed before channel syncs. Expired syncs are shown until they are cleaned up.'}
                 </p>
+                {this.state.message && <p role='status'>{this.state.message}</p>}
                 {!this.state.busy && !this.state.error && <p>{this.state.cycle}</p>}
                 {this.state.busy && <p role='status'>{'Loading Google Group syncs…'}</p>}
                 {this.state.error && (
@@ -171,6 +204,15 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
                 )}
                 {!this.state.busy && !this.state.error && teams.size === 0 && <p>{'No Google Group syncs configured.'}</p>}
                 {Array.from(teams.values()).sort((a, b) => a.name.localeCompare(b.name)).map(this.renderTeam)}
+                <ConfirmModal
+                    show={Boolean(this.state.selected)}
+                    title='Stop Google Group sync'
+                    message={this.state.selected ? `Stop syncing ${this.state.selected.group_email} to ${this.state.selected.channel_id ? `channel ${this.state.selected.channel_display_name || this.state.selected.channel_name || this.state.selected.channel_id}` : `team ${this.state.selected.team_name || this.state.selected.team_id}`}? Existing members will remain.` : ''}
+                    confirmButtonText='Stop sync'
+                    confirmButtonClass='btn btn-danger'
+                    onConfirm={this.stopSync}
+                    onCancel={() => this.setState({selected: null})}
+                />
             </div>
         );
     }

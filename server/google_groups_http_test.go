@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,76 @@ type googleSyncConsoleTestAPI struct {
 	*googleGroupSyncTestAPI
 	teams    map[string]*model.Team
 	failList bool
+}
+
+func TestGoogleSyncConsoleStop(t *testing.T) {
+	api := &googleSyncConsoleTestAPI{googleGroupSyncTestAPI: &googleGroupSyncTestAPI{
+		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
+		systemAdmins:    map[string]bool{"system": true},
+	}}
+	p := &Plugin{}
+	p.SetAPI(api)
+	request := func(user, method string, body []byte) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/google-groups/syncs/stop", bytes.NewReader(body))
+		r.Header.Set("Mattermost-User-Id", user)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(nil, w, r)
+		return w
+	}
+	for _, tc := range []struct {
+		user, method string
+		status       int
+	}{
+		{"", http.MethodPost, http.StatusUnauthorized},
+		{"other", http.MethodPost, http.StatusForbidden},
+		{"system", http.MethodGet, http.StatusMethodNotAllowed},
+		{"system", http.MethodPost, http.StatusBadRequest},
+	} {
+		if w := request(tc.user, tc.method, nil); w.Code != tc.status {
+			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body)
+		}
+	}
+	for _, channelID := range []string{"", "channel"} {
+		job := googleGroupSync{TeamID: "team", ChannelID: channelID, GroupEmail: "group@example.org"}
+		data, _ := json.Marshal(job)
+		key := googleGroupSyncKey(job.TeamID, channelID, job.GroupEmail)
+		api.kv[key] = data
+		body, _ := json.Marshal(map[string]string{"team_id": job.TeamID, "channel_id": channelID, "group_email": job.GroupEmail, "record_hash": googleGroupRecordHash(data)})
+		api.kv[key] = append(data, ' ')
+		if w := request("system", http.MethodPost, body); w.Code != http.StatusConflict || len(api.kv[key]) == 0 {
+			t.Fatalf("stale sync: %d %s", w.Code, w.Body)
+		}
+		api.kv[key] = data
+		if w := request("system", http.MethodPost, body); w.Code != http.StatusOK || len(api.kv[key]) != 0 {
+			t.Fatalf("stop %q: %d %s", channelID, w.Code, w.Body)
+		}
+	}
+}
+
+func TestGoogleUsergroupSyncConsoleAuthorizationAndErrors(t *testing.T) {
+	api := &googleSyncConsoleTestAPI{googleGroupSyncTestAPI: &googleGroupSyncTestAPI{
+		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
+		systemAdmins:    map[string]bool{"system": true},
+	}}
+	p := &Plugin{configuration: &configuration{GoogleGroupsUsergroupSyncs: []googleUsergroupSync{{Usergroup: "invalid"}}}}
+	p.SetAPI(api)
+	for _, tc := range []struct {
+		user, method string
+		status       int
+	}{
+		{"", http.MethodPost, http.StatusUnauthorized},
+		{"other", http.MethodPost, http.StatusForbidden},
+		{"system", http.MethodGet, http.StatusMethodNotAllowed},
+		{"system", http.MethodPost, http.StatusInternalServerError},
+	} {
+		r := httptest.NewRequest(tc.method, "/google-groups/usergroup-syncs/run", nil)
+		r.Header.Set("Mattermost-User-Id", tc.user)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(nil, w, r)
+		if w.Code != tc.status {
+			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body)
+		}
+	}
 }
 
 func (a *googleSyncConsoleTestAPI) GetTeam(id string) (*model.Team, *model.AppError) {

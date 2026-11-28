@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,12 @@ import (
 )
 
 const googleDirectoryURL = "https://admin.googleapis.com/admin/directory/v1"
+
+const (
+	googleHTTPMaxAttempts       = 5
+	googleHTTPInitialRetryDelay = 500 * time.Millisecond
+	googleHTTPMaxRetryDelay     = 4 * time.Second
+)
 
 type googleAPIError struct {
 	status int
@@ -41,6 +48,86 @@ type googleTokenError struct {
 
 func (e *googleTokenError) Error() string {
 	return fmt.Sprintf("Google token endpoint returned HTTP %d: %s", e.status, e.body)
+}
+
+func googleHTTPStatusRetryable(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
+		(status >= http.StatusInternalServerError && status <= 599)
+}
+
+func googleHTTPRetryDelay(retryNumber int, retryAfter string, now time.Time) time.Duration {
+	if retryAfter != "" {
+		if seconds, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && seconds >= 0 {
+			if int64(seconds) > int64((1<<63-1)/int64(time.Second)) {
+				return googleHTTPMaxRetryDelay
+			}
+			return min(time.Duration(seconds)*time.Second, googleHTTPMaxRetryDelay)
+		}
+		if retryAt, err := http.ParseTime(retryAfter); err == nil {
+			if delay := retryAt.Sub(now); delay > 0 {
+				return min(delay, googleHTTPMaxRetryDelay)
+			}
+			return 0
+		}
+	}
+
+	delay := googleHTTPInitialRetryDelay
+	for i := 1; i < retryNumber; i++ {
+		if delay >= googleHTTPMaxRetryDelay/2 {
+			return googleHTTPMaxRetryDelay
+		}
+		delay *= 2
+	}
+	if delay > googleHTTPMaxRetryDelay {
+		return googleHTTPMaxRetryDelay
+	}
+	return delay
+}
+
+func googleDoWithRetry(client *http.Client, request *http.Request) (*http.Response, error) {
+	for attempt := 1; attempt <= googleHTTPMaxAttempts; attempt++ {
+		attemptRequest := request
+		if attempt > 1 {
+			attemptRequest = request.Clone(request.Context())
+			if request.Body != nil {
+				if request.GetBody == nil {
+					return nil, fmt.Errorf("cannot retry Google HTTP request with a non-replayable body")
+				}
+				body, err := request.GetBody()
+				if err != nil {
+					return nil, fmt.Errorf("recreate Google HTTP request body: %w", err)
+				}
+				attemptRequest.Body = body
+			}
+		}
+
+		response, err := client.Do(attemptRequest)
+		if err != nil {
+			return nil, err
+		}
+		if !googleHTTPStatusRetryable(response.StatusCode) || attempt == googleHTTPMaxAttempts {
+			return response, nil
+		}
+
+		delay := googleHTTPRetryDelay(attempt, response.Header.Get("Retry-After"), time.Now())
+		_ = response.Body.Close()
+		if delay <= 0 {
+			continue
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-request.Context().Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return nil, request.Context().Err()
+		}
+	}
+	return nil, fmt.Errorf("Google HTTP request exhausted retries")
 }
 
 type googleServiceAccount struct {
@@ -145,7 +232,7 @@ func (p *Plugin) googleAccessToken(serviceAccountKey, adminEmail string, additio
 		return "", fmt.Errorf("create Google token request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := (&http.Client{Timeout: 15 * time.Second}).Do(request)
+	response, err := googleDoWithRetry(&http.Client{Timeout: 15 * time.Second}, request)
 	if err != nil {
 		return "", fmt.Errorf("request Google access token: %w", err)
 	}
@@ -208,7 +295,7 @@ func (p *Plugin) googleRequestWithScopes(serviceAccountKeyName, adminEmail, meth
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := (&http.Client{Timeout: 15 * time.Second}).Do(request)
+	response, err := googleDoWithRetry(&http.Client{Timeout: 15 * time.Second}, request)
 	if err != nil {
 		return fmt.Errorf("call Google API: %w", err)
 	}

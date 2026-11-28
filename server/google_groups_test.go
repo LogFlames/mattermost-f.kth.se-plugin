@@ -21,6 +21,102 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
+func TestGoogleHTTPRetryStatusAndDelay(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		retry  bool
+	}{
+		{http.StatusRequestTimeout, true},
+		{http.StatusTooManyRequests, true},
+		{http.StatusInternalServerError, true},
+		{http.StatusBadGateway, true},
+		{http.StatusServiceUnavailable, true},
+		{http.StatusForbidden, false},
+		{http.StatusBadRequest, false},
+	} {
+		if got := googleHTTPStatusRetryable(tc.status); got != tc.retry {
+			t.Errorf("googleHTTPStatusRetryable(%d) = %t; want %t", tc.status, got, tc.retry)
+		}
+	}
+
+	for _, tc := range []struct {
+		retryNumber int
+		want        time.Duration
+	}{
+		{1, 500 * time.Millisecond},
+		{2, time.Second},
+		{3, 2 * time.Second},
+		{4, 4 * time.Second},
+		{5, 4 * time.Second},
+	} {
+		if got := googleHTTPRetryDelay(tc.retryNumber, "", time.Now()); got != tc.want {
+			t.Errorf("retry %d delay = %s; want %s", tc.retryNumber, got, tc.want)
+		}
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	if got := googleHTTPRetryDelay(1, "3", now); got != 3*time.Second {
+		t.Errorf("Retry-After seconds = %s; want 3s", got)
+	}
+	retryAt := now.Add(2 * time.Second)
+	if got := googleHTTPRetryDelay(1, retryAt.Format(http.TimeFormat), now); got != 2*time.Second {
+		t.Errorf("Retry-After date = %s; want 2s", got)
+	}
+	for _, retryAfter := range []string{"60", now.Add(time.Minute).Format(http.TimeFormat), "9223372036854775807"} {
+		if got := googleHTTPRetryDelay(1, retryAfter, now); got != googleHTTPMaxRetryDelay {
+			t.Errorf("Retry-After %q delay = %s; want capped delay %s", retryAfter, got, googleHTTPMaxRetryDelay)
+		}
+	}
+}
+
+func TestGoogleDoWithRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		statuses     []int
+		wantAttempts int
+		wantStatus   int
+	}{
+		{"retries 408 and 429", []int{http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusOK}, 3, http.StatusOK},
+		{"retries 5xx", []int{http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusOK}, 3, http.StatusOK},
+		{"does not retry 403", []int{http.StatusForbidden, http.StatusOK}, 1, http.StatusForbidden},
+		{"stops after five attempts", []int{503, 503, 503, 503, 503, http.StatusOK}, googleHTTPMaxAttempts, 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attempts := 0
+			transport := googleTestTransport(func(request *http.Request) (*http.Response, error) {
+				attempts++
+				body, err := io.ReadAll(request.Body)
+				if err != nil {
+					return nil, err
+				}
+				if string(body) != "request body" {
+					t.Errorf("attempt %d body = %q", attempts, body)
+				}
+				status := tc.statuses[min(attempts-1, len(tc.statuses)-1)]
+				header := make(http.Header)
+				header.Set("Retry-After", "0")
+				return &http.Response{
+					StatusCode: status, Body: io.NopCloser(strings.NewReader("response")),
+					Header: header, Request: request,
+				}, nil
+			})
+			request, err := http.NewRequest(http.MethodPost, "https://example.test", strings.NewReader("request body"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := googleDoWithRetry(&http.Client{Transport: transport}, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if attempts != tc.wantAttempts || response.StatusCode != tc.wantStatus {
+				t.Fatalf("attempts=%d status=%d; want attempts=%d status=%d",
+					attempts, response.StatusCode, tc.wantAttempts, tc.wantStatus)
+			}
+		})
+	}
+}
+
 func TestGoogleGroupAlias(t *testing.T) {
 	api := &googleGroupSyncTestAPI{
 		categoryTestAPI: &categoryTestAPI{},
@@ -706,6 +802,56 @@ func TestGoogleGroupSizePermissionBoundary(t *testing.T) {
 	}
 }
 
+func TestGoogleGroupChannelMemberPermissionByChannelType(t *testing.T) {
+	api := &googleGroupSyncTestAPI{
+		categoryTestAPI: &categoryTestAPI{},
+		channelPermissions: map[*model.Permission]bool{
+			model.PermissionManagePublicChannelMembers: true,
+		},
+	}
+	p := &Plugin{}
+	p.SetAPI(api)
+
+	publicChannel := &model.Channel{Id: "public", Type: model.ChannelTypeOpen}
+	privateChannel := &model.Channel{Id: "private", Type: model.ChannelTypePrivate}
+	if got := p.googleGroupChannelMemberPermissionMessage("user", publicChannel); got != "" {
+		t.Fatalf("public channel permission was denied: %s", got)
+	}
+	if got := p.googleGroupChannelMemberPermissionMessage("user", privateChannel); got == "" {
+		t.Fatal("private channel permission was not checked separately")
+	}
+	api.channelPermissions[model.PermissionManagePrivateChannelMembers] = true
+	if got := p.googleGroupChannelMemberPermissionMessage("user", privateChannel); got != "" {
+		t.Fatalf("private channel permission was denied: %s", got)
+	}
+	if got := p.googleGroupChannelMemberPermissionMessage("user", &model.Channel{Type: model.ChannelTypeDirect}); got == "" {
+		t.Fatal("unsupported channel type was accepted")
+	}
+}
+
+func TestGoogleGroupChannelCommandRequiresChannelMemberPermission(t *testing.T) {
+	api := &googleGroupSyncTestAPI{
+		categoryTestAPI: &categoryTestAPI{
+			channel: model.Channel{Id: "channel", TeamId: "team", Type: model.ChannelTypeOpen},
+			user:    &model.User{Id: "caller", Email: "caller@example.org"},
+		},
+		channelMembers:     map[string]*model.ChannelMember{"caller": {ChannelId: "channel", UserId: "caller"}},
+		channelPermissions: map[*model.Permission]bool{},
+	}
+	p := &Plugin{configuration: &configuration{GoogleGroupsSyncDomain: "example.org"}}
+	p.SetAPI(api)
+
+	response, appErr := p.googleGroupChannelCommand(&model.CommandArgs{
+		Command: "/google group add team@example.org", UserId: "caller", TeamId: "team", ChannelId: "channel",
+	})
+	if appErr != nil || response == nil || !strings.Contains(response.Text, "permission to manage members") {
+		t.Fatalf("channel member permission was not enforced: response=%+v error=%v", response, appErr)
+	}
+	if len(api.kv) != 0 || len(api.added) != 0 {
+		t.Fatalf("denied command opened a confirmation or changed membership: dialog=%+v added=%v", api.dialog, api.added)
+	}
+}
+
 func TestGoogleGroupThresholdConfiguration(t *testing.T) {
 	p, api := newDefaultChannelTestPlugin(t)
 	api.settings["GoogleGroupsSyncLargeThresholdTeamAdmin"] = 2
@@ -764,22 +910,23 @@ func TestGoogleGroupThresholdConfiguration(t *testing.T) {
 
 type googleGroupSyncTestAPI struct {
 	*categoryTestAPI
-	users           map[string]*model.User
-	teamMembers     map[string]*model.TeamMember
-	teams           map[string]*model.Team
-	channelMembers  map[string]*model.ChannelMember
-	added           []string
-	removed         []string
-	teamAdded       []string
-	teamRemoved     []string
-	teamAdmins      map[string]bool
-	teamPermissions map[string]map[*model.Permission]bool
-	systemAdmins    map[string]bool
-	failRemove      string
-	failTeamRemove  string
-	usersByID       map[string]*model.User
-	usersByName     map[string]*model.User
-	dialog          model.OpenDialogRequest
+	users              map[string]*model.User
+	teamMembers        map[string]*model.TeamMember
+	teams              map[string]*model.Team
+	channelMembers     map[string]*model.ChannelMember
+	added              []string
+	removed            []string
+	teamAdded          []string
+	teamRemoved        []string
+	teamAdmins         map[string]bool
+	teamPermissions    map[string]map[*model.Permission]bool
+	channelPermissions map[*model.Permission]bool
+	systemAdmins       map[string]bool
+	failRemove         string
+	failTeamRemove     string
+	usersByID          map[string]*model.User
+	usersByName        map[string]*model.User
+	dialog             model.OpenDialogRequest
 }
 
 func (a *googleGroupSyncTestAPI) GetUser(userID string) (*model.User, *model.AppError) {
@@ -807,6 +954,13 @@ func (a *googleGroupSyncTestAPI) HasPermissionToTeam(userID, teamID string, perm
 	return (teamID == "team" && permission == model.PermissionManageTeam && a.teamAdmins[userID]) ||
 		a.teamPermissions[userID][permission] ||
 		a.categoryTestAPI.HasPermissionToTeam(userID, teamID, permission)
+}
+
+func (a *googleGroupSyncTestAPI) HasPermissionToChannel(_, _ string, permission *model.Permission) bool {
+	if a.channelPermissions == nil {
+		return true
+	}
+	return a.channelPermissions[permission]
 }
 
 func (a *googleGroupSyncTestAPI) GetTeam(teamID string) (*model.Team, *model.AppError) {
@@ -942,8 +1096,8 @@ func TestGoogleGroupAuthorizationErrorMessages(t *testing.T) {
 		notWant     string
 	}{
 		{"unknown delegated account", http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Invalid email or User ID"}`, 0, "", "Google could not find the account", "invalid_grant"},
-		{"unauthorized client", http.StatusUnauthorized, `{"error":"unauthorized_client","error_description":"not authorized"}`, 0, "", "domain-wide delegation", "unauthorized_client"},
-		{"group permission denied", http.StatusOK, `{"access_token":"token"}`, http.StatusForbidden, `{"error":{"errors":[{"reason":"forbidden"}]}}`, "may not have permission", `"reason"`},
+		{"unauthorized client", http.StatusUnauthorized, `{"error":"unauthorized_client","error_description":"not authorized"}`, 0, "", "Contact an admin", "unauthorized_client"},
+		{"group permission denied", http.StatusOK, `{"access_token":"token"}`, http.StatusForbidden, `{"error":{"errors":[{"reason":"forbidden"}]}}`, "does not have permission", `"reason"`},
 		{"other invalid grant", http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Invalid JWT Signature."}`, 0, "", "Invalid JWT Signature.", ""},
 		{"quota failure", http.StatusOK, `{"access_token":"token"}`, http.StatusForbidden, `{"error":{"errors":[{"reason":"quotaExceeded"}]}}`, "quotaExceeded", ""},
 		{"server failure", http.StatusOK, `{"access_token":"token"}`, http.StatusInternalServerError, `{"error":"unavailable"}`, "HTTP 500", ""},
@@ -1252,6 +1406,20 @@ func TestGoogleGroupFallbackSyncRechecksCreator(t *testing.T) {
 	api.kv[recordKey], _ = json.Marshal(job)
 	api.added = nil
 	delete(api.channelMembers, "indirect")
+	api.channelPermissions = map[*model.Permission]bool{}
+	p.runGoogleGroupSyncJobs(context.Background())
+	if len(api.added) != 0 {
+		t.Fatalf("scheduled sync ran after channel permission was revoked: %v", api.added)
+	}
+	api.channelPermissions = nil
+	p.runGoogleGroupSyncJobs(context.Background())
+	if len(api.added) != 1 {
+		t.Fatalf("scheduled sync did not run after channel permission was restored: %v", api.added)
+	}
+	job.LastSyncedAt = 0
+	api.kv[recordKey], _ = json.Marshal(job)
+	api.added = nil
+	delete(api.channelMembers, "indirect")
 	cfg := *p.getConfiguration()
 	cfg.GoogleGroupsSyncAdminEmail = "other-admin@example.org"
 	p.setConfiguration(&cfg)
@@ -1263,14 +1431,37 @@ func TestGoogleGroupFallbackSyncRechecksCreator(t *testing.T) {
 	cfg2.GoogleGroupsSyncAdminEmail = "admin@example.org"
 	cfg2.GoogleGroupsSyncAdminUsers = []string{"requester"}
 	p.setConfiguration(&cfg2)
-	job.DelegatedEmail = "admin@example.org"
-	job.AdminFallback = false
 	api.kv[recordKey], _ = json.Marshal(job)
 	directAllowed = false
 	p.runGoogleGroupSyncJobs(context.Background())
 	if len(api.added) != 0 {
 		t.Fatalf("admin delegation bypassed the creator's direct access check: %v", api.added)
 	}
+	directAllowed = true
+	p.runGoogleGroupSyncJobs(context.Background())
+	if len(api.added) != 1 {
+		t.Fatalf("promoted creator's sync did not run: %v", api.added)
+	}
+	job = googleGroupSync{}
+	if err := json.Unmarshal(api.kv[recordKey], &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.DelegatedEmail != "admin@example.org" || job.ActingEmail != "admin@example.org" || job.AdminFallback {
+		t.Fatalf("promotion was not persisted: %+v", job)
+	}
+	api.added = nil
+	delete(api.channelMembers, "indirect")
+	job.LastSyncedAt = 0
+	api.kv[recordKey], _ = json.Marshal(job)
+	revoked := cfg2
+	revoked.GoogleGroupsSyncAdminUsers = nil
+	p.setConfiguration(&revoked)
+	p.runGoogleGroupSyncJobs(context.Background())
+	if len(api.added) != 0 {
+		t.Fatalf("sync ran after admin delegation was revoked: %v", api.added)
+	}
+	p.setConfiguration(&cfg2)
+	directAllowed = false
 	delete(api.kv, recordKey)
 	response, appErr = p.googleGroupSyncCommand(args)
 	if appErr != nil || !strings.Contains(response.Text, "confirm") {
@@ -1587,7 +1778,6 @@ func TestGoogleSyncRequiresAdminForEveryCommand(t *testing.T) {
 	p.SetAPI(api)
 	for _, command := range []string{
 		"/google group sync start team@example.org 2099-01-01",
-		"/google group sync stop team@example.org",
 		"/google group sync list",
 		"/google group sync now",
 	} {
@@ -1596,10 +1786,21 @@ func TestGoogleSyncRequiresAdminForEveryCommand(t *testing.T) {
 			t.Errorf("%s: response=%+v error=%v", command, response, appErr)
 		}
 	}
-	for _, action := range []string{"sync_add", "sync_remove", "sync_now"} {
+	for _, action := range []string{"sync_add", "sync_now"} {
 		if _, err := p.applyGoogleGroupConfirmation(googleGroupConfirmation{Action: action, UserID: "requester", TeamID: "team"}); err == nil || !strings.Contains(err.Error(), "admins") {
 			t.Errorf("%s accepted revoked admin: %v", action, err)
 		}
+	}
+}
+
+func TestGoogleGroupSyncScheduleDescription(t *testing.T) {
+	if got := googleGroupSyncScheduleDescription(&configuration{}); got != "immediately, then hourly" {
+		t.Fatalf("hourly schedule = %q", got)
+	}
+	if got := googleGroupSyncScheduleDescription(&configuration{
+		GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 30,
+	}); got != "immediately, then continuously with a 30-second delay between operations" {
+		t.Fatalf("continuous schedule = %q", got)
 	}
 }
 
@@ -1845,6 +2046,11 @@ func TestGoogleChannelLargeGroupPermissionRechecked(t *testing.T) {
 	if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &plan); err != nil {
 		t.Fatal(err)
 	}
+	api.channelPermissions = map[*model.Permission]bool{}
+	if _, err := p.applyGoogleGroupConfirmation(plan); err == nil || !strings.Contains(err.Error(), "permission to manage members") {
+		t.Fatalf("confirmation accepted revoked channel permission: %v", err)
+	}
+	api.channelPermissions = nil
 	api.teamAdmins["requester"] = false
 	if _, err := p.applyGoogleGroupConfirmation(plan); err == nil || !strings.Contains(err.Error(), "admins") {
 		t.Fatalf("confirmation accepted revoked permission: %v", err)
@@ -1947,15 +2153,25 @@ func TestGoogleSyncStartAndStop(t *testing.T) {
 		if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &plan); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(api.dialog.Dialog.IntroductionText, "requester@fysiksektionen.se") {
-			t.Fatalf("sync preview missing account: %s", api.dialog.Dialog.IntroductionText)
-		}
 		assertGoogleGroupSyncPreviewOmitsCreatorMetadata(t, api.dialog.Dialog.IntroductionText)
-		if strings.Count(api.dialog.Dialog.IntroductionText, "requester@fysiksektionen.se") != 1 {
-			t.Fatalf("sync preview repeats requester account: %s", api.dialog.Dialog.IntroductionText)
-		}
-		if strings.Contains(command, " sync start ") && !strings.Contains(api.dialog.Dialog.IntroductionText, strings.Fields(command)[5]+" (UTC)") {
-			t.Fatalf("sync preview missing deadline: %s", api.dialog.Dialog.IntroductionText)
+		if strings.Contains(command, " sync start ") {
+			if !strings.Contains(api.dialog.Dialog.IntroductionText, "requester@fysiksektionen.se") {
+				t.Fatalf("sync preview missing account: %s", api.dialog.Dialog.IntroductionText)
+			}
+			if strings.Count(api.dialog.Dialog.IntroductionText, "requester@fysiksektionen.se") != 1 {
+				t.Fatalf("sync preview repeats requester account: %s", api.dialog.Dialog.IntroductionText)
+			}
+			schedule := "immediately, then hourly"
+			if p.getConfiguration().GoogleGroupsSyncMode == "continuous" {
+				schedule = fmt.Sprintf("immediately, then continuously with a %d-second delay between operations",
+					p.getConfiguration().GoogleGroupsSyncDelaySeconds)
+			}
+			if !strings.Contains(api.dialog.Dialog.IntroductionText, schedule) ||
+				!strings.Contains(api.dialog.Dialog.IntroductionText, strings.Fields(command)[5]+" (UTC)") {
+				t.Fatalf("sync preview missing schedule or deadline: %s", api.dialog.Dialog.IntroductionText)
+			}
+		} else if strings.Contains(api.dialog.Dialog.IntroductionText, "requester@fysiksektionen.se") {
+			t.Fatalf("stop confirmation unexpectedly depends on an account: %s", api.dialog.Dialog.IntroductionText)
 		}
 		message, err := p.applyGoogleGroupConfirmation(plan)
 		if err != nil {
@@ -2035,6 +2251,119 @@ func TestGoogleSyncStartAndStop(t *testing.T) {
 	if len(api.kv[recordKey]) != 0 {
 		t.Fatal("short group name did not remove the sync created with its full address")
 	}
+}
+
+func TestGoogleGroupSyncCreatorCanStopWithoutGoogleAccess(t *testing.T) {
+	for _, teamTarget := range []bool{false, true} {
+		name := "channel"
+		command := "/google group sync stop group@example.org"
+		channelID := "channel"
+		if teamTarget {
+			name = "team"
+			command = "/google group team sync stop group@example.org"
+			channelID = ""
+		}
+		t.Run(name, func(t *testing.T) {
+			job := googleGroupSync{
+				GroupEmail: "group@example.org", TeamID: "team", ChannelID: channelID,
+				CreatedBy: "creator", ActingEmail: "creator@example.org",
+			}
+			data, err := json.Marshal(job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := googleGroupSyncKey("team", channelID, job.GroupEmail)
+			api := &googleGroupSyncTestAPI{
+				categoryTestAPI: &categoryTestAPI{
+					kv:      map[string][]byte{key: data},
+					channel: model.Channel{Id: "channel", Name: "general", TeamId: "team", Type: model.ChannelTypeOpen},
+				},
+				channelMembers: map[string]*model.ChannelMember{
+					"creator": {ChannelId: "channel", UserId: "creator"},
+				},
+			}
+			p := &Plugin{configuration: &configuration{GoogleGroupsSyncDomain: "example.org"}}
+			p.SetAPI(api)
+			args := &model.CommandArgs{
+				Command: command, UserId: "creator", TeamId: "team", ChannelId: "channel", TriggerId: "trigger",
+			}
+
+			preview, appErr := p.ExecuteCommand(nil, args)
+			if appErr != nil || preview == nil || !strings.Contains(preview.Text, "confirm") {
+				t.Fatalf("creator stop preview: response=%+v error=%v", preview, appErr)
+			}
+			if strings.Contains(api.dialog.Dialog.IntroductionText, "Google could not") ||
+				strings.Contains(api.dialog.Dialog.IntroductionText, "creator@example.org") {
+				t.Fatalf("stop confirmation unexpectedly depends on Google/account access: %s", api.dialog.Dialog.IntroductionText)
+			}
+			var plan googleGroupConfirmation
+			if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &plan); err != nil {
+				t.Fatal(err)
+			}
+			if plan.Action != "sync_remove" || plan.SyncRecordHash == "" {
+				t.Fatalf("stop confirmation plan = %+v", plan)
+			}
+
+			changedJob := job
+			changedJob.LastSyncedAt = time.Now().UnixMilli()
+			changedData, err := json.Marshal(changedJob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			api.kv[key] = changedData
+			if _, err := p.applyGoogleGroupConfirmation(plan); err == nil || !strings.Contains(err.Error(), "changed") {
+				t.Fatalf("changed sync record accepted: %v", err)
+			}
+			if len(api.kv[key]) == 0 {
+				t.Fatal("stale confirmation removed the updated sync record")
+			}
+
+			preview, appErr = p.ExecuteCommand(nil, args)
+			if appErr != nil || preview == nil || !strings.Contains(preview.Text, "confirm") {
+				t.Fatalf("creator retry preview: response=%+v error=%v", preview, appErr)
+			}
+			if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &plan); err != nil {
+				t.Fatal(err)
+			}
+			message, err := p.applyGoogleGroupConfirmation(plan)
+			if err != nil || !strings.Contains(message, "Stopped syncing") {
+				t.Fatalf("creator stop apply: message=%q error=%v", message, err)
+			}
+			if len(api.kv[key]) != 0 {
+				t.Fatal("creator stop did not remove the sync record")
+			}
+		})
+	}
+
+	t.Run("noncreator", func(t *testing.T) {
+		job := googleGroupSync{GroupEmail: "group@example.org", TeamID: "team", ChannelID: "channel", CreatedBy: "creator"}
+		data, err := json.Marshal(job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := googleGroupSyncKey("team", "channel", job.GroupEmail)
+		api := &googleGroupSyncTestAPI{
+			categoryTestAPI: &categoryTestAPI{
+				kv:      map[string][]byte{key: data},
+				channel: model.Channel{Id: "channel", TeamId: "team", Type: model.ChannelTypeOpen},
+			},
+			channelMembers: map[string]*model.ChannelMember{
+				"requester": {ChannelId: "channel", UserId: "requester"},
+			},
+		}
+		p := &Plugin{configuration: &configuration{GoogleGroupsSyncDomain: "example.org"}}
+		p.SetAPI(api)
+		response, appErr := p.googleGroupSyncCommand(&model.CommandArgs{
+			Command: "/google group sync stop group@example.org", UserId: "requester",
+			TeamId: "team", ChannelId: "channel", TriggerId: "trigger",
+		})
+		if appErr != nil || response == nil || !strings.Contains(response.Text, "sync creator or a system/team admin") {
+			t.Fatalf("noncreator stop: response=%+v error=%v", response, appErr)
+		}
+		if api.dialog.Dialog.State != "" {
+			t.Fatal("unauthorized noncreator received a confirmation")
+		}
+	})
 }
 
 func TestGoogleGroupAddRejectsGroupIdentity(t *testing.T) {
@@ -2190,7 +2519,7 @@ func TestGoogleGroupManageDelegatesCallerAndChangesSelectedUser(t *testing.T) {
 	}
 	plan := preview("add")
 	denyWrite = true
-	if _, err := p.applyGoogleGroupConfirmation(plan); err == nil || !strings.Contains(err.Error(), "may not have permission") ||
+	if _, err := p.applyGoogleGroupConfirmation(plan); err == nil || !strings.Contains(err.Error(), "does not have permission") ||
 		strings.Contains(err.Error(), `"reason"`) || len(writes) != 0 {
 		t.Fatalf("Google write denial not surfaced: %v, writes=%v", err, writes)
 	}
@@ -2315,7 +2644,7 @@ func TestGoogleGroupManageGetDirectMembers(t *testing.T) {
 	}
 	denySecondPage = true
 	response, appErr = p.ExecuteCommand(nil, args)
-	if appErr != nil || !strings.Contains(response.Text, "may not have permission") || strings.Contains(response.Text, "z@example.org") {
+	if appErr != nil || !strings.Contains(response.Text, "does not have permission") || strings.Contains(response.Text, "z@example.org") {
 		t.Fatalf("partial listing after page error: %+v, %v", response, appErr)
 	}
 	denySecondPage = false
@@ -2326,7 +2655,7 @@ func TestGoogleGroupManageGetDirectMembers(t *testing.T) {
 	}
 	deny = true
 	response, appErr = p.ExecuteCommand(nil, args)
-	if appErr != nil || !strings.Contains(response.Text, "may not have permission") {
+	if appErr != nil || !strings.Contains(response.Text, "does not have permission") {
 		t.Fatalf("permission denial: %+v, %v", response, appErr)
 	}
 	for _, command := range []string{

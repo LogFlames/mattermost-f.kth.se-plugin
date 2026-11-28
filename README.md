@@ -122,6 +122,8 @@ Google group and excluded users are removed from the usergroup; removing a
 configuration entry does not change existing membership. Errors are logged
 and retried at the next run. Mattermost 10.7 or later is required for
 usergroup membership changes.
+Use **Sync now** next to the usergroup matrix to run the saved configuration
+immediately; save any edits first.
 
 Team and channel syncs default to the hourly schedule. To cycle continuously
 through them instead, set **Google Groups Sync: team and channel sync mode**
@@ -155,7 +157,9 @@ and channel membership matching. Clear the setting to disable the mapping.
 When both addresses exist in Mattermost, channel operations prefer the exact
 Google member address.
 
-System or team admins can run these commands:
+System or team admins can run these commands. The creator can also stop their
+sync, even if they later lose admin or Google Group read access, from the
+target channel (channel sync) or an active channel in the team (team sync).
 
 - `/google group sync start <group-email> <YYYY-MM-DD>` previews the group and opens a
   confirmation dialog. On confirmation, active group members with a matching
@@ -189,29 +193,42 @@ syncs use the account recorded when the sync was created, including the admin
 account if it was needed for the initial read. Sync creation and every manual
 or scheduled run check the creator's own organization account for direct-member
 access. Scheduled syncs pause if the creator loses that access or the required
-admin permissions, or if a recorded account changes. Team commands require a
-team admin, the relevant Mattermost team membership permission, and membership
-in the active public or private channel used as the team context. Sync listing
-also requires access to every listed group.
-The sync list identifies starters by `@username`; sync confirmations and reports
-also identify the creator's Mattermost user ID and the Google account used for
-scheduled runs.
-System admins can view configured syncs across teams in the Google Workspace
-Integration settings. The read-only overview groups syncs by team, with team
-syncs above channel syncs, and includes expired records awaiting cleanup; use
-the sync commands to change them.
+admin permissions, or if a recorded account changes. Channel sync creation and
+manual runs also require the appropriate channel member-management permission;
+scheduled channel syncs pause if the creator loses it. Team add/remove, sync
+start, and sync list commands require a team admin, the relevant Mattermost
+team membership permission, and membership in the active public or private
+channel used as the team context. Sync listing also requires access to every
+listed group. Sync stop requires the creator or a system/team admin, and does
+not require the team membership permission used to add members.
+The sync list identifies starters by `@username`; start confirmations and
+reports also identify the creator's Mattermost user ID and the Google account
+used for scheduled runs.
+System admins can view and stop configured syncs across teams in the Google Workspace
+Integration settings. The overview groups syncs by team, with team syncs above
+channel syncs, and includes expired records awaiting cleanup. Stopping a sync
+requires confirmation and leaves existing members in place.
+If a sync creator is promoted to use the configured delegated admin account,
+their scheduled syncs switch to that account while still checking the creator's
+direct group access.
 
-The confirmation shows the group name and address, member count, first five
-members alphabetically by email, and channel name. It expires after five
-minutes, and the group membership is rechecked before applying it. The
-required, preselected "Group view permission?" option allows the Mattermost
-mobile app to submit the dialog. Failed
-scheduled syncs are logged and retried on their next scheduled turn.
+Sync-stop confirmations identify the target and verify the stored sync record
+has not changed; stopping does not require Google Group read access. Other
+confirmations show the group name and address, member count, first five members
+alphabetically by email, and channel name. They expire after five minutes, and
+Google Group membership is rechecked before applying them. The dialog's
+required, preselected "Account permission" option is otherwise unnecessary;
+Mattermost mobile requires a value to submit the dialog. It does not grant
+permission. Google HTTP 408, 429, and 5xx responses are retried up to five
+attempts with exponential back-off, honoring `Retry-After` up to a four-second
+cap; 403 responses are not retried. Failed scheduled syncs are logged and
+retried on their next scheduled turn.
 
 `/google group add <group-email>` and `/google group remove <group-email>` add or remove
 matching direct and indirect Google Group users from the current channel once,
 without changing Google Group membership or sync configuration. They require
-confirmation and Google read access. Groups above the configurable team-admin
+confirmation, Google read access, and the appropriate channel member-management
+permission. Groups above the configurable team-admin
 threshold (default 30 members) require a system or team admin; groups above
 the system-admin threshold (default 100) require a system admin. Thresholds
 must be non-negative, and the system-admin threshold must be at least the

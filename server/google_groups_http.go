@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 )
 
 type googleGroupSyncConsoleEntry struct {
@@ -18,6 +21,7 @@ type googleGroupSyncConsoleEntry struct {
 	CreatorName    string `json:"creator_name"`
 	NextSyncAt     int64  `json:"next_sync_at"`
 	SyncMode       string `json:"sync_mode,omitempty"`
+	RecordHash     string `json:"record_hash"`
 }
 
 type googleGroupSyncOverview struct {
@@ -51,6 +55,85 @@ func (p *Plugin) serveGoogleGroupSyncOverview(w http.ResponseWriter, r *http.Req
 		return
 	}
 	_ = json.NewEncoder(w).Encode(overview)
+}
+
+func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Request) {
+	fail := func(status int, message string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
+	}
+	userID := r.Header.Get("Mattermost-User-Id")
+	if userID == "" {
+		fail(http.StatusUnauthorized, "Sign in to manage Google Group syncs.")
+		return
+	}
+	if !p.API.HasPermissionTo(userID, model.PermissionManageSystem) {
+		fail(http.StatusForbidden, "Only system admins can manage Google Group syncs here.")
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		fail(http.StatusMethodNotAllowed, "Method not allowed.")
+		return
+	}
+	var target struct {
+		TeamID     string `json:"team_id"`
+		ChannelID  string `json:"channel_id"`
+		GroupEmail string `json:"group_email"`
+		RecordHash string `json:"record_hash"`
+	}
+	if r.URL.Path == "/google-groups/syncs/stop" {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&target); err != nil ||
+			target.TeamID == "" || target.GroupEmail == "" || target.RecordHash == "" {
+			fail(http.StatusBadRequest, "Specify the sync to stop and refresh the overview if necessary.")
+			return
+		}
+	}
+	lock, err := cluster.NewMutex(p.API, "google_groups_sync")
+	if err != nil {
+		p.API.LogError("Create Google Group sync lock failed", "error", err.Error())
+		fail(http.StatusInternalServerError, "Could not lock Google Group syncs.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if err := lock.LockWithContext(ctx); err != nil {
+		fail(http.StatusServiceUnavailable, "Google Group syncs are busy. Please try again.")
+		return
+	}
+	defer lock.Unlock()
+
+	if r.URL.Path == "/google-groups/usergroup-syncs/run" {
+		if err := p.runGoogleUsergroupSyncs(r.Context()); err != nil {
+			p.API.LogError("Manual Google usergroup sync failed", "error", err.Error())
+			fail(http.StatusInternalServerError, "One or more usergroup syncs failed. Check server logs.")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": "Usergroup syncs completed using the saved configuration."})
+		return
+	}
+	key := googleGroupSyncKey(target.TeamID, target.ChannelID, target.GroupEmail)
+	data, appErr := p.API.KVGet(key)
+	if appErr != nil {
+		p.API.LogError("Read Google Group sync for removal failed", "error", appErr.Error())
+		fail(http.StatusInternalServerError, "Could not load the sync. Please retry.")
+		return
+	}
+	var job googleGroupSync
+	if len(data) == 0 || googleGroupRecordHash(data) != target.RecordHash {
+		fail(http.StatusConflict, "The sync changed or was removed. Refresh the overview and try again.")
+		return
+	}
+	if err := json.Unmarshal(data, &job); err != nil || job.TeamID != target.TeamID || job.ChannelID != target.ChannelID || !strings.EqualFold(job.GroupEmail, target.GroupEmail) {
+		fail(http.StatusConflict, "The sync record does not match the selected target. Refresh the overview.")
+		return
+	}
+	if appErr := p.API.KVDelete(key); appErr != nil {
+		p.API.LogError("Remove Google Group sync failed", "error", appErr.Error())
+		fail(http.StatusInternalServerError, "Could not stop the sync. Please retry.")
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]string{"message": "Sync stopped. Existing members were not removed."})
 }
 
 func (p *Plugin) googleGroupSyncsForConsole() (*googleGroupSyncOverview, error) {
@@ -102,6 +185,7 @@ func (p *Plugin) googleGroupSyncsForConsole() (*googleGroupSyncOverview, error) 
 		}
 		entry := googleGroupSyncConsoleEntry{
 			googleGroupSync: job,
+			RecordHash:      googleGroupRecordHash(record.Data),
 		}
 		if config.GoogleGroupsSyncMode == "continuous" {
 			entry.SyncMode = "continuous"

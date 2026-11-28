@@ -133,3 +133,31 @@ it('labels continuous syncs as queued instead of reporting an hourly time', () =
     expect(overview.nextSyncLabel({sync_mode: 'continuous', deadline_at: Date.now() + 10000, last_synced_at: Date.now()})).toBe('Pending in continuous queue');
     expect(overview.nextSyncLabel({sync_mode: 'continuous', deadline_at: 1})).toBe('None (expired)');
 });
+
+it('confirms before stopping a sync and refreshes the overview', async () => {
+    const syncs = [
+        {team_id: 'team', team_name: 'Physics', channel_id: '', group_email: 'team@example.org', record_hash: 'team-hash'},
+        {team_id: 'team', team_name: 'Physics', channel_id: 'channel', channel_name: 'general', group_email: 'channel@example.org', record_hash: 'channel-hash'},
+    ];
+    client.doFetch.mockResolvedValueOnce({syncs, cycle: 'Hourly'}).
+        mockResolvedValueOnce({message: 'Sync stopped.'}).
+        mockResolvedValueOnce({syncs: [syncs[1]], cycle: 'Hourly'}).
+        mockRejectedValueOnce(new Error('The sync changed'));
+    await mount();
+    await act(async () => container.querySelector('[aria-label="Stop syncing team@example.org to team Physics"]').click());
+    expect(document.body.textContent).toContain('Existing members will remain.');
+    expect(client.doFetch).toHaveBeenCalledTimes(1);
+    await act(async () => document.getElementById('cancelModalButton').click());
+    expect(client.doFetch).toHaveBeenCalledTimes(1);
+    await act(async () => container.querySelector('[aria-label="Stop syncing team@example.org to team Physics"]').click());
+    await act(async () => document.getElementById('confirmModalButton').click());
+    expect(client.doFetch).toHaveBeenNthCalledWith(2, expect.stringContaining('/google-groups/syncs/stop'), {
+        method: 'post',
+        body: JSON.stringify({team_id: 'team', channel_id: '', group_email: 'team@example.org', record_hash: 'team-hash'}),
+    });
+    expect(container.textContent).toContain('Sync stopped.');
+    expect(container.textContent).not.toContain('team@example.org');
+    await act(async () => container.querySelector('[aria-label="Stop syncing channel@example.org to channel general"]').click());
+    await act(async () => document.getElementById('confirmModalButton').click());
+    expect(container.querySelector('[role="alert"]').textContent).toBe('The sync changed');
+});

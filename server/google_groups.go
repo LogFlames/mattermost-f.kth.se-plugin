@@ -99,6 +99,7 @@ type googleGroupConfirmation struct {
 	SnapshotEmail    string                   `json:"snapshot_email,omitempty"`
 	DeadlineAt       int64                    `json:"deadline_at,omitempty"`
 	SnapshotHash     string                   `json:"snapshot_hash"`
+	SyncRecordHash   string                   `json:"sync_record_hash,omitempty"`
 	ExpiresAt        int64                    `json:"expires_at"`
 	TargetChannelID  string                   `json:"target_channel_id,omitempty"`
 	SyncPreviews     []googleGroupSyncPreview `json:"sync_previews,omitempty"`
@@ -113,15 +114,15 @@ func googleUserFacingError(err error) string {
 	if errors.As(err, &tokenErr) {
 		if tokenErr.status == http.StatusBadRequest && tokenErr.code == "invalid_grant" &&
 			strings.EqualFold(strings.TrimSpace(tokenErr.description), "Invalid email or User ID") {
-			return "Google could not find the account used for this operation. Check your Mattermost email or ask an administrator to check the delegated Google account."
+			return "Google could not find the account used for this operation. This probably means that your Mattermost e-mail needs to be refreshed, try logging in to Mattermost again. Otherwise, contact an admin."
 		}
 		if (tokenErr.status == http.StatusBadRequest || tokenErr.status == http.StatusUnauthorized) && tokenErr.code == "unauthorized_client" {
-			return "Google did not authorize the service account. Ask an administrator to check domain-wide delegation and the required API scopes."
+			return "Google did not authorize the service account. Contact an admin."
 		}
 	}
 
 	if googlePermissionDenied(err) {
-		return "Google denied this operation. The delegated Google account may not have permission to access or change this group."
+		return "Google denied this operation. Your associated Google account does not have permission to perform this operation. Contact an admin if you believe this is wrong."
 	}
 	return err.Error()
 }
@@ -178,17 +179,18 @@ func (p *Plugin) googleGroupTeamCommand(args *model.CommandArgs) (*model.Command
 		response.Text = "Usage: `/google group team add|remove|sync ...`"
 		return response, nil
 	}
+	if fields[3] == "sync" {
+		targetArgs := *args
+		targetArgs.Command = "/google group sync " + strings.Join(fields[4:], " ")
+		return p.googleGroupSyncCommandForTarget(&targetArgs, true)
+	}
 	if !p.googleGroupTeamAdmin(args.UserId, args.TeamId) {
-		response.Text = "Only system or team admins can manage Google Groups for a team."
+		response.Text = "Only team admins can manage Google Groups for a team."
 		return response, nil
 	}
 	switch fields[3] {
 	case "add", "remove":
 		return p.googleGroupTeamMemberCommand(args, fields[3])
-	case "sync":
-		targetArgs := *args
-		targetArgs.Command = "/google group sync " + strings.Join(fields[4:], " ")
-		return p.googleGroupSyncCommandForTarget(&targetArgs, true)
 	default:
 		response.Text = "Usage: `/google group team add|remove|sync ...`"
 		return response, nil
@@ -197,11 +199,14 @@ func (p *Plugin) googleGroupTeamCommand(args *model.CommandArgs) (*model.Command
 
 func (p *Plugin) googleGroupSyncCommandForTarget(args *model.CommandArgs, teamTarget bool) (*model.CommandResponse, *model.AppError) {
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
+	fields := strings.Fields(args.Command)
+	if len(fields) >= 4 && fields[3] == "stop" {
+		return p.googleGroupSyncStopCommand(args, teamTarget, fields)
+	}
 	if !p.googleGroupTeamAdmin(args.UserId, args.TeamId) {
 		response.Text = "Only system or team admins can manage Google Group syncs."
 		return response, nil
 	}
-	fields := strings.Fields(args.Command)
 	usagePrefix := "/google group sync"
 	if teamTarget {
 		usagePrefix = "/google group team sync"
@@ -267,6 +272,12 @@ func (p *Plugin) googleGroupSyncCommandForTarget(args *model.CommandArgs, teamTa
 			response.Text = err.Error()
 			return response, nil
 		}
+		if !teamTarget {
+			if message := p.googleGroupChannelMemberPermissionMessage(args.UserId, channel); message != "" {
+				response.Text = message
+				return response, nil
+			}
+		}
 		if teamTarget || alsoInviteToTeam {
 			if message := p.googleGroupTeamPermissionMessage(args.UserId, args.TeamId, model.PermissionAddUserToTeam, "add"); message != "" {
 				response.Text = message
@@ -317,95 +328,16 @@ func (p *Plugin) googleGroupSyncCommandForTarget(args *model.CommandArgs, teamTa
 			return response, nil
 		}
 		plan.RequesterEmail = requesterEmail
-		action := fmt.Sprintf("Add this group to the channel and sync it hourly through %s (UTC)?", time.UnixMilli(deadline).UTC().Format("2006-01-02"))
+		schedule := googleGroupSyncScheduleDescription(p.getConfiguration())
+		action := fmt.Sprintf("Add this group to the channel and sync it %s through %s (UTC)?", schedule, time.UnixMilli(deadline).UTC().Format("2006-01-02"))
 		confirmationChannelName := channel.Name
 		if teamTarget {
-			action = fmt.Sprintf("Add this group to the team and sync it hourly through %s (UTC)?", time.UnixMilli(deadline).UTC().Format("2006-01-02"))
+			action = fmt.Sprintf("Add this group to the team and sync it %s through %s (UTC)?", schedule, time.UnixMilli(deadline).UTC().Format("2006-01-02"))
 			confirmationChannelName = ""
 		} else if alsoInviteToTeam {
-			action = fmt.Sprintf("Add this group to the channel and team and sync it hourly through %s (UTC)?", time.UnixMilli(deadline).UTC().Format("2006-01-02"))
+			action = fmt.Sprintf("Add this group to the channel and team and sync it %s through %s (UTC)?", schedule, time.UnixMilli(deadline).UTC().Format("2006-01-02"))
 		}
 		return p.openGoogleGroupConfirmation(args, plan, snapshot, confirmationChannelName, action)
-	case "stop":
-		if len(fields) != 5 {
-			response.Text = googleGroupSyncUsage(teamTarget, fmt.Sprintf("Usage: `%s stop <group-email>`", usagePrefix))
-			return response, nil
-		}
-		groupEmail, err := p.normalizeGoogleGroupEmail(fields[4])
-		if err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-		channel, appErr := p.googleGroupSyncChannel(args)
-		if appErr != nil {
-			return nil, appErr
-		}
-		if channel == nil {
-			response.Text = "Run this command in an active public or private team channel."
-			return response, nil
-		}
-		if err := p.requireGoogleSyncChannelMember(channel.Id, args.UserId); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-		if teamTarget {
-			if message := p.googleGroupTeamPermissionMessage(args.UserId, args.TeamId, model.PermissionAddUserToTeam, "add"); message != "" {
-				response.Text = message
-				return response, nil
-			}
-		}
-		key := googleGroupSyncKey(args.TeamId, args.ChannelId, groupEmail)
-		if teamTarget {
-			key = googleGroupSyncKey(args.TeamId, "", groupEmail)
-		}
-		data, appErr := p.API.KVGet(key)
-		if appErr != nil {
-			return nil, appErr
-		}
-		if len(data) == 0 {
-			target := "channel"
-			if teamTarget {
-				target = "team"
-			}
-			response.Text = fmt.Sprintf("Google Group %q does not have a sync configured for this %s.", groupEmail, target)
-			return response, nil
-		}
-		actorEmail, err := p.googleGroupActingEmail(args.UserId)
-		if err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-		snapshot, snapshotEmail, err := p.googleGroupChannelSnapshot(groupEmail, actorEmail)
-		if err != nil {
-			response.Text = fmt.Sprintf("Could not read Google Group %q: %s", groupEmail, googleUserFacingError(err))
-			return response, nil
-		}
-		if message := p.googleGroupChannelPermissionMessage(args.UserId, args.TeamId, len(snapshot.Members)); message != "" {
-			response.Text = message
-			return response, nil
-		}
-		plan := googleGroupConfirmation{
-			Action: "sync_remove", UserID: args.UserId, TeamID: args.TeamId, ChannelID: args.ChannelId,
-			TargetTeam: teamTarget,
-			GroupEmail: groupEmail, ActingEmail: actorEmail, SnapshotEmail: snapshotEmail, SnapshotHash: googleGroupSnapshotHash(snapshot),
-		}
-		if err := json.Unmarshal(data, new(googleGroupSync)); err != nil {
-			return nil, model.NewAppError("googleGroupSyncCommand", "plugin.google_groups.sync", nil, err.Error(), http.StatusInternalServerError)
-		}
-		requesterEmail, err := p.googleGroupMattermostEmail(args.UserId)
-		if err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-		plan.RequesterEmail = requesterEmail
-		targetDescription := "channel"
-		confirmationChannelName := channel.Name
-		if teamTarget {
-			targetDescription = "team"
-			confirmationChannelName = ""
-		}
-		return p.openGoogleGroupConfirmation(args, plan, snapshot, confirmationChannelName,
-			"Stop syncing this group to the "+targetDescription+"? Existing members will not be removed.")
 	default:
 		response.Text = googleGroupSyncUsage(teamTarget,
 			fmt.Sprintf("Usage: `%s start <group-email> <YYYY-MM-DD> / stop <group-email> / list`", usagePrefix))
@@ -418,6 +350,85 @@ func googleGroupSyncUsage(teamTarget bool, detail string) string {
 		return detail
 	}
 	return "Usage: `/google group team sync start|stop|list`\n" + detail
+}
+
+func googleGroupSyncScheduleDescription(config *configuration) string {
+	if config != nil && config.GoogleGroupsSyncMode == "continuous" {
+		return fmt.Sprintf("immediately, then continuously with a %d-second delay between operations", config.GoogleGroupsSyncDelaySeconds)
+	}
+	return "immediately, then hourly"
+}
+
+func (p *Plugin) googleGroupSyncStopCommand(args *model.CommandArgs, teamTarget bool, fields []string) (*model.CommandResponse, *model.AppError) {
+	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
+	usagePrefix := "/google group sync"
+	if teamTarget {
+		usagePrefix = "/google group team sync"
+	}
+	if len(fields) != 5 {
+		response.Text = googleGroupSyncUsage(teamTarget, fmt.Sprintf("Usage: `%s stop <group-email>`", usagePrefix))
+		return response, nil
+	}
+	groupEmail, err := p.normalizeGoogleGroupEmail(fields[4])
+	if err != nil {
+		response.Text = err.Error()
+		return response, nil
+	}
+	channel, appErr := p.googleGroupSyncChannel(args)
+	if appErr != nil {
+		return nil, appErr
+	}
+	if channel == nil {
+		response.Text = "Run this command in an active public or private team channel."
+		return response, nil
+	}
+	if err := p.requireGoogleSyncChannelMember(channel.Id, args.UserId); err != nil {
+		response.Text = err.Error()
+		return response, nil
+	}
+
+	channelID := args.ChannelId
+	if teamTarget {
+		channelID = ""
+	}
+	key := googleGroupSyncKey(args.TeamId, channelID, groupEmail)
+	data, appErr := p.API.KVGet(key)
+	if appErr != nil {
+		return nil, appErr
+	}
+	if len(data) == 0 {
+		target := "channel"
+		if teamTarget {
+			target = "team"
+		}
+		response.Text = fmt.Sprintf("Google Group %q does not have a sync configured for this %s.", groupEmail, target)
+		return response, nil
+	}
+	var job googleGroupSync
+	if err := json.Unmarshal(data, &job); err != nil {
+		return nil, model.NewAppError("googleGroupSyncStopCommand", "plugin.google_groups.sync", nil, err.Error(), http.StatusInternalServerError)
+	}
+	if job.TeamID != args.TeamId || job.ChannelID != channelID || !strings.EqualFold(job.GroupEmail, groupEmail) {
+		return nil, model.NewAppError("googleGroupSyncStopCommand", "plugin.google_groups.sync", nil, "sync record does not match its key", http.StatusInternalServerError)
+	}
+	if (job.CreatedBy == "" || job.CreatedBy != args.UserId) && !p.googleGroupTeamAdmin(args.UserId, args.TeamId) {
+		response.Text = "Only the sync creator or a system/team admin can stop this Google Group sync."
+		return response, nil
+	}
+
+	plan := googleGroupConfirmation{
+		Action: "sync_remove", UserID: args.UserId, TeamID: args.TeamId, ChannelID: args.ChannelId,
+		TargetTeam: teamTarget, GroupEmail: job.GroupEmail, SyncRecordHash: googleGroupRecordHash(data),
+	}
+	target := "channel ~" + strings.ReplaceAll(channel.Name, "`", "'")
+	if teamTarget {
+		target = "this team"
+	}
+	introduction := fmt.Sprintf(
+		"Stop syncing Google Group `%s` to %s? Future additions will stop; existing Mattermost members will remain.",
+		strings.ReplaceAll(job.GroupEmail, "`", "'"), target,
+	)
+	return p.openGoogleGroupConfirmationText(args, plan, introduction)
 }
 
 func (p *Plugin) googleGroupChannelCommand(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
@@ -442,6 +453,10 @@ func (p *Plugin) googleGroupChannelCommand(args *model.CommandArgs) (*model.Comm
 	}
 	if err := p.requireGoogleSyncChannelMember(channel.Id, args.UserId); err != nil {
 		response.Text = err.Error()
+		return response, nil
+	}
+	if message := p.googleGroupChannelMemberPermissionMessage(args.UserId, channel); message != "" {
+		response.Text = message
 		return response, nil
 	}
 	actingEmail, err := p.googleGroupActingEmail(args.UserId)
@@ -788,6 +803,10 @@ func (p *Plugin) googleGroupSyncNow(args *model.CommandArgs) (*model.CommandResp
 		response.Text = err.Error()
 		return response, nil
 	}
+	if message := p.googleGroupChannelMemberPermissionMessage(args.UserId, channel); message != "" {
+		response.Text = message
+		return response, nil
+	}
 	actingEmail, err := p.googleGroupActingEmail(args.UserId)
 	if err != nil {
 		response.Text = err.Error()
@@ -857,6 +876,9 @@ func (p *Plugin) applyGoogleGroupSyncNow(plan googleGroupConfirmation, actingEma
 	}
 	if err := p.requireGoogleSyncChannelMember(channel.Id, plan.UserID); err != nil {
 		return "", err
+	}
+	if message := p.googleGroupChannelMemberPermissionMessage(plan.UserID, channel); message != "" {
+		return "", fmt.Errorf("%s", message)
 	}
 	requesterEmail, err := p.googleGroupMattermostEmail(plan.UserID)
 	if err != nil {
@@ -962,6 +984,22 @@ func (p *Plugin) googleGroupSyncChannel(args *model.CommandArgs) (*model.Channel
 func (p *Plugin) googleGroupTeamPermissionMessage(userID, teamID string, permission *model.Permission, action string) string {
 	if teamID == "" || !p.API.HasPermissionToTeam(userID, teamID, permission) {
 		return fmt.Sprintf("You do not have permission to %s members in this team.", action)
+	}
+	return ""
+}
+
+func (p *Plugin) googleGroupChannelMemberPermissionMessage(userID string, channel *model.Channel) string {
+	var permission *model.Permission
+	switch channel.Type {
+	case model.ChannelTypeOpen:
+		permission = model.PermissionManagePublicChannelMembers
+	case model.ChannelTypePrivate:
+		permission = model.PermissionManagePrivateChannelMembers
+	default:
+		return "You do not have permission to manage members in this channel."
+	}
+	if !p.API.HasPermissionToChannel(userID, channel.Id, permission) {
+		return "You do not have permission to manage members in this channel."
 	}
 	return ""
 }
@@ -1207,7 +1245,8 @@ func (p *Plugin) verifyGoogleGroupSyncRequester(job googleGroupSync) error {
 	if job.DelegatedEmail != "" {
 		expectedEmail = job.DelegatedEmail
 	}
-	if !strings.EqualFold(delegatedEmail, expectedEmail) {
+	adminEmail, adminOK := p.googleOrganizationEmail(p.getConfiguration().GoogleGroupsSyncAdminEmail)
+	if !strings.EqualFold(delegatedEmail, expectedEmail) && !(adminOK && strings.EqualFold(delegatedEmail, adminEmail)) {
 		return fmt.Errorf("the sync creator's delegated Google account changed")
 	}
 	requesterEmail, err := p.googleGroupOwnActingEmail(job.CreatedBy)
@@ -1526,20 +1565,22 @@ func (p *Plugin) openGoogleGroupConfirmationText(args *model.CommandArgs, plan g
 		response.Text = "Mattermost did not provide a confirmation trigger. Please retry the command."
 		return response, nil
 	}
-	requesterEmail := plan.RequesterEmail
-	if requesterEmail == "" {
-		var err error
-		requesterEmail, err = p.googleGroupMattermostEmail(args.UserId)
-		if err != nil {
-			response.Text = err.Error()
-			return response, nil
+	if plan.Action != "sync_remove" {
+		requesterEmail := plan.RequesterEmail
+		if requesterEmail == "" {
+			var err error
+			requesterEmail, err = p.googleGroupMattermostEmail(args.UserId)
+			if err != nil {
+				response.Text = err.Error()
+				return response, nil
+			}
 		}
+		account := "`" + strings.ReplaceAll(requesterEmail, "`", "'") + "`"
+		if p.isGoogleFallbackEmail(plan.ActingEmail) {
+			account = "an external account"
+		}
+		introduction += "\n\nYou are performing this action as " + account
 	}
-	account := "`" + strings.ReplaceAll(requesterEmail, "`", "'") + "`"
-	if p.isGoogleFallbackEmail(plan.ActingEmail) {
-		account = "an external account"
-	}
-	introduction += "\n\nYou are performing this action as " + account
 	id := model.NewId()
 	plan.ExpiresAt = time.Now().Add(5 * time.Minute).UnixMilli()
 	data, err := json.Marshal(plan)
@@ -1675,13 +1716,15 @@ func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (str
 	}
 	defer lock.Unlock()
 
-	if (plan.Action == "sync_add" || plan.Action == "sync_remove" || plan.Action == "sync_now" ||
+	if plan.Action == "sync_remove" {
+		return p.applyGoogleGroupSyncRemove(plan)
+	}
+	if (plan.Action == "sync_add" || plan.Action == "sync_now" ||
 		plan.Action == "team_add" || plan.Action == "team_remove") &&
 		!p.googleGroupTeamAdmin(plan.UserID, plan.TeamID) {
 		return "", fmt.Errorf("only system or team admins can manage Google Group syncs")
 	}
-	if plan.Action == "team_add" || (plan.Action == "sync_add" && (plan.TargetTeam || plan.AlsoInviteToTeam)) ||
-		(plan.Action == "sync_remove" && plan.TargetTeam) {
+	if plan.Action == "team_add" || (plan.Action == "sync_add" && (plan.TargetTeam || plan.AlsoInviteToTeam)) {
 		if message := p.googleGroupTeamPermissionMessage(plan.UserID, plan.TeamID, model.PermissionAddUserToTeam, "add"); message != "" {
 			return "", fmt.Errorf("%s", message)
 		}
@@ -1711,7 +1754,7 @@ func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (str
 	}
 	var snapshot *googleDirectoryGroupSnapshot
 	snapshotEmail := actingEmail
-	if plan.Action == "sync_add" || plan.Action == "sync_remove" || plan.Action == "channel_add" ||
+	if plan.Action == "sync_add" || plan.Action == "channel_add" ||
 		plan.Action == "channel_remove" || plan.Action == "team_add" || plan.Action == "team_remove" {
 		snapshot, snapshotEmail, err = p.googleGroupChannelSnapshot(plan.GroupEmail, actingEmail)
 	} else {
@@ -1745,6 +1788,9 @@ func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (str
 		}
 		if err := p.requireGoogleSyncChannelMember(channel.Id, plan.UserID); err != nil {
 			return "", err
+		}
+		if message := p.googleGroupChannelMemberPermissionMessage(plan.UserID, channel); message != "" {
+			return "", fmt.Errorf("%s", message)
 		}
 		if plan.Action == "channel_add" {
 			added, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: plan.TeamID, ChannelID: channel.Id})
@@ -1793,43 +1839,6 @@ func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (str
 		return fmt.Sprintf("Removed %d members of %s from team %s. Active syncs may add them again.", removed, snapshot.Group.Email, team.DisplayName), nil
 	case "sync_add":
 		return p.applyGoogleGroupSyncAdd(plan, snapshot, snapshotEmail, actingEmail)
-	case "sync_remove":
-		if message := p.googleGroupChannelPermissionMessage(plan.UserID, plan.TeamID, len(snapshot.Members)); message != "" {
-			return "", fmt.Errorf("%s", message)
-		}
-		channel, appErr := p.googleGroupSyncChannel(&model.CommandArgs{TeamId: plan.TeamID, ChannelId: plan.ChannelID})
-		if appErr != nil {
-			return "", fmt.Errorf("load channel: %s", appErr.Error())
-		}
-		if channel == nil {
-			return "", fmt.Errorf("the target channel is no longer active")
-		}
-		if err := p.requireGoogleSyncChannelMember(plan.ChannelID, plan.UserID); err != nil {
-			return "", err
-		}
-		key := googleGroupSyncKey(plan.TeamID, plan.ChannelID, plan.GroupEmail)
-		if plan.TargetTeam {
-			key = googleGroupSyncKey(plan.TeamID, "", plan.GroupEmail)
-		}
-		data, appErr := p.API.KVGet(key)
-		if appErr != nil {
-			return "", fmt.Errorf("load sync settings: %s", appErr.Error())
-		}
-		if len(data) == 0 {
-			return "", fmt.Errorf("this Google Group sync was already removed")
-		}
-		var job googleGroupSync
-		if err := json.Unmarshal(data, &job); err != nil {
-			return "", fmt.Errorf("decode sync settings: %w", err)
-		}
-		if appErr := p.API.KVDelete(key); appErr != nil {
-			return "", fmt.Errorf("remove sync settings: %s", appErr.Error())
-		}
-		target := "channel"
-		if plan.TargetTeam {
-			target = "team"
-		}
-		return fmt.Sprintf("Stopped syncing %s to the %s (%s). Existing members were not removed.", plan.GroupEmail, target, googleGroupSyncAccountDescription(job)), nil
 	case "manage_add", "manage_remove":
 		target, appErr := p.API.GetUser(plan.MemberUserID)
 		if appErr != nil {
@@ -1907,6 +1916,51 @@ func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (str
 	}
 }
 
+func (p *Plugin) applyGoogleGroupSyncRemove(plan googleGroupConfirmation) (string, error) {
+	channel, appErr := p.googleGroupSyncChannel(&model.CommandArgs{TeamId: plan.TeamID, ChannelId: plan.ChannelID})
+	if appErr != nil {
+		return "", fmt.Errorf("load channel: %s", appErr.Error())
+	}
+	if channel == nil {
+		return "", fmt.Errorf("the target channel is no longer active")
+	}
+	if err := p.requireGoogleSyncChannelMember(channel.Id, plan.UserID); err != nil {
+		return "", err
+	}
+
+	recordChannelID := plan.ChannelID
+	target := "channel"
+	if plan.TargetTeam {
+		recordChannelID = ""
+		target = "team"
+	}
+	key := googleGroupSyncKey(plan.TeamID, recordChannelID, plan.GroupEmail)
+	data, appErr := p.API.KVGet(key)
+	if appErr != nil {
+		return "", fmt.Errorf("load sync settings: %s", appErr.Error())
+	}
+	if len(data) == 0 {
+		return "", fmt.Errorf("this Google Group sync was already removed")
+	}
+	if plan.SyncRecordHash == "" || googleGroupRecordHash(data) != plan.SyncRecordHash {
+		return "", fmt.Errorf("this Google Group sync changed after the confirmation was opened; run the command again")
+	}
+	var job googleGroupSync
+	if err := json.Unmarshal(data, &job); err != nil {
+		return "", fmt.Errorf("decode sync settings: %w", err)
+	}
+	if job.TeamID != plan.TeamID || job.ChannelID != recordChannelID || !strings.EqualFold(job.GroupEmail, plan.GroupEmail) {
+		return "", fmt.Errorf("sync settings no longer match the confirmation; run the command again")
+	}
+	if (job.CreatedBy == "" || job.CreatedBy != plan.UserID) && !p.googleGroupTeamAdmin(plan.UserID, plan.TeamID) {
+		return "", fmt.Errorf("only the sync creator or a system/team admin can stop this Google Group sync")
+	}
+	if appErr := p.API.KVDelete(key); appErr != nil {
+		return "", fmt.Errorf("remove sync settings: %s", appErr.Error())
+	}
+	return fmt.Sprintf("Stopped syncing %s to the %s (%s). Existing members were not removed.", plan.GroupEmail, target, googleGroupSyncAccountDescription(job)), nil
+}
+
 func (p *Plugin) applyGoogleGroupSyncAdd(plan googleGroupConfirmation, snapshot *googleDirectoryGroupSnapshot, snapshotEmail, actingEmail string) (string, error) {
 	if message := p.googleGroupChannelPermissionMessage(plan.UserID, plan.TeamID, len(snapshot.Members)); message != "" {
 		return "", fmt.Errorf("%s", message)
@@ -1926,6 +1980,11 @@ func (p *Plugin) applyGoogleGroupSyncAdd(plan googleGroupConfirmation, snapshot 
 	}
 	if err := p.requireGoogleSyncChannelMember(plan.ChannelID, plan.UserID); err != nil {
 		return "", err
+	}
+	if !plan.TargetTeam {
+		if message := p.googleGroupChannelMemberPermissionMessage(plan.UserID, channel); message != "" {
+			return "", fmt.Errorf("%s", message)
+		}
 	}
 	if plan.TargetTeam || plan.AlsoInviteToTeam {
 		if message := p.googleGroupTeamPermissionMessage(plan.UserID, plan.TeamID, model.PermissionAddUserToTeam, "add"); message != "" {
@@ -2293,7 +2352,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 
 	config := p.getConfiguration()
 	if !continuous {
-		p.runGoogleUsergroupSyncs(ctx)
+		_ = p.runGoogleUsergroupSyncs(ctx)
 		if p.getConfiguration().GoogleGroupsSyncMode == "continuous" {
 			return 0
 		}
@@ -2429,6 +2488,17 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 			p.API.LogError("Scheduled Google Group sync creator cannot read group", "group", job.GroupEmail, "channel_id", job.ChannelID, "error", err.Error())
 			continue
 		}
+		delegatedEmail, err := p.googleGroupActingEmail(job.CreatedBy)
+		if err != nil {
+			p.API.LogError("Scheduled Google Group sync creator account is unavailable", "group", job.GroupEmail, "error", err.Error())
+			continue
+		}
+		adminEmail, adminOK := p.googleOrganizationEmail(p.getConfiguration().GoogleGroupsSyncAdminEmail)
+		if adminOK && strings.EqualFold(delegatedEmail, adminEmail) && !strings.EqualFold(job.DelegatedEmail, delegatedEmail) {
+			job.DelegatedEmail = delegatedEmail
+			job.ActingEmail = delegatedEmail
+			job.AdminFallback = false
+		}
 		if job.AdminFallback {
 			adminEmail, ok := p.googleOrganizationEmail(p.getConfiguration().GoogleGroupsSyncAdminEmail)
 			if !ok || !strings.EqualFold(adminEmail, job.ActingEmail) {
@@ -2465,6 +2535,10 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 				if deleteErr := p.API.KVDelete(key); deleteErr != nil {
 					p.API.LogError("Delete Google Group sync for inactive channel failed", "group", job.GroupEmail, "error", deleteErr.Error())
 				}
+				continue
+			}
+			if message := p.googleGroupChannelMemberPermissionMessage(job.CreatedBy, channel); message != "" {
+				p.API.LogError("Scheduled Google Group sync creator lacks channel member permission", "group", job.GroupEmail, "channel_id", job.ChannelID, "error", message)
 				continue
 			}
 		}
