@@ -18,6 +18,9 @@ international default-channel muting and category placement; other identity
 features work independently. The admin dashboard uses the corresponding
 feature plugin for each action.
 
+On activation, plugins synchronize the display name and description of their
+own bot accounts. Externally owned bots reused by a plugin are not modified.
+
 Fresh installations only: configuration, state, bots, and URLs are not
 migrated. Do not run these plugins alongside the older monolith, which has
 overlapping commands, hooks, and scheduled jobs.

@@ -12,10 +12,10 @@ const settings = (manifest) => [
 ];
 
 test.each([dashboard, google, identity, messages, statistics, teams, translator])(
-    '$name has an explicitly disabled master and boolean defaults',
+    '$name has no master enable setting and boolean defaults are disabled',
     (manifest) => {
         const all = settings(manifest);
-        expect(all.find(({key}) => key === 'Enabled')).toMatchObject({type: 'bool', default: false});
+        expect(all.some(({key}) => key === 'Enabled')).toBe(false);
         for (const setting of all.filter(({type}) => type === 'bool')) {
             expect(setting.default).toBe(false);
         }
@@ -46,7 +46,7 @@ test.each([
     {manifest: google, sectionKey: 'google-workspace', expectedKeys: ['GoogleGroupsSyncServiceAccountKey', 'GoogleGroupsSyncAdminEmail', 'GoogleGroupsSyncDomain']},
     {manifest: google, sectionKey: 'group-management', expectedKeys: ['GroupManagementEnabled']},
     {manifest: google, sectionKey: 'team-channel-sync', expectedKeys: ['ChannelSyncEnabled', 'GoogleGroupsSyncMode', 'GoogleGroupsSyncOverview']},
-    {manifest: google, sectionKey: 'usergroup-sync', expectedKeys: ['UsergroupSyncEnabled', 'GoogleGroupsUsergroupSyncs', 'GoogleGroupsUsergroupSyncReportOnly']},
+    {manifest: google, sectionKey: 'usergroup-sync', expectedKeys: ['UsergroupSyncEnabled', 'GoogleGroupsUsergroupSyncs', 'GoogleGroupsUsergroupSyncReportOnly', 'GoogleGroupsUsergroupSyncReportChannelID']},
     {manifest: identity, sectionKey: 'keycloak', expectedKeys: ['KeycloakEnabled', 'KeycloakClientID', 'KeycloakClientSecret']},
     {manifest: identity, sectionKey: 'keycloak-account-migration', expectedKeys: ['MigrationEnabled', 'KeycloakMigrationGoogleServiceAccountKey']},
     {manifest: teams, sectionKey: 'team-join-categories', expectedKeys: ['CategoriesEnabled', 'TeamJoinCategories_OnOffBool']},
@@ -55,4 +55,11 @@ test.each([
 ])('$manifest.name groups related controls in $sectionKey', ({manifest, sectionKey, expectedKeys}) => {
     const section = manifest.settings_schema.sections.find(({key}) => key === sectionKey);
     expect(section.settings.map(({key}) => key)).toEqual(expect.arrayContaining(expectedKeys));
+});
+
+test('Google Groups usergroup report channel uses a custom selector setting', () => {
+    expect(settings(google).find(({key}) => key === 'GoogleGroupsUsergroupSyncReportChannelID')).toMatchObject({
+        type: 'custom',
+        default: '',
+    });
 });

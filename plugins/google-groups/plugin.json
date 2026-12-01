@@ -87,7 +87,7 @@
                         "help_text": "Report required usergroup membership changes instead of applying them.",
                         "default": false
                     },
-                    {"key": "GoogleGroupsUsergroupSyncReportChannelID", "display_name": "Usergroup report channel ID", "type": "text", "help_text": "Channel ID for the usergroup changes report; required in report-only mode.", "default": ""}
+                    {"key": "GoogleGroupsUsergroupSyncReportChannelID", "display_name": "Usergroup report channel ID", "type": "custom", "help_text": "Channel for the usergroup changes report; required in report-only mode.", "default": ""}
                 ]
             }
         ]

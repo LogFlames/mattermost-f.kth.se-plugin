@@ -47,6 +47,12 @@ func (a *messageBotTestAPI) CreateBot(account *model.Bot) (*model.Bot, *model.Ap
 	a.bots[account.Username] = account
 	return account, nil
 }
+func (a *messageBotTestAPI) PatchBot(id string, patch *model.BotPatch) (*model.Bot, *model.AppError) {
+	account := a.bots[id]
+	account.DisplayName = *patch.DisplayName
+	account.Description = *patch.Description
+	return account, nil
+}
 
 func TestActivationWithExistingBots(t *testing.T) {
 	for _, tc := range []struct {

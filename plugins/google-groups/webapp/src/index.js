@@ -9,6 +9,7 @@ class Plugin {
     initialize(registry) {
         registry.registerAdminConsoleCustomSetting('ErrorChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
+        registry.registerAdminConsoleCustomSetting('GoogleGroupsUsergroupSyncReportChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('GoogleGroupsSyncAdminUsers', SelectUsers, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('GoogleGroupsSyncOverview', GoogleGroupsSyncOverview);
         registry.registerAdminConsoleCustomSetting('GoogleGroupsAliases', GoogleGroupAliases);

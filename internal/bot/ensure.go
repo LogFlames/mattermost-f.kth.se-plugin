@@ -15,7 +15,7 @@ func Ensure(api plugin.API, desired model.Bot) (*model.Bot, error) {
 	return ensure(api, desired, false)
 }
 
-// EnsureAllowExisting reuses an active bot regardless of its owner, without modifying it.
+// EnsureAllowExisting reuses an active bot regardless of its owner; foreign bots are not modified.
 func EnsureAllowExisting(api plugin.API, desired model.Bot) (*model.Bot, error) {
 	return ensure(api, desired, true)
 }
@@ -68,6 +68,18 @@ func ensure(api plugin.API, desired model.Bot, allowExisting bool) (*model.Bot, 
 		}
 		if existing == nil {
 			return nil, fmt.Errorf("activate bot %q returned no bot", desired.Username)
+		}
+	}
+	if existing.DisplayName != desired.DisplayName || existing.Description != desired.Description {
+		existing, appErr = api.PatchBot(existing.UserId, &model.BotPatch{
+			DisplayName: &desired.DisplayName,
+			Description: &desired.Description,
+		})
+		if appErr != nil {
+			return nil, fmt.Errorf("update bot %q: %w", desired.Username, appErr)
+		}
+		if existing == nil {
+			return nil, fmt.Errorf("update bot %q returned no bot", desired.Username)
 		}
 	}
 	return existing, nil

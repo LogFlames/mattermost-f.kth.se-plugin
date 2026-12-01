@@ -77,6 +77,11 @@ func (a *translatorTestAPI) UpdateBotActive(string, bool) (*model.Bot, *model.Ap
 	a.bot.DeleteAt = 0
 	return a.bot, nil
 }
+func (a *translatorTestAPI) PatchBot(_ string, patch *model.BotPatch) (*model.Bot, *model.AppError) {
+	a.bot.DisplayName = *patch.DisplayName
+	a.bot.Description = *patch.Description
+	return a.bot, nil
+}
 func (a *translatorTestAPI) LoadPluginConfiguration(target any) error {
 	*target.(*configuration) = a.config
 	return nil

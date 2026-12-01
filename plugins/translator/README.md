@@ -11,8 +11,9 @@ configured automatic translations do not require membership. Optional error and
 audit channels must permit the bot to post.
 
 The plugin reuses an existing active `translator-bot`, including one owned by a
-user or another plugin; otherwise it creates its own. Externally owned bots are
-not modified; ask their owner to reactivate them if necessary. Do not run this
+user or another plugin; otherwise it creates its own. Plugin-owned bot profiles
+are synchronized on activation. Externally owned bots are not modified; ask
+their owner to reactivate them if necessary. Do not run this
 plugin alongside an older monolithic plugin with translation enabled. Fresh
 installs are supported; configuration migration is not provided.
 
