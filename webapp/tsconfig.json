@@ -26,7 +26,8 @@
     },
     "include": [
         "src",
-        "tests"
+        "tests",
+        "../plugins/*/webapp/src"
     ],
     "exclude": [
         "dist",

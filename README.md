@@ -1,15 +1,63 @@
-# Fysiksektionen Mattermost Plugin
+# Fysiksektionen Mattermost plugins
 
-Customizes things in mattermost.fysiksektionen.se. Currently inserts zero-width spaces in emojies to keep text emojies for :) and :D.
+Independent customizations for Mattermost 11.11 or later:
 
-To easily deploy create `set_secret.sh` which exports MM\_ADMIN\_TOKEN as an environment variable. The script `deploy.sh` will then raise the file upload limit, build and upload, and lower the upload limit to the old value.
+- [Statistics](plugins/statistics/README.md)
+- [Translator](plugins/translator/README.md)
+- [Message utilities](plugins/message-utilities/README.md)
+- [Google Groups](plugins/google-groups/README.md)
+- [Identity and onboarding](plugins/identity/README.md)
+- [Teams and channels](plugins/team-channels/README.md)
+- [Admin dashboard](plugins/admin-dashboard/README.md)
+
+Install only the plugins you need. Identity requires teams and channels for
+international default-channel muting and category placement; other identity
+features work independently. The admin dashboard uses the corresponding
+feature plugin for each action.
+
+Fresh installations only: configuration, state, bots, and URLs are not
+migrated. Do not run these plugins alongside the older monolith, which has
+overlapping commands, hooks, and scheduled jobs.
+
+The old notification-free and website-publisher settings were not implemented
+and are not included in these plugins.
+
+Run `npm ci --prefix webapp` once, then `make dist` to build every bundle or
+`make -C plugins/<name> dist` for one plugin. Upload each tarball from that
+plugin's `dist/` directory in the Mattermost System Console. Run `make test-ci`
+and `make check-style` for tests, race checks, lint, and type checking.
+
+For deployment to the configured server, copy `set_secret.sh.example` to
+`set_secret.sh` and set the SSH host and admin credentials. Use the HTTPS
+Mattermost URL directly: redirects from HTTP can break API requests. Run
+`./deploy.sh <name>` for one plugin or `./deploy.sh all` for all plugins.
+The script temporarily raises the server's maximum upload size and restores it
+afterward.
+
+Each plugin's frontend lives in `plugins/<name>/webapp/src` alongside its
+server. The root `webapp/` workspace provides a single dependency lockfile,
+build and test tooling, and shared admin controls and factories; each plugin
+still builds its own independent webapp bundle. `plugins/package.json` defines
+the frontend package boundary used by the shared lint tooling; dependencies
+are installed only in `webapp/`.
+
+Plugin and feature switches default to off. Enable the plugin and the desired
+features in their System Console settings. The server plugins provide an
+optional error-reporting channel and, where applicable, an audit channel;
+their bots must be able to post there. The webapp-only dashboard reports
+through its feature owners instead.
+Diagnostic debug messages use the Mattermost server log rather than a plugin
+channel; set the relevant Mattermost log level to Debug to see them.
+Queued work pauses while its feature is disabled and resumes when enabled.
+Google Group sync deadlines remain absolute: a sync that expires while
+disabled is not run after re-enabling, and disabling does not extend its authorization.
 
 ## Keycloak Integration
 
 The `/keycloak` command requires system management permission. Its desktop
 autocomplete suggestion is restricted to system admins; command lists and some
 clients may still display it to other users. Execution remains permission-checked.
-Configure **Keycloak: Moderation log channel** to record successful Keycloak
+Configure **Moderation log channel** under **Keycloak** in the identity plugin to record successful Keycloak
 ban and unban decisions, including the ban reason. Ensure the plugin bot can post
 in that channel; clear the selection to disable the log. A ban deactivates the Mattermost
 account, while an unban does not reactivate it. Log delivery failures are reported
@@ -51,7 +99,8 @@ Review existing customized templates for login instructions before sending them.
 
 ## Message statistics
 
-Signed-in users can open `/plug/se.fysiksektionen.mattermost.plugin/stats` to compare
+Install the separate [Message statistics plugin](plugins/statistics/README.md).
+Signed-in users can open `/plug/se.fysiksektionen.mattermost.statistics/stats` to compare
 message counts, character totals, and characters per message. Filter by team or public
 channel and select users individually, by channel membership, or by thread authors.
 Press **Show** to load results. The URL preserves the filters for sharing.
@@ -65,6 +114,8 @@ direct and group messages. Channel selectors only list active public channels ac
 all teams; thread selection requires read access. Reports return aggregates, not message text.
 
 ## Translator
+
+Install the separate [Translator plugin](plugins/translator/README.md).
 
 The Translator module uses a configurable Mistral model to translate configured
 Mattermost posts and posts marked with the `english` reaction. The
@@ -80,26 +131,31 @@ Large 4 defaults to `low`; it cannot disable thinking. Save to apply changes.
 The default model is `ministral-14b-2512`. Requests allow 120 seconds; translations
 include final-answer text only.
 System prompt, user prompt, and dictionary are required when a translation is
-requested. Copy the current dictionary post into **Translator: Dictionary** and
+requested. Copy the current dictionary post into **Dictionary** under **Translation** and
 save; the bot no longer reads that post. Errors are written to the Mattermost
 log, posted to the test/error channel when configured, and reported to the
 requesting user in the configured reply or direct-message context.
-Successful translations are posted to the audit channel only when an audit
-channel is configured.
+When an audit channel is configured, successful translations are recorded by
+post and channel ID without copying the translated text.
 
 ## Google Groups
 
-Configure **Google Groups Sync: Service account JSON key** with a service
+Install the separate [Google Groups plugin](plugins/google-groups/README.md).
+Its audit level controls whether the optional audit channel receives only large
+actions, sync lifecycle events, all user actions, or automatic sync changes.
+See the [audit level details](plugins/google-groups/README.md).
+
+Under **Google Workspace access**, configure **Service account JSON key** with a service
 account authorized for domain-wide delegation and the Google Directory API
 `admin.directory.group.readonly` and `admin.directory.user.readonly`, and Cloud
 Identity API `cloud-identity.groups.readonly` and `cloud-identity.groups`
 scopes. Enable the Cloud Identity API for the service account's Google Cloud
 project.
 Group reads are delegated to the invoking user's account in the configured
-**Google Groups Sync: organization domain**. Mattermost users without an
-organization address use **Google Groups Sync: fallback account email** for
-group reads. Select Mattermost users in **Google Groups Sync: admin delegation
-users** and configure **Google Groups Sync: admin email** to automatically use
+**Organization domain**. Mattermost users without an
+organization address use **Fallback account email** for
+group reads. Select Mattermost users in **Administrator delegation users**
+and configure **Delegated administrator email** to automatically use
 that admin account for their channel operations instead. Other users still use
 their own or the fallback account. Google Group management always uses the
 caller's own organization account, never switching to admin or fallback
@@ -112,7 +168,7 @@ denies that read, the plugin checks direct-member access with Cloud Identity
 using the same account, then retries the Directory read using the configured
 admin email. Other errors are not retried this way.
 
-In **Google Groups Sync: usergroups**, configure an existing Mattermost
+Under **Usergroup sync**, in **Google usergroup syncs**, configure an existing Mattermost
 `@usergroup`, a full Google group address ending in `@fysiksektionen.se`, and
 any excluded Mattermost users. Each usergroup may appear only once. These
 syncs use the configured admin email directly, include indirect Google group
@@ -126,9 +182,9 @@ usergroup membership changes.
 Use **Sync now** next to the usergroup matrix to run the saved configuration
 immediately; save any edits first.
 
-To report changes for manual application instead, enable **Google Groups Sync:
-report usergroup changes instead** and set **Google Groups Sync: usergroup
-report channel ID** to the destination channel ID. The plugin bot posts one
+To report changes for manual application instead, enable **Report usergroup
+changes instead** and set **Usergroup report channel ID** to the destination
+channel ID. The plugin bot posts one
 report per channel and updates it only when its contents change. When no
 changes remain, an existing report is updated without an `@channel` mention;
 no new report is created. If a sync fails, the previous report is left intact
@@ -136,9 +192,9 @@ and the error is logged. Changing the destination leaves the previous report
 in its old channel.
 
 Team and channel syncs default to the hourly schedule. To cycle continuously
-through them instead, set **Google Groups Sync: team and channel sync mode**
-to Continuous and configure **Google Groups Sync: continuous delay in
-seconds** (default 10, minimum 1). The delay starts after each scheduled
+through them instead, under **Teams and channels**, set **Sync mode**
+to Continuous and configure **Continuous sync delay in seconds** (default 10,
+minimum 1). The delay starts after each scheduled
 operation finishes, including failed attempts. Syncs are attempted in rotation,
 with team syncs ordered before channel syncs in each cycle. Configuration
 changes take effect without restarting the plugin. Initial and manual syncs
@@ -148,6 +204,8 @@ continuous cycle length, calculated from the current number of active team and
 channel syncs across all teams multiplied by the delay. Operation times and
 expired syncs awaiting cleanup can make a cycle longer. In continuous mode,
 the sync list also shows this interval rounded up to whole minutes.
+Continuous sync lock contention is reported after 10 minutes and only once
+until the worker acquires the lock. The worker keeps retrying in the meantime.
 
 Cloud Identity's direct membership listing is used to check access, not to
 expand nested groups: its [transitive membership API](https://docs.cloud.google.com/identity/docs/reference/rest/v1/groups.memberships/searchTransitiveMemberships)
@@ -160,7 +218,7 @@ not add users to Mattermost through Cloud Identity.
 In these commands, group names may omit the domain; the configured
 organization domain is appended (for example, `team` becomes
 `team@fysiksektionen.se` with the default domain). Full group addresses remain
-supported. **Google Groups Sync: alternate Mattermost email domain** defaults to
+supported. **Alternate Mattermost email domain** under **Google Workspace access** defaults to
 `f.kth.se`. User addresses in that domain are treated as the same local part in
 the configured organization domain for `/google` delegation, group management,
 and channel membership matching. Clear the setting to disable the mapping.
@@ -262,7 +320,7 @@ access to verify both accounts.
 
 ## Default channels
 
-Enable **Default Channels: Module enabled?** in the plugin settings. Team admins
+Enable **Enable default channels** under **Default channels** in the plugin settings. Team admins
 (including system admins) can run:
 
 - `/default_channel set`: make the current public or private channel a default
@@ -297,11 +355,13 @@ since the server's configuration API does not support compare-and-swap updates.
 
 Requires Mattermost 11.11.0+, a reachable `ServiceSettings.SiteURL`, and the Go version in `go.mod`.
 
-**Team Join Category Fix: Enabled?** is enabled by default. When a user joins a
-team, their joined channels with a default category are queued for placement in
+**Enable category placement on team join** under **Category synchronization** is disabled by default
+and requires **Enable category synchronization**. When a user joins a team, their
+joined channels with a default category are queued for placement in
 that category, including Mattermost's built-in default channels. This setting is
 independent of the Default Channels module and does not cancel already queued
-jobs when disabled. Failures to look up channels or queue jobs are logged.
+jobs when disabled; those jobs pause until the fix is enabled again. Failures
+to look up channels or queue jobs are logged.
 International onboarding's configured-channel placement is controlled separately.
 
 Changing a channel's default category moves it for all members, overriding Favorites
@@ -320,7 +380,7 @@ An ephemeral completion report shows channels moved (including member-sidebar mo
 and categories created/deleted. Counts track successful operations; a crash between a
 change and saving its count can undercount.
 
-Startup ensures `f.kth.se-plugin-bot` exists with `system_admin`. REST requests use
+Startup ensures `f.kth.se-channels-bot` exists with `system_admin`. REST requests use
 short-lived bot sessions; tokens stay in memory and existing access tokens are untouched.
 Concurrent manual sidebar edits can race with synchronization, including empty-category deletion.
 
@@ -334,195 +394,3 @@ plugin webapp is loaded; it does not make additional channel-leave API requests.
 * Issue related to this: https://github.com/mattermost/mattermost/issues/40273
 
 Verify with `go test -race ./...`, `go vet ./...`, and `make dist`.
-
-Se template readme below:
-
-# Plugin Starter Template [![CircleCI branch](https://img.shields.io/circleci/project/github/mattermost/mattermost-plugin-starter-template/master.svg)](https://circleci.com/gh/mattermost/mattermost-plugin-starter-template)
-
-This plugin serves as a starting point for writing a Mattermost plugin. Feel free to base your own plugin off this repository.
-
-To learn more about plugins, see [our plugin documentation](https://developers.mattermost.com/extend/plugins/).
-
-This template requires node v16 and npm v8. You can download and install nvm to manage your node versions by following the instructions [here](https://github.com/nvm-sh/nvm). Once you've setup the project simply run `nvm i` within the root folder to use the suggested version of node.
-
-## Getting Started
-Use GitHub's template feature to make a copy of this repository by clicking the "Use this template" button.
-
-Alternatively shallow clone the repository matching your plugin name:
-```
-git clone --depth 1 https://github.com/mattermost/mattermost-plugin-starter-template com.example.my-plugin
-```
-
-Note that this project uses [Go modules](https://github.com/golang/go/wiki/Modules). Be sure to locate the project outside of `$GOPATH`.
-
-Edit the following files:
-1. `plugin.json` with your `id`, `name`, and `description`:
-```json
-{
-    "id": "com.example.my-plugin",
-    "name": "My Plugin",
-    "description": "A plugin to enhance Mattermost."
-}
-```
-
-2. `go.mod` with your Go module path, following the `<hosting-site>/<repository>/<module>` convention:
-```
-module github.com/example/my-plugin
-```
-
-3. `.golangci.yml` with your Go module path:
-```yml
-linters-settings:
-  # [...]
-  goimports:
-    local-prefixes: github.com/example/my-plugin
-```
-
-Build your plugin:
-```
-make
-```
-
-This will produce a single plugin file (with support for multiple architectures) for upload to your Mattermost server:
-
-```
-dist/com.example.my-plugin.tar.gz
-```
-
-## Development
-
-To avoid having to manually install your plugin, build and deploy your plugin using one of the following options. In order for the below options to work, you must first enable plugin uploads via your config.json or API and restart Mattermost.
-
-```json
-    "PluginSettings" : {
-        ...
-        "EnableUploads" : true
-    }
-```
-
-### Deploying with Local Mode
-
-If your Mattermost server is running locally, you can enable [local mode](https://docs.mattermost.com/administration/mmctl-cli-tool.html#local-mode) to streamline deploying your plugin. Edit your server configuration as follows:
-
-```json
-{
-    "ServiceSettings": {
-        ...
-        "EnableLocalMode": true,
-        "LocalModeSocketLocation": "/var/tmp/mattermost_local.socket"
-    },
-}
-```
-
-and then deploy your plugin:
-```
-make deploy
-```
-
-You may also customize the Unix socket path:
-```bash
-export MM_LOCALSOCKETPATH=/var/tmp/alternate_local.socket
-make deploy
-```
-
-If developing a plugin with a webapp, watch for changes and deploy those automatically:
-```bash
-export MM_SERVICESETTINGS_SITEURL=http://localhost:8065
-export MM_ADMIN_TOKEN=j44acwd8obn78cdcx7koid4jkr
-make watch
-```
-
-### Deploying with credentials
-
-Alternatively, you can authenticate with the server's API with credentials:
-```bash
-export MM_SERVICESETTINGS_SITEURL=http://localhost:8065
-export MM_ADMIN_USERNAME=admin
-export MM_ADMIN_PASSWORD=password
-make deploy
-```
-
-or with a [personal access token](https://docs.mattermost.com/developer/personal-access-tokens.html):
-```bash
-export MM_SERVICESETTINGS_SITEURL=http://localhost:8065
-export MM_ADMIN_TOKEN=j44acwd8obn78cdcx7koid4jkr
-make deploy
-```
-
-### Releasing new versions
-
-The version of a plugin is determined at compile time, automatically populating a `version` field in the [plugin manifest](plugin.json):
-* If the current commit matches a tag, the version will match after stripping any leading `v`, e.g. `1.3.1`.
-* Otherwise, the version will combine the nearest tag with `git rev-parse --short HEAD`, e.g. `1.3.1+d06e53e1`.
-* If there is no version tag, an empty version will be combined with the short hash, e.g. `0.0.0+76081421`.
-
-To disable this behaviour, manually populate and maintain the `version` field.
-
-## How to Release
-
-To trigger a release, follow these steps:
-
-1. **For Patch Release:** Run the following command:
-    ```
-    make patch
-    ```
-   This will release a patch change.
-
-2. **For Minor Release:** Run the following command:
-    ```
-    make minor
-    ```
-   This will release a minor change.
-
-3. **For Major Release:** Run the following command:
-    ```
-    make major
-    ```
-   This will release a major change.
-
-4. **For Patch Release Candidate (RC):** Run the following command:
-    ```
-    make patch-rc
-    ```
-   This will release a patch release candidate.
-
-5. **For Minor Release Candidate (RC):** Run the following command:
-    ```
-    make minor-rc
-    ```
-   This will release a minor release candidate.
-
-6. **For Major Release Candidate (RC):** Run the following command:
-    ```
-    make major-rc
-    ```
-   This will release a major release candidate.
-
-## Q&A
-
-### How do I make a server-only or web app-only plugin?
-
-Simply delete the `server` or `webapp` folders and remove the corresponding sections from `plugin.json`. The build scripts will skip the missing portions automatically.
-
-### How do I include assets in the plugin bundle?
-
-Place them into the `assets` directory. To use an asset at runtime, build the path to your asset and open as a regular file:
-
-```go
-bundlePath, err := p.API.GetBundlePath()
-if err != nil {
-    return errors.Wrap(err, "failed to get bundle path")
-}
-
-profileImage, err := ioutil.ReadFile(filepath.Join(bundlePath, "assets", "profile_image.png"))
-if err != nil {
-    return errors.Wrap(err, "failed to read profile image")
-}
-
-if appErr := p.API.SetProfileImage(userID, profileImage); appErr != nil {
-    return errors.Wrap(err, "failed to set profile image")
-}
-```
-
-### How do I build the plugin with unminified JavaScript?
-Setting the `MM_DEBUG` environment variable will invoke the debug builds. The simplist way to do this is to simply include this variable in your calls to `make` (e.g. `make dist MM_DEBUG=1`).

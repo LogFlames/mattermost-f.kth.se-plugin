@@ -1,0 +1,181 @@
+{
+    "id": "se.fysiksektionen.mattermost.identity",
+    "name": "Fysiksektionen Identity and Onboarding",
+    "description": "Identity management, account migration, and onboarding",
+    "homepage_url": "https://github.com/LogFlames/mattermost-f.kth.se-plugin",
+    "support_url": "https://github.com/LogFlames/mattermost-f.kth.se-plugin/issues",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {
+        "bundle_path": "webapp/dist/main.js"
+    },
+    "settings_schema": {
+        "header": "Identity and onboarding settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for identity action audits."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            ]},
+            {
+                "key": "oidc-onboarding",
+                "title": "OIDC onboarding",
+                "subtitle": "Adds newly created OIDC users to configured teams.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "OIDCOnboarding_OnOffBool",
+                        "display_name": "Enable OIDC onboarding",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When enabled, newly created OIDC users are added to the configured teams."
+                    },
+                    {
+                        "key": "OIDCOnboarding_DefaultTeams",
+                        "display_name": "Default teams",
+                        "type": "custom",
+                        "help_text": "OIDC users are added to these teams in the configured order, with Fysiksektionen prioritized first."
+                    }
+                ]
+            },
+            {
+                "key": "international-students",
+                "title": "International student onboarding",
+                "subtitle": "Adds SAML users to the international-student teams and mutes configured default channels.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "InternationalStudents_OnOffBool",
+                        "display_name": "Enable international student onboarding",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When enabled, newly created SAML users are added to the configured teams and non-English default public channels are muted."
+                    },
+                    {
+                        "key": "InternationalStudents_DefaultEnglishTeams",
+                        "display_name": "Default English teams",
+                        "type": "custom",
+                        "help_text": "SAML users are added to these teams without channel muting."
+                    },
+                    {
+                        "key": "InternationalStudents_DefaultSwedishTeams",
+                        "display_name": "Default Swedish teams",
+                        "type": "custom",
+                        "help_text": "SAML users are added to these teams; non-whitelisted default public channels in the teams are muted for international users."
+                    },
+                    {
+                        "key": "InternationalStudents_DefaultChannels",
+                        "display_name": "Default channels",
+                        "type": "custom",
+                        "help_text": "SAML users are added to these channels."
+                    },
+                    {
+                        "key": "InternationalStudents_Users",
+                        "display_name": "Tracked SAML users",
+                        "type": "custom",
+                        "help_text": "Maintained automatically when SAML users are created. Do not change unnecessarily."
+                    },
+                    {
+                        "key": "InternationalStudents_EnglishChannels",
+                        "display_name": "English channels (allowlist)",
+                        "type": "custom",
+                        "help_text": "In Swedish teams (configured above), these whitelisted channels are not muted for tracked SAML users."
+                    }
+                ]
+            },
+            {
+                "key": "keycloak",
+                "title": "Keycloak",
+                "subtitle": "Keycloak access is also used by SAML onboarding and account migration.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {"key": "KeycloakEnabled", "display_name": "Enable Keycloak management", "type": "bool", "default": false},
+                    {
+                        "key": "KeycloakClientID",
+                        "display_name": "Client ID",
+                        "type": "text",
+                        "help_text": "Client ID used to request access tokens for checking international status."
+                    },
+                    {
+                        "key": "KeycloakClientSecret",
+                        "display_name": "Client secret",
+                        "type": "text",
+                        "help_text": "Client secret used to request access tokens. This value is hidden after saving.",
+                        "secret": true
+                    },
+                    {
+                        "key": "KeycloakModerationLogChannelID",
+                        "display_name": "Moderation log channel",
+                        "type": "custom",
+                        "help_text": "Optional channel for Keycloak ban and unban decisions. Ensure the plugin bot can post in this channel."
+                    }
+                ]
+            },
+            {
+                "key": "keycloak-account-migration",
+                "title": "Account migration",
+                "subtitle": "Credentials and example notifications for migrations between Keycloak/SAML and Google Workspace.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {"key": "MigrationEnabled", "display_name": "Enable account migration", "type": "bool", "default": false},
+                    {
+                        "key": "KeycloakMigrationGoogleServiceAccountKey",
+                        "display_name": "Google service account JSON key",
+                        "type": "longtext",
+                        "help_text": "Service account JSON key with domain-wide delegation for Google account migration.",
+                        "secret": true
+                    },
+                    {
+                        "key": "KeycloakMigrationGoogleAdminEmail",
+                        "display_name": "Google delegated administrator",
+                        "type": "text",
+                        "help_text": "Administrator email address to impersonate during account migration."
+                    },
+                    {
+                        "key": "KeycloakMigrationKTHDMText",
+                        "display_name": "KTH Google account example DM",
+                        "type": "longtext",
+                        "help_text": "Example DM for accounts created with /keycloak migrate-to-google create-kth. {{login_instructions}} reflects the KTH-button login by default, or the existing SAML login with --keep-mamo-login-through-keycloak. Available placeholders: {{username}}, {{account}}, and {{login_instructions}}.",
+                        "default": "Example DM to send to the migrated user:\n```text\nHi @{{username}},\n\nYour Mattermost account has been migrated to Google account {{account}}.\n\n{{login_instructions}}\n\nWith this account, you can access more chapter resources, including https://drive.fysiksektionen.se/ and https://mail.fysiksektionen.se/.\n\nIf you have any questions, you can DM me or get help at mattermaster@f.kth.se.\n\nSincerely,\nThe Physics Chapter Mattermost Team\n```"
+                    },
+                    {
+                        "key": "KeycloakMigrationKTHEmailText",
+                        "display_name": "KTH Google account example email",
+                        "type": "longtext",
+                        "help_text": "Example e-mail for accounts created with /keycloak migrate-to-google create-kth. {{login_instructions}} reflects the KTH-button login by default, or the existing SAML login with --keep-mamo-login-through-keycloak. Available placeholders: {{username}}, {{account}}, and {{login_instructions}}.",
+                        "default": "Example e-mail to send to the migrated user:\n```text\nHello {{username}},\n\nYour Mattermost account has been migrated to Google account {{account}}.\n\n{{login_instructions}}\n\nWith this account, you can access more chapter resources, including https://drive.fysiksektionen.se/ and https://mail.fysiksektionen.se/.\n\nIf you have any questions, reply to this e-mail or get help from mattermaster@f.kth.se.\n\nSincerely,\nThe Physics Chapter Mattermost Team\n```"
+                    },
+                    {
+                        "key": "KeycloakMigrationExternalDMText",
+                        "display_name": "External Google account example DM",
+                        "type": "longtext",
+                        "help_text": "Example DM for accounts created with /keycloak migrate-to-google create-external. {{login_instructions}} reflects the existing SAML login by default, or the @fysiksektionen.se account with the KTH button when --force-mamo-login-through-google is used. Available placeholders: {{username}}, {{account}}, {{password}}, and {{login_instructions}}.",
+                        "default": "Example DM to send to the migrated user:\n```text\nHi @{{username}},\n\nYour Mattermost account has been migrated to Google account {{account}} with the temporary password `{{password}}`.\n\n{{login_instructions}}\n\nFor direct Google sign-in (not Mattermost), visit https://accounts.google.com and use {{account}}. With this account, you can access more chapter resources, including https://drive.fysiksektionen.se/ and https://mail.fysiksektionen.se/.\n\nIf you have any questions, you can DM me or get help at mattermaster@f.kth.se.\n\nSincerely,\nThe Physics Chapter Mattermost Team\n```"
+                    },
+                    {
+                        "key": "KeycloakMigrationExternalEmailText",
+                        "display_name": "External Google account example email",
+                        "type": "longtext",
+                        "help_text": "Example e-mail for accounts created with /keycloak migrate-to-google create-external. {{login_instructions}} reflects the existing SAML login by default, or the @fysiksektionen.se account with the KTH button when --force-mamo-login-through-google is used. Available placeholders: {{username}}, {{account}}, {{password}}, and {{login_instructions}}.",
+                        "default": "Example e-mail to send to the migrated user:\n```text\nHello {{username}},\n\nYour Mattermost account has been migrated to Google account {{account}} with the temporary password `{{password}}`.\n\n{{login_instructions}}\n\nFor direct Google sign-in (not Mattermost), visit https://accounts.google.com and use {{account}}. With this account, you can access more chapter resources, including https://drive.fysiksektionen.se/ and https://mail.fysiksektionen.se/.\n\nIf you have any questions, reply to this e-mail or get help from mattermaster@f.kth.se.\n\nSincerely,\nThe Physics Chapter Mattermost Team\n```"
+                    }
+                ]
+            }
+        ]
+    },
+    "version": "0.1.0"
+}

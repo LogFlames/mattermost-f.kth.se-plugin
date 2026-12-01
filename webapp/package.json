@@ -1,15 +1,14 @@
 {
   "name": "webapp",
   "version": "1.0.0",
-  "description": "This plugin serves as a starting point for writing a Mattermost plugin.",
-  "main": "src/index.js",
+  "description": "Shared frontend tooling and components for the Mattermost plugins.",
   "scripts": {
     "build": "webpack --mode=production",
     "build:watch": "webpack --mode=production --watch",
     "debug": "webpack --mode=none",
     "debug:watch": "webpack --mode=development --watch",
-    "lint": "eslint --ignore-pattern node_modules --ignore-pattern dist --ext .js --ext .jsx --ext tsx --ext ts . --quiet --cache",
-    "fix": "eslint --ignore-pattern node_modules --ignore-pattern dist --ext .js --ext .jsx --ext tsx --ext ts . --quiet --fix --cache",
+    "lint": "eslint --config .eslintrc.json --ignore-pattern node_modules --ignore-pattern dist --ext .js --ext .jsx --ext tsx --ext ts . ../plugins/*/webapp/src --quiet --cache",
+    "fix": "eslint --config .eslintrc.json --ignore-pattern node_modules --ignore-pattern dist --ext .js --ext .jsx --ext tsx --ext ts . ../plugins/*/webapp/src --quiet --fix --cache",
     "test": "jest --forceExit --detectOpenHandles --verbose",
     "test:watch": "jest --watch",
     "test-ci": "jest --forceExit --detectOpenHandles --maxWorkers=2",
@@ -65,6 +64,13 @@
     "typescript": "5.9.3"
   },
   "jest": {
+    "roots": [
+      "<rootDir>/src",
+      "<rootDir>/../plugins"
+    ],
+    "modulePaths": [
+      "<rootDir>/node_modules"
+    ],
     "snapshotSerializers": [
       "<rootDir>/node_modules/enzyme-to-json/serializer"
     ],
@@ -74,7 +80,8 @@
     ],
     "clearMocks": true,
     "collectCoverageFrom": [
-      "src/**/*.{js,jsx}"
+      "src/**/*.{js,jsx}",
+      "../plugins/*/webapp/src/**/*.{js,jsx}"
     ],
     "coverageReporters": [
       "lcov",

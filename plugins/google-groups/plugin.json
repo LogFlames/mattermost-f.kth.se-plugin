@@ -1,0 +1,93 @@
+{
+    "id": "se.fysiksektionen.mattermost.google-groups",
+    "name": "Fysiksektionen Google Groups",
+    "description": "Manage Google Groups and synchronize Mattermost memberships",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {"bundle_path": "webapp/dist/main.js"},
+    "settings_schema": {
+        "header": "Google Groups Plugin settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for administrative action and sync audits."},
+            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Levels include all events from the preceding levels. Large actions use the team admin group size threshold. Errors are reported separately.", "options": [{"display_name": "Large actions only", "value": "large"}, {"display_name": "Large actions and sync starts/stops", "value": "syncs"}, {"display_name": "All user actions", "value": "users"}, {"display_name": "All actions, including scheduled sync changes", "value": "all"}], "default": "all"},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            ]},
+            {
+                "key": "google-workspace",
+                "title": "Google Workspace access",
+                "subtitle": "Credentials and configuration used by the Google Groups integration.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {"key": "GoogleGroupsSyncServiceAccountKey", "display_name": "Service account JSON key", "type": "longtext", "help_text": "Service account JSON key with domain-wide delegation. Group management is delegated to the requesting user's account.", "secret": true},
+                    {"key": "GoogleGroupsSyncAdminEmail", "display_name": "Delegated administrator email", "type": "text", "help_text": "Google Workspace administrator to impersonate for usergroup syncs and for channel operations if the user can see the group's direct members. Never used for group management.", "default": ""},
+                    {
+                        "key": "GoogleGroupsSyncAdminUsers",
+                        "display_name": "Administrator delegation users",
+                        "type": "custom",
+                        "help_text": "Mattermost users who don't need to see Google group members to perform channel operations. Group management always uses the caller's own account.",
+                        "default": []
+                    },
+                    {"key": "GoogleGroupsSyncDomain", "display_name": "Organization domain", "type": "text", "help_text": "Google Workspace domain for users, delegated accounts, and group names entered without a domain.", "default": "fysiksektionen.se"},
+                    {"key": "GoogleGroupsSyncAlternateDomain", "display_name": "Alternate Mattermost email domain", "type": "text", "help_text": "Mattermost user addresses in this domain are treated as addresses with the same local part in the organization domain. Clear to disable this mapping.", "default": "f.kth.se"},
+                    {"key": "GoogleGroupsSyncFallbackEmail", "display_name": "Fallback account email", "type": "text", "help_text": "Delegated Google account used only to view groups for Mattermost users without an address in the configured organization domain. It must not be added as a group member.", "default": "lonely-mattermost-utility-account@fysiksektionen.se"}
+                ]
+            },
+            {
+                "key": "group-management",
+                "title": "Group management",
+                "settings": [
+                    {"key": "GroupManagementEnabled", "display_name": "Enable group management", "type": "bool", "default": false}
+                ]
+            },
+            {
+                "key": "team-channel-sync",
+                "title": "Teams and channels",
+                "subtitle": "Manage group membership and recurring syncs for teams and channels.",
+                "settings": [
+                    {"key": "ChannelSyncEnabled", "display_name": "Enable team and channel group operations", "type": "bool", "default": false},
+                    {"key": "GoogleGroupChannelTeamAdminThreshold", "display_name": "Team admin group size threshold", "type": "number", "help_text": "Applies to /google group add, remove, sync add, sync remove, sync now, and scheduled syncs. Groups with more members require a team or system admin. Must be non-negative and no greater than the system admin threshold.", "default": 30},
+                    {"key": "GoogleGroupChannelSystemAdminThreshold", "display_name": "System admin group size threshold", "type": "number", "help_text": "Applies to /google group add, remove, sync add, sync remove, sync now, and scheduled syncs. Groups with more members require a system admin. Must be at least the team admin threshold.", "default": 100},
+                    {"key": "GoogleGroupsSyncMode", "display_name": "Sync mode", "type": "radio", "help_text": "Hourly syncs run at the 23rd minute. Continuous syncs cycle through team and channel syncs with a delay between operations. Usergroup syncs run daily at 17:23 Stockholm time.", "options": [{"display_name": "Hourly", "value": "hourly"}, {"display_name": "Continuous", "value": "continuous"}], "default": "hourly"},
+                    {"key": "GoogleGroupsSyncDelaySeconds", "display_name": "Continuous sync delay in seconds", "type": "number", "help_text": "In continuous mode, wait this many seconds after each scheduled team or channel sync before starting another. Must be positive.", "default": 10},
+                    {"key": "GoogleGroupsSyncOverview", "display_name": "Configured team and channel syncs", "type": "custom", "help_text": "View configured Google Group syncs across all teams."}
+                ]
+            },
+            {
+                "key": "usergroup-sync",
+                "title": "Usergroup sync",
+                "settings": [
+                    {"key": "UsergroupSyncEnabled", "display_name": "Enable usergroup sync", "type": "bool", "default": false},
+                    {
+                        "key": "GoogleGroupsUsergroupSyncs",
+                        "display_name": "Usergroup syncs",
+                        "type": "custom",
+                        "help_text": "Sync usergroups daily at 17:23 Stockholm time, on startup, and when usergroup sync settings change, using the admin account. Members not in the Google group and excluded users are removed unless report-only mode is enabled. Syncs do not expire.",
+                        "default": []
+                    },
+                    {
+                        "key": "GoogleGroupsUsergroupSyncReportOnly",
+                        "display_name": "Report usergroup changes instead",
+                        "type": "bool",
+                        "help_text": "Report required usergroup membership changes instead of applying them.",
+                        "default": false
+                    },
+                    {"key": "GoogleGroupsUsergroupSyncReportChannelID", "display_name": "Usergroup report channel ID", "type": "text", "help_text": "Channel ID for the usergroup changes report; required in report-only mode.", "default": ""}
+                ]
+            }
+        ]
+    }
+}

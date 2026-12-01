@@ -1,0 +1,69 @@
+{
+    "id": "se.fysiksektionen.mattermost.team-channels",
+    "name": "Fysiksektionen Teams and Channels",
+    "description": "Default channels, sidebar categories, and team membership commands",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {"bundle_path": "webapp/dist/main.js"},
+    "settings_schema": {
+        "header": "Team and channel settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for administrative action audits."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            ]},
+            {
+                "key": "team-membership",
+                "title": "Team membership",
+                "settings": [
+                    {"key": "TeamCommandsEnabled", "display_name": "Enable team and member commands", "type": "bool", "default": false},
+                    {"key": "TeamLeaveCleanupEnabled", "display_name": "Enable team leave cleanup", "type": "bool", "default": false}
+                ]
+            },
+            {
+                "key": "channel-membership",
+                "title": "Channel membership",
+                "settings": [
+                    {"key": "MassAddEnabled", "display_name": "Enable mass add", "type": "bool", "default": false}
+                ]
+            },
+            {
+                "key": "team-join-categories",
+                "title": "Category synchronization",
+                "subtitle": "Synchronize default channel categories and place newly joined team channels in their default categories.",
+                "settings": [
+                    {"key": "CategoriesEnabled", "display_name": "Enable category synchronization", "type": "bool", "default": false},
+                    {"key": "TeamJoinCategories_OnOffBool", "display_name": "Enable category placement on team join", "type": "bool", "default": false, "help_text": "Requires category synchronization. Queue category placement for a user's joined channels when they join a team, including Town Square and Off-Topic. Queued work pauses when disabled."}
+                ]
+            },
+            {
+                "key": "default-channels",
+                "title": "Default channels",
+                "subtitle": "Sort users into standard channels for teams",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {"key": "DefaultChannels_OnOffBool", "display_name": "Enable default channels", "type": "bool", "default": false, "help_text": "Automatically add new team members to configured channels. Team admins can use /default_channel set, unset, and list."},
+                    {
+                        "key": "DefaultChannels_Custom",
+                        "display_name": "Default channel configuration",
+                        "type": "custom",
+                        "help_text": "Manage default channels by team and native category. Press Save to apply additions and removals. Newly added defaults add current team members in the background."
+                    }
+                ]
+            }
+        ]
+    }
+}

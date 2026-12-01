@@ -1,0 +1,107 @@
+{
+    "id": "se.fysiksektionen.mattermost.message-utilities",
+    "name": "Fysiksektionen Message Utilities",
+    "description": "Message formatting and moderation utilities",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {
+        "bundle_path": "webapp/dist/main.js"
+    },
+    "settings_schema": {
+        "header": "Message utilities settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for moderation audits."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            ]},
+            {
+                "key": "text-emojis",
+                "title": "Text emoticons",
+                "subtitle": "",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "ConvertToTextEmojies",
+                        "display_name": "Prevent text-to-emoji conversion",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "Insert a zero-width space in supported text emoticons to prevent emoji conversion."
+                    }
+                ]
+            },
+            {
+                "key": "join-leave-free",
+                "title": "Join and leave message filtering",
+                "subtitle": "Prevents join/leave messages in configured channels.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "JoinLeaveFree_OnOffBool",
+                        "display_name": "Enable join and leave message filtering",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "This module is active in channels where @join-leave-free-bot is a member."
+                    },
+                    {
+                        "key": "JoinLeaveFree_BotUserId",
+                        "display_name": "Filtering bot",
+                        "type": "custom",
+                        "help_text": "The ID of the bot that will decide which channels should be join/leave-free."
+                    }
+                ]
+            },
+            {
+                "key": "moderator",
+                "title": "Moderator reminders",
+                "subtitle": "Moderates channels by reminding users to add titles to their messages.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "ModeratorBot_OnOffBool",
+                        "display_name": "Enable moderator reminders",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "This module complains at posts that are not in the correct format (uses @moderator-bot as a front man)."
+                    },
+                    {
+                        "key": "ModeratorBot_Channels",
+                        "display_name": "Channels to moderate",
+                        "type": "custom",
+                        "help_text": "A list of channels to complain at posts without titles."
+                    }
+                ]
+            },
+            {
+                "key": "reactions",
+                "title": "Reactions mentions",
+                "subtitle": "Expands @reactions in thread replies to mention all reactors on the root post.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "Reactions_OnOffBool",
+                        "display_name": "Enable reactions mentions",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When enabled, typing @reactions in a thread reply will be expanded to mention all users who reacted to the root post."
+                    }
+                ]
+            }
+        ]
+    }
+}
