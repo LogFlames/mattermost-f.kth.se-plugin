@@ -123,7 +123,7 @@ func TestGoogleGroupAlias(t *testing.T) {
 		categoryTestAPI: &categoryTestAPI{},
 		teamAdmins:      map[string]bool{"admin": true},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true}}
 	p.SetAPI(api)
 	for _, suffix := range []string{
 		"", " unknown", " add", " remove", " manage", " sync",
@@ -171,7 +171,7 @@ func TestGoogleGroupConfirmationRequesterDisplay(t *testing.T) {
 			api := &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{
 				kv: map[string][]byte{}, user: &model.User{Id: "caller", Email: "caller@example.org"},
 			}}
-			p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example", GoogleGroupsSyncFallbackEmail: "fallback@example.org"}}
+			p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example", GoogleGroupsSyncFallbackEmail: "fallback@example.org"}}
 			p.SetAPI(api)
 			response, err := p.openGoogleGroupConfirmationText(
 				&model.CommandArgs{UserId: "caller", TriggerId: "trigger"},
@@ -190,7 +190,7 @@ func TestGoogleGroupConfirmationRequesterDisplay(t *testing.T) {
 }
 
 func TestNormalizeGoogleGroupEmail(t *testing.T) {
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se"}}
 	for _, tc := range []struct {
 		input string
 		want  string
@@ -210,7 +210,7 @@ func TestNormalizeGoogleGroupEmail(t *testing.T) {
 			t.Errorf("normalizeGoogleGroupEmail(%q) = %q, %v; want %q, ok=%t", tc.input, got, err, tc.want, tc.ok)
 		}
 	}
-	p = &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
+	p = &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
 	if got, err := p.normalizeGoogleGroupEmail("team"); err != nil || got != "team@example.org" {
 		t.Fatalf("configured domain was not used: %q, %v", got, err)
 	}
@@ -291,7 +291,7 @@ func TestGoogleGroupConfirmationHidesUnmatchedGroupAddresses(t *testing.T) {
 			"nested-user@example.org": {Id: "nested-user", Email: "nested-user@example.org"},
 		},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
 	p.SetAPI(api)
 	snapshot := &googleDirectoryGroupSnapshot{
 		Group: googleDirectoryGroup{Email: "team@example.org", Name: "Team"},
@@ -324,7 +324,7 @@ func TestGoogleGroupConfirmationHidesUnmatchedGroupAddresses(t *testing.T) {
 
 func TestGoogleGroupActingEmailUsesCallerOrFallback(t *testing.T) {
 	base := &categoryTestAPI{user: &model.User{Id: "user", Email: "person@fysiksektionen.se"}}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncFallbackEmail: "lonely-mattermost-utility-account@fysiksektionen.se"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncFallbackEmail: "lonely-mattermost-utility-account@fysiksektionen.se"}}
 	api := &googleGroupSyncTestAPI{categoryTestAPI: base}
 	p.SetAPI(api)
 
@@ -363,7 +363,7 @@ func TestGoogleOrganizationEmailMapsAlternateDomain(t *testing.T) {
 
 func TestGoogleGroupDelegatesAlternateDomainUser(t *testing.T) {
 	api := &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{user: &model.User{Id: "user", Email: "person@alternate.example"}}}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example", GoogleGroupsSyncFallbackEmail: "fallback@example.org"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example", GoogleGroupsSyncFallbackEmail: "fallback@example.org"}}
 	p.SetAPI(api)
 	for _, getEmail := range []func(string) (string, error){p.googleGroupActingEmail, p.googleGroupOwnActingEmail} {
 		if got, err := getEmail("user"); err != nil || got != "person@example.org" {
@@ -378,7 +378,7 @@ func TestGoogleGroupDelegatesAlternateDomainUser(t *testing.T) {
 
 func TestGoogleGroupDelegationConfiguration(t *testing.T) {
 	base := &categoryTestAPI{user: &model.User{Id: "user", Email: "person@example.org"}}
-	config := &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncFallbackEmail: "fallback@example.org", GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncAdminUsers: []string{"user"}}
+	config := &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncFallbackEmail: "fallback@example.org", GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncAdminUsers: []string{"user"}}
 	p := &Plugin{configuration: config}
 	p.SetAPI(&googleGroupSyncTestAPI{categoryTestAPI: base})
 	if got, err := p.googleGroupActingEmail("user"); err != nil || got != "admin@example.org" {
@@ -406,7 +406,7 @@ func TestGoogleGroupDelegationConfiguration(t *testing.T) {
 }
 
 func TestGoogleUtilityAccountIsNeverAGroupMember(t *testing.T) {
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncFallbackEmail: "another-fallback@fysiksektionen.se"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncFallbackEmail: "another-fallback@fysiksektionen.se"}}
 	if p.isGoogleFallbackEmail("lonely-mattermost-utility-account@fysiksektionen.se") {
 		t.Fatal("only the configured fallback account should be protected")
 	}
@@ -438,7 +438,7 @@ func TestGoogleGroupSyncOnlyAddsEligibleUsers(t *testing.T) {
 			"existing": {ChannelId: "channel", UserId: "existing"},
 		},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncFallbackEmail: "lonely-mattermost-utility-account@fysiksektionen.se"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncFallbackEmail: "lonely-mattermost-utility-account@fysiksektionen.se"}}
 	p.SetAPI(api)
 	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{
 		{Email: "existing@fysiksektionen.se", Type: "USER"},
@@ -477,7 +477,7 @@ func TestGoogleGroupTeamSyncAddsOnlyEligibleUsers(t *testing.T) {
 			"existing": {TeamId: "team", UserId: "existing"},
 		},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncFallbackEmail: "fallback@example.org",
 	}}
 	p.SetAPI(api)
@@ -586,7 +586,7 @@ func TestGoogleGroupTeamCommandAuthorizationAndChannelRequirements(t *testing.T)
 		teamAdmins:      map[string]bool{"requester": true},
 		channelMembers:  map[string]*model.ChannelMember{"requester": {ChannelId: "channel", UserId: "requester"}},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
 	p.SetAPI(api)
 
 	args := &model.CommandArgs{Command: "/google group team add group@example.org", UserId: "requester", TeamId: "team", ChannelId: "channel"}
@@ -660,7 +660,7 @@ func TestGoogleGroupTeamSyncStartAndPairedChannelSync(t *testing.T) {
 		teamMembers:    map[string]*model.TeamMember{},
 		channelMembers: map[string]*model.ChannelMember{"requester": {ChannelId: "channel", UserId: "requester"}},
 	}
-	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 	}}
@@ -778,7 +778,7 @@ func TestGoogleGroupSyncFindsAlternateMattermostAddress(t *testing.T) {
 		},
 		channelMembers: map[string]*model.ChannelMember{},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example"}}
 	p.SetAPI(api)
 	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{
 		{Email: "member@example.org", Type: "USER"},
@@ -808,7 +808,7 @@ func TestGoogleGroupSyncFindsAlternateMattermostAddress(t *testing.T) {
 }
 
 func TestGoogleGroupSizePermissionBoundary(t *testing.T) {
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100}}
 	api := &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{adminTeam: "team"}, systemAdmins: map[string]bool{"system": true}}
 	p.SetAPI(api)
 	if got := p.googleGroupChannelPermissionMessage("member", "team", 30); got != "" {
@@ -861,7 +861,7 @@ func TestGoogleGroupChannelCommandRequiresChannelMemberPermission(t *testing.T) 
 		channelMembers:     map[string]*model.ChannelMember{"caller": {ChannelId: "channel", UserId: "caller"}},
 		channelPermissions: map[*model.Permission]bool{},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
 	p.SetAPI(api)
 
 	response, appErr := p.googleGroupChannelCommand(&model.CommandArgs{
@@ -1142,7 +1142,7 @@ func TestGoogleGroupAuthorizationErrorMessages(t *testing.T) {
 				},
 				channelMembers: map[string]*model.ChannelMember{"caller": {ChannelId: "channel", UserId: "caller"}},
 			}
-			p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key}}
+			p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key}}
 			p.SetAPI(api)
 			response, appErr := p.ExecuteCommand(nil, &model.CommandArgs{
 				Command: "/google group add team@example.org", UserId: "caller", TeamId: "team", ChannelId: "channel",
@@ -1246,7 +1246,7 @@ func TestGoogleGroupDerivedMembershipFallback(t *testing.T) {
 			if tc.noAdmin {
 				adminEmail = ""
 			}
-			p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAdminEmail: adminEmail, GoogleGroupsSyncServiceAccountKey: key}}
+			p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAdminEmail: adminEmail, GoogleGroupsSyncServiceAccountKey: key}}
 			snapshot, actor, err := p.googleGroupChannelSnapshot("team@example.org", "requester@example.org")
 			if (err != nil) != tc.wantError || (adminRequests > 0) != tc.wantAdmin {
 				t.Fatalf("snapshot=%+v actor=%s error=%v admin requests=%d", snapshot, actor, err, adminRequests)
@@ -1294,7 +1294,7 @@ func TestGoogleGroupDirectAccessCloudIdentityErrors(t *testing.T) {
 				}
 				return tc.membersCode, tc.membersBody
 			})
-			p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncServiceAccountKey: key}}
+			p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncServiceAccountKey: key}}
 			err := p.verifyGoogleGroupDirectAccess("team@example.org", "requester@example.org")
 			if (err != nil) != tc.wantError {
 				t.Fatalf("direct access error = %v", err)
@@ -1352,7 +1352,7 @@ func TestGoogleGroupFallbackSyncRechecksCreator(t *testing.T) {
 		teamMembers:    map[string]*model.TeamMember{"indirect": {UserId: "indirect", TeamId: "team"}},
 		channelMembers: map[string]*model.ChannelMember{"requester": {ChannelId: "channel", UserId: "requester"}},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 	}}
@@ -1520,7 +1520,7 @@ func TestGoogleGroupConfirmationAuthorizationError(t *testing.T) {
 		},
 		channelMembers: map[string]*model.ChannelMember{"caller": {ChannelId: "channel", UserId: "caller"}},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key}}
 	p.SetAPI(api)
 	response, appErr := p.ExecuteCommand(nil, &model.CommandArgs{
 		Command: "/google group add team@example.org", UserId: "caller", TeamId: "team", ChannelId: "channel", TriggerId: "trigger",
@@ -1632,7 +1632,7 @@ func TestGoogleSyncNowPreviewAndConfirmation(t *testing.T) {
 		},
 		channelMembers: map[string]*model.ChannelMember{"requester": {ChannelId: "target", UserId: "requester"}},
 	}
-	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 	}}
@@ -1812,7 +1812,7 @@ func TestGoogleSyncRequiresAdminForEveryCommand(t *testing.T) {
 	api := &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}, teamAdmins: map[string]bool{}, systemAdmins: map[string]bool{}}
 	p := &Plugin{}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{Enabled: true, ChannelSyncEnabled: true})
+	p.setConfiguration(&configuration{ChannelSyncEnabled: true})
 	for _, command := range []string{
 		"/google group sync start team@example.org 2099-01-01",
 		"/google group sync list",
@@ -1831,10 +1831,10 @@ func TestGoogleSyncRequiresAdminForEveryCommand(t *testing.T) {
 }
 
 func TestGoogleGroupSyncScheduleDescription(t *testing.T) {
-	if got := googleGroupSyncScheduleDescription(&configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true}); got != "immediately, then hourly" {
+	if got := googleGroupSyncScheduleDescription(&configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true}); got != "immediately, then hourly" {
 		t.Fatalf("hourly schedule = %q", got)
 	}
-	if got := googleGroupSyncScheduleDescription(&configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	if got := googleGroupSyncScheduleDescription(&configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 30,
 	}); got != "immediately, then continuously with a 30-second delay between operations" {
 		t.Fatalf("continuous schedule = %q", got)
@@ -1861,7 +1861,7 @@ func TestGoogleSyncDeadlineRequiresSystemAdminBeyondOneYear(t *testing.T) {
 		systemAdmins:   map[string]bool{},
 		channelMembers: map[string]*model.ChannelMember{"caller": {ChannelId: "channel", UserId: "caller"}},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key}}
 	p.SetAPI(api)
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -1913,7 +1913,7 @@ func TestGoogleLegacyMemberConfirmationDisabled(t *testing.T) {
 	api := &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{googleGroupConfirmationPrefix + id: data}}}
 	p := &Plugin{}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{Enabled: true, ChannelSyncEnabled: true})
+	p.setConfiguration(&configuration{ChannelSyncEnabled: true})
 	body, _ := json.Marshal(model.SubmitDialogRequest{CallbackId: googleGroupConfirmationID, State: id, UserId: "requester", TeamId: "team", ChannelId: "channel"})
 	request := httptest.NewRequest(http.MethodPost, "/google-groups/confirm", bytes.NewReader(body))
 	request.Header.Set("Mattermost-User-Id", "requester")
@@ -1926,7 +1926,7 @@ func TestGoogleLegacyMemberConfirmationDisabled(t *testing.T) {
 
 func TestGoogleConfirmationRechecksFeatureAfterLock(t *testing.T) {
 	api := &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}}
-	p := &Plugin{configuration: &configuration{Enabled: true}}
+	p := &Plugin{configuration: &configuration{}}
 	p.SetAPI(api)
 	for _, action := range []string{"manage_add", "sync_add", "sync_remove"} {
 		if _, err := p.applyGoogleGroupConfirmation(googleGroupConfirmation{Action: action}); err == nil || !strings.Contains(err.Error(), "disabled") {
@@ -1975,7 +1975,7 @@ func TestGoogleChannelCommands(t *testing.T) {
 			"nested":    {ChannelId: "channel", UserId: "nested"},
 		},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 	}}
@@ -2042,7 +2042,7 @@ func TestGoogleChannelRemovalReportsPartialFailure(t *testing.T) {
 	}
 	p := &Plugin{}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{Enabled: true, ChannelSyncEnabled: true})
+	p.setConfiguration(&configuration{ChannelSyncEnabled: true})
 	count, err := p.removeGoogleGroupChannelMembers(&googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{
 		{Email: "a@example.org", Type: "USER"}, {Email: "b@example.org", Type: "USER"},
 	}}, "channel", "requester")
@@ -2077,7 +2077,7 @@ func TestGoogleChannelLargeGroupPermissionRechecked(t *testing.T) {
 		categoryTestAPI: base, teamAdmins: map[string]bool{},
 		channelMembers: map[string]*model.ChannelMember{"requester": {ChannelId: "channel", UserId: "requester"}},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 	}}
@@ -2125,7 +2125,7 @@ func TestGoogleSyncListDeniesInaccessibleGroup(t *testing.T) {
 		categoryTestAPI: base, teamAdmins: map[string]bool{"requester": true},
 		channelMembers: map[string]*model.ChannelMember{"requester": {ChannelId: "channel", UserId: "requester"}},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key}}
 	p.SetAPI(api)
 	response, appErr := p.googleGroupSyncCommand(&model.CommandArgs{Command: "/google group sync list", UserId: "requester", TeamId: "team", ChannelId: "channel"})
 	if appErr != nil || !strings.Contains(response.Text, "no syncs were listed") || strings.Contains(response.Text, "Private group") {
@@ -2144,7 +2144,7 @@ func TestGoogleScheduledSyncSkipsRevokedCreator(t *testing.T) {
 	recordKey := googleGroupSyncKey("team", "channel", job.GroupEmail)
 	base := &categoryTestAPI{kv: map[string][]byte{recordKey: data}, user: &model.User{Id: "requester", Email: "requester@fysiksektionen.se"}}
 	api := &googleGroupSyncTestAPI{categoryTestAPI: base}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key}}
 	p.SetAPI(api)
 	p.runGoogleGroupSyncJobs(context.Background())
 	if reads != 0 || !bytes.Equal(api.kv[recordKey], data) {
@@ -2176,7 +2176,7 @@ func TestGoogleSyncStartAndStop(t *testing.T) {
 		teamMembers:    map[string]*model.TeamMember{"indirect": {UserId: "indirect", TeamId: "team"}},
 		channelMembers: map[string]*model.ChannelMember{"requester": {ChannelId: "channel", UserId: "requester"}},
 	}
-	p := &Plugin{googleSyncWake: make(chan struct{}, 1), configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{googleSyncWake: make(chan struct{}, 1), configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 	}}
@@ -2332,7 +2332,7 @@ func TestGoogleGroupSyncCreatorCanStopWithoutGoogleAccess(t *testing.T) {
 					"creator": {ChannelId: "channel", UserId: "creator"},
 				},
 			}
-			p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
+			p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
 			p.SetAPI(api)
 			args := &model.CommandArgs{
 				Command: command, UserId: "creator", TeamId: "team", ChannelId: "channel", TriggerId: "trigger",
@@ -2401,7 +2401,7 @@ func TestGoogleGroupSyncCreatorCanStopWithoutGoogleAccess(t *testing.T) {
 				"requester": {ChannelId: "channel", UserId: "requester"},
 			},
 		}
-		p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
+		p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
 		p.SetAPI(api)
 		response, appErr := p.googleGroupSyncCommand(&model.CommandArgs{
 			Command: "/google group sync stop group@example.org", UserId: "requester",
@@ -2441,7 +2441,7 @@ func TestGoogleGroupAddRejectsGroupIdentity(t *testing.T) {
 		}
 	})
 	base := &categoryTestAPI{kv: map[string][]byte{}, user: &model.User{Id: "requester", Email: "group@fysiksektionen.se"}}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key}}
 	p.SetAPI(&googleGroupSyncTestAPI{categoryTestAPI: base})
 	snapshot, err := p.googleGroupSnapshot("target@fysiksektionen.se", "group@fysiksektionen.se", false)
 	if err != nil {
@@ -2544,7 +2544,7 @@ func TestGoogleGroupManageDelegatesCallerAndChangesSelectedUser(t *testing.T) {
 	target := &model.User{Id: "target", Username: "target", Email: "target@example.org"}
 	base := &categoryTestAPI{kv: map[string][]byte{}, user: &model.User{Id: "caller", Email: "caller@example.org"}}
 	api := &googleGroupSyncTestAPI{categoryTestAPI: base, usersByID: map[string]*model.User{"target": target}, usersByName: map[string]*model.User{"target": target}}
-	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncServiceAccountKey: key, GoogleGroupsSyncDomain: "example.org",
 		GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncFallbackEmail: "fallback@example.org",
 		GoogleGroupsSyncAdminUsers: []string{"caller"},
@@ -2665,7 +2665,7 @@ func TestGoogleGroupManageGetDirectMembers(t *testing.T) {
 		return http.StatusNotFound, `{}`
 	})
 	api := &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{user: &model.User{Id: "caller", Email: "caller@example.org"}}}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncAdminUsers: []string{"caller"},
 		GoogleGroupsSyncFallbackEmail: "fallback@example.org",
@@ -2762,7 +2762,7 @@ func TestGoogleGroupManageCannotRemoveCaller(t *testing.T) {
 		usersByID:       map[string]*model.User{"other": alias},
 		usersByName:     map[string]*model.User{"caller": caller, "other": alias, "same-email": sameEmail},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key}}
 	p.SetAPI(api)
 	args := &model.CommandArgs{UserId: "caller", TeamId: "team", ChannelId: "channel", TriggerId: "trigger"}
 	for _, username := range []string{"caller", "same-email"} {
@@ -2807,7 +2807,7 @@ func TestGoogleChannelDelegationRevocationInvalidatesConfirmation(t *testing.T) 
 	api := &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{
 		kv: map[string][]byte{}, user: &model.User{Id: "caller", Email: "caller@example.org"},
 	}}
-	config := &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncAdminUsers: []string{"caller"}}
+	config := &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncAdminUsers: []string{"caller"}}
 	p := &Plugin{configuration: config}
 	p.SetAPI(api)
 	plan := googleGroupConfirmation{Action: "channel_add", UserID: "caller", ActingEmail: "admin@example.org"}
@@ -2856,7 +2856,7 @@ func TestGoogleChannelUsesSelectedAdminDelegation(t *testing.T) {
 		},
 		channelMembers: map[string]*model.ChannelMember{"caller": {ChannelId: "channel", UserId: "caller"}},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncAdminUsers: []string{"caller"}, GoogleGroupsSyncServiceAccountKey: key}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAdminEmail: "admin@example.org", GoogleGroupsSyncAdminUsers: []string{"caller"}, GoogleGroupsSyncServiceAccountKey: key}}
 	p.SetAPI(api)
 	response, appErr := p.ExecuteCommand(nil, &model.CommandArgs{
 		Command: "/google group add team@example.org", UserId: "caller", TeamId: "team", ChannelId: "channel", TriggerId: "trigger",
@@ -2878,7 +2878,7 @@ func TestGoogleChannelUsesSelectedAdminDelegation(t *testing.T) {
 }
 
 func TestGoogleManageOnlyRecognizesDirectUserMembers(t *testing.T) {
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
 	members := []googleDirectoryGroupMember{{Email: "target@example.org", Type: "GROUP"}}
 	if _, ok := p.googleGroupMember(members, "target@example.org"); ok {
 		t.Fatal("group was treated as a user member")
@@ -2890,7 +2890,7 @@ func TestGoogleManageOnlyRecognizesDirectUserMembers(t *testing.T) {
 }
 
 func TestGoogleManageRecognizesAlternateDomainMembership(t *testing.T) {
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example",
 	}}
 	members := []googleDirectoryGroupMember{
@@ -2943,7 +2943,7 @@ func TestGoogleGroupAddUsesVerifiedUser(t *testing.T) {
 		}
 	})
 	base := &categoryTestAPI{kv: map[string][]byte{}, user: &model.User{Id: "requester", Email: "person@f.kth.se"}}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncAlternateDomain: "f.kth.se", GoogleGroupsSyncServiceAccountKey: key}}
+	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncAlternateDomain: "f.kth.se", GoogleGroupsSyncServiceAccountKey: key}}
 	p.SetAPI(&googleGroupSyncTestAPI{categoryTestAPI: base})
 	snapshot, err := p.googleGroupSnapshot("target@fysiksektionen.se", "person@fysiksektionen.se", false)
 	if err != nil {

@@ -41,8 +41,9 @@ Run `npm ci --prefix webapp` once, then `make -C plugins/<name> dist`.
 - **Settings.** Declare settings in `plugin.json` under
   `settings_schema`. Each key maps to an exported field of the server
   `configuration` struct, loaded with `API.LoadPluginConfiguration` in
-  `OnConfigurationChange`. Plugin and feature switches default to `false`, and
-  disabled features must do nothing, including resumed durable work. Deep-copy
+  `OnConfigurationChange`. Feature switches default to `false`, and disabled
+  features must do nothing, including resumed durable work. Mattermost controls
+  whether the plugin itself is enabled. Deep-copy
   slices before storing the configuration.
 - **Custom settings (`"type": "custom"`).** Register a React component per key in
   `webapp/src/index.js` with `registry.registerAdminConsoleCustomSetting`. Reuse

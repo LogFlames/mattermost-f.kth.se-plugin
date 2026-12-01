@@ -21,7 +21,7 @@ const (
 )
 
 func (p *Plugin) ChannelWillBeArchived(_ *plugin.Context, channel *model.Channel) string {
-	if config := p.getConfiguration(); !config.Enabled || !config.CategoriesEnabled {
+	if config := p.getConfiguration(); !config.CategoriesEnabled {
 		return ""
 	}
 	if channel == nil || channel.TeamId == "" || channel.DefaultCategoryName == "" ||
@@ -33,7 +33,7 @@ func (p *Plugin) ChannelWillBeArchived(_ *plugin.Context, channel *model.Channel
 		OldName: channel.DefaultCategoryName, CreatedAt: time.Now().UnixMilli(),
 	}
 	if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
-		p.reportError("Cannot queue archived channel category cleanup", "channel_id", channel.Id, "error", err.Error())
+		p.reportError("Cannot queue archived channel category cleanup", "channel_id", channel.Id, "error", err)
 		return "Could not schedule category cleanup. Please try again."
 	}
 	return ""
@@ -52,10 +52,10 @@ func (p *Plugin) queueLeftChannelCategory(member *model.ChannelMember) {
 		}
 		job.TeamID, job.OldName = channel.TeamId, channel.DefaultCategoryName
 	} else {
-		p.reportError("Cannot look up left channel for category cleanup; queued for retry", "channel_id", member.ChannelId, "error", err.Error())
+		p.reportError("Cannot look up left channel for category cleanup; queued for retry", "channel_id", member.ChannelId, "error", err)
 	}
 	if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
-		p.reportError("Cannot queue left channel category cleanup", "channel_id", member.ChannelId, "user_id", member.UserId, "error", err.Error())
+		p.reportError("Cannot queue left channel category cleanup", "channel_id", member.ChannelId, "user_id", member.UserId, "error", err)
 	}
 }
 

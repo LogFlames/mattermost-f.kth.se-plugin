@@ -57,7 +57,7 @@ func (p *Plugin) executeMassAddCommand(c *plugin.Context, args *model.CommandArg
 	added, failed, skipped := 0, 0, 0
 	stopped := false
 	for _, user := range users {
-		if config := p.getConfiguration(); !config.Enabled || !config.MassAddEnabled {
+		if config := p.getConfiguration(); !config.MassAddEnabled {
 			stopped = true
 			break
 		}
@@ -68,7 +68,7 @@ func (p *Plugin) executeMassAddCommand(c *plugin.Context, args *model.CommandArg
 		member, addErr := p.API.AddUserToChannel(args.ChannelId, user.Id, args.UserId)
 		if addErr != nil {
 			failed++
-			p.reportError("Mass add could not add a user", "user_id", user.Id, "channel_id", args.ChannelId, "error", addErr.Error())
+			p.reportError("Mass add could not add a user", "user_id", user.Id, "channel_id", args.ChannelId, "error", addErr)
 		} else if member == nil {
 			failed++
 			p.reportError("Mass add returned no membership", "user_id", user.Id, "channel_id", args.ChannelId)

@@ -54,7 +54,7 @@ func TestGoogleChannelSyncAdditionNotifications(t *testing.T) {
 	}}
 	p := &Plugin{
 		pluginBot: model.Bot{UserId: "bot"},
-		configuration: &configuration{Enabled: true, ChannelSyncEnabled: true,
+		configuration: &configuration{ChannelSyncEnabled: true,
 			GoogleGroupsSyncAddedDMText: "Custom: {{channel}}; group {{group}}; ask {{creator}}."},
 	}
 	p.SetAPI(api)
@@ -140,7 +140,7 @@ func TestGoogleTeamSyncAdditionNotifications(t *testing.T) {
 		teamMembers:     map[string]*model.TeamMember{},
 	}}
 	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{
-		Enabled: true, ChannelSyncEnabled: true,
+		ChannelSyncEnabled:              true,
 		GoogleGroupsTeamSyncAddedDMText: "Custom: {{team}}; group {{group}}; ask {{creator}}.",
 	}}
 	p.SetAPI(api)
@@ -164,7 +164,7 @@ func TestGoogleTeamSyncAdditionNotifications(t *testing.T) {
 		len(api.dmUsers) != 2 || api.dmUsers[0] != "bot" || api.dmUsers[1] != "member" {
 		t.Fatalf("incorrect team notification: posts=%+v dm users=%v", api.posts, api.dmUsers)
 	}
-	p.setConfiguration(&configuration{Enabled: true, ChannelSyncEnabled: true,
+	p.setConfiguration(&configuration{ChannelSyncEnabled: true,
 		GoogleGroupsTeamSyncAddedDMText: "Custom: {{team}}; ask {{creator}}."})
 	delete(api.teamMembers, "member")
 	if added, err := p.syncGoogleGroupTeamMembersUntil(snapshot, job, true); err != nil || added != 1 ||

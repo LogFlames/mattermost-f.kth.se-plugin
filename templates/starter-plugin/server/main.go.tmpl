@@ -12,7 +12,6 @@ import (
 
 // Setting names must match the keys in plugin.json.
 type configuration struct {
-	Enabled        bool
 	ErrorChannelID string
 	AuditChannelID string
 }
@@ -65,11 +64,8 @@ func (p *Plugin) audit(message string) {
 	}
 }
 
-// Example hook. Features must do nothing unless the plugin and the feature are enabled.
+// Example hook. Features must do nothing unless their feature switches are enabled.
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
-	if config := p.getConfiguration(); !config.Enabled {
-		return
-	}
 	// Implement the feature here.
 }
 

@@ -222,7 +222,7 @@ func TestKeycloakGet(t *testing.T) {
 			p, base := newAdminTestPlugin(t)
 			base.users[1].AuthService = model.ServiceOpenid
 			base.users[1].AuthData = tt.authData
-			p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+			p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 			detailRequests := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
@@ -354,7 +354,7 @@ func TestKeycloakSetLoginMethod(t *testing.T) {
 					return 404, `{}`
 				}
 			})
-			p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test", KeycloakMigrationGoogleServiceAccountKey: key})
+			p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test", KeycloakMigrationGoogleServiceAccountKey: key})
 			oldURL := keycloakURL
 			keycloakURL = "https://keycloak.test"
 			t.Cleanup(func() { keycloakURL = oldURL })
@@ -440,7 +440,7 @@ func TestKeycloakMigrationsUpdateMattermostAuth(t *testing.T) {
 					return 404, `{}`
 				}
 			})
-			p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test", KeycloakMigrationGoogleServiceAccountKey: key})
+			p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test", KeycloakMigrationGoogleServiceAccountKey: key})
 			oldURL := keycloakURL
 			keycloakURL = "https://keycloak.test"
 			t.Cleanup(func() { keycloakURL = oldURL })
@@ -523,7 +523,7 @@ func TestKeycloakDeleteUser(t *testing.T) {
 			p, base := newAdminTestPlugin(t)
 			api := &keycloakBanTestAPI{adminTestAPI: base}
 			p.SetAPI(api)
-			p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+			p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 			base.users[1].AuthData = model.NewPointer("id123")
 			base.users[1].AuthService = model.UserAuthServiceSaml
 			if tt.deactivateErr {
@@ -586,7 +586,7 @@ func TestKeycloakDeleteUserByEmail(t *testing.T) {
 			base.users[1].Email = tt.mattermostEmail
 			api := &keycloakDeleteEmailTestAPI{keycloakBanTestAPI: &keycloakBanTestAPI{adminTestAPI: base}}
 			p.SetAPI(api)
-			p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+			p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 			searched, deleted := false, false
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
@@ -632,7 +632,7 @@ func TestMigrationMattermostUserRequiresAtUsername(t *testing.T) {
 
 func TestKeycloakResetPassword(t *testing.T) {
 	p, api := newAdminTestPlugin(t)
-	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, AuditChannelID: "audit", KeycloakClientID: "test", KeycloakClientSecret: "test"})
+	p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, AuditChannelID: "audit", KeycloakClientID: "test", KeycloakClientSecret: "test"})
 
 	existing := api.users[1]
 	existing.AuthData = model.NewPointer("keycloak123")
@@ -683,7 +683,7 @@ func TestKeycloakBanUnban(t *testing.T) {
 	p, base := newAdminTestPlugin(t)
 	api := &keycloakBanTestAPI{adminTestAPI: base}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+	p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 
 	existing := api.users[1]
 	existing.AuthData = model.NewPointer("keycloak123")
@@ -818,7 +818,7 @@ func TestKeycloakModerationLog(t *testing.T) {
 			p, base := newAdminTestPlugin(t)
 			api := &keycloakBanTestAPI{adminTestAPI: base}
 			p.SetAPI(api)
-			p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true,
+			p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true,
 				KeycloakClientID: "test", KeycloakClientSecret: "test", KeycloakModerationLogChannelID: test.channel,
 			})
 			api.users[1].AuthData = model.NewPointer("keycloak123")
@@ -880,7 +880,7 @@ func TestKeycloakModerationLog(t *testing.T) {
 
 func TestKeycloakMigrateToGoogleUnmigrate(t *testing.T) {
 	p, api := newAdminTestPlugin(t)
-	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+	p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 
 	existing := api.users[1]
 	existing.AuthService = model.ServiceOpenid
@@ -985,7 +985,7 @@ func TestKeycloakBooleanAttributes(t *testing.T) {
 
 func TestGoogleMigrationKeycloakConflictsAllowBindTarget(t *testing.T) {
 	p, _ := newAdminTestPlugin(t)
-	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+	p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1072,7 +1072,7 @@ func TestMigrationNotificationsDescribeActualLogin(t *testing.T) {
 		api := &keycloakNotificationTestAPI{adminTestAPI: base}
 		p.SetAPI(api)
 		instructions := keycloakMigrationLoginInstructions("create-kth", keep, "existing@fysiksektionen.se")
-		p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true,
+		p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true,
 			KeycloakMigrationKTHDMText:    "Account: {{account}}. {{login_instructions}}",
 			KeycloakMigrationKTHEmailText: "Account: {{account}}. {{login_instructions}}",
 		})
@@ -1092,7 +1092,7 @@ func TestMigrationNotificationsDescribeActualLogin(t *testing.T) {
 }
 
 func TestKeycloakMigrationNotificationTextBranches(t *testing.T) {
-	configuration := &configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true,
+	configuration := &configuration{KeycloakEnabled: true, MigrationEnabled: true,
 		KeycloakMigrationDMText:            "generic DM",
 		KeycloakMigrationEmailText:         "generic email",
 		KeycloakMigrationKTHDMText:         "KTH DM",
@@ -1220,7 +1220,7 @@ func TestKeycloakNewUserInternational(t *testing.T) {
 	for _, allowed := range []bool{false, true} {
 		created = nil
 		p, _ := newAdminTestPlugin(t)
-		p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, KeycloakAllowInternationalCreation: allowed, AuditChannelID: "audit", KeycloakClientID: "test", KeycloakClientSecret: "test"})
+		p.setConfiguration(&configuration{KeycloakEnabled: true, KeycloakAllowInternationalCreation: allowed, AuditChannelID: "audit", KeycloakClientID: "test", KeycloakClientSecret: "test"})
 		response, appErr := p.keycloakCommand(&model.CommandArgs{UserId: "admin", Command: "/keycloak new-user intl@example.org temp-pass Intl User intluser yes"})
 		if appErr != nil {
 			t.Fatal(appErr)

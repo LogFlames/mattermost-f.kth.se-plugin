@@ -23,7 +23,6 @@ type Plugin struct {
 }
 
 type configuration struct {
-	Enabled        bool
 	ErrorChannelID string
 }
 
@@ -57,7 +56,7 @@ func (p *Plugin) OnActivate() error {
 }
 
 func (p *Plugin) reportError(operation string, err error) {
-	p.reporter.Error(p.API, p.botID, p.getConfiguration().ErrorChannelID, operation, "error", err.Error())
+	p.reporter.Error(p.API, p.botID, p.getConfiguration().ErrorChannelID, operation, "error", err)
 }
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
@@ -65,10 +64,6 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Path != "/stats" && r.URL.Path != "/stats/channels" {
 		http.NotFound(w, r)
-		return
-	}
-	if !p.getConfiguration().Enabled {
-		http.Error(w, "Statistics are disabled.", http.StatusServiceUnavailable)
 		return
 	}
 	p.serveStats(w, r)

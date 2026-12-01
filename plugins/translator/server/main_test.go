@@ -45,7 +45,7 @@ func (a *translatorReactionTestAPI) GetPost(id string) (*model.Post, *model.AppE
 }
 
 func TestDisabledTranslationRemovesUnfinishedReactionMarker(t *testing.T) {
-	p := &Plugin{translatorBot: model.Bot{UserId: "bot"}, configuration: &configuration{Enabled: true, TranslatorBot_OnOffBool: true}}
+	p := &Plugin{translatorBot: model.Bot{UserId: "bot"}, configuration: &configuration{TranslatorBot_OnOffBool: true}}
 	api := &translatorReactionTestAPI{translatorTestAPI: &translatorTestAPI{}, plugin: p}
 	p.SetAPI(api)
 	p.ReactionHasBeenAdded(nil, &model.Reaction{UserId: "user", ChannelId: "channel", PostId: "post", EmojiName: "english"})

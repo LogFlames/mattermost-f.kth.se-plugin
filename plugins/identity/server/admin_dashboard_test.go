@@ -74,7 +74,7 @@ func TestIdentityDashboardPreviewIsUserBoundAndNeverStoresPassword(t *testing.T)
 	p, base := newAdminTestPlugin(t)
 	api := &dashboardIdentityAPI{adminTestAPI: base, kv: map[string][]byte{}}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+	p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 	created := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -139,7 +139,7 @@ func TestIdentityDashboardKeycloakInspection(t *testing.T) {
 	base.users[1].AuthData = model.NewPointer("linked-id")
 	api := &dashboardIdentityAPI{adminTestAPI: base, kv: map[string][]byte{}}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+	p.setConfiguration(&configuration{KeycloakEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 	mismatch := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

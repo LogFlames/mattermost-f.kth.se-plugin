@@ -8,8 +8,7 @@
     "settings_schema": {
         "header": "Admin dashboard settings",
         "settings": [
-            {"key": "DashboardLink", "display_name": "Admin dashboard", "type": "custom"},
-            {"key": "Enabled", "display_name": "Enable dashboard", "type": "bool", "default": false}
+            {"key": "DashboardLink", "display_name": "Admin dashboard", "type": "custom"}
         ]
     }
 }

@@ -6,9 +6,9 @@ running actions supplied by the teams/channels and identity plugins.
 Requires Mattermost 11.11 or later.
 
 Install webapp dependencies, build with `make -C plugins/admin-dashboard dist`,
-then upload and enable the bundle. Each action requires its corresponding
-feature plugin; unavailable or incompatible plugins are reported in the UI.
-Enable the dashboard and the desired owner features in their plugin settings.
+then upload and enable the bundle in Mattermost. Each action requires its
+corresponding feature plugin; unavailable or incompatible plugins are reported
+in the UI. Enable the desired owner features in their plugin settings.
 Open it from **Admin dashboard** in the dashboard's System Console settings.
 The feature plugin authorizes and executes every action and stores its own
 short-lived previews. No bot or credentials are owned by this dashboard.

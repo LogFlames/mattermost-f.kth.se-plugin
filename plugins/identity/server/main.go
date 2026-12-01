@@ -16,7 +16,6 @@ import (
 )
 
 type configuration struct {
-	Enabled                                   bool
 	ErrorChannelID                            string
 	AuditChannelID                            string
 	KeycloakEnabled                           bool
@@ -135,12 +134,12 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 	case "keycloak":
 		config := p.getConfiguration()
 		migration := len(fields) > 1 && (fields[1] == "migrate-to-google" || fields[1] == "migrate-to-keycloak")
-		if !config.Enabled || (migration && !config.MigrationEnabled) || (!migration && !config.KeycloakEnabled) {
+		if migration && !config.MigrationEnabled || !migration && !config.KeycloakEnabled {
 			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This identity feature is disabled."}, nil
 		}
 		return p.keycloakCommand(args)
 	case "force_sync_internationals":
-		if config := p.getConfiguration(); !config.Enabled || !config.InternationalStudents_OnOffBool {
+		if config := p.getConfiguration(); !config.InternationalStudents_OnOffBool {
 			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "International onboarding is disabled."}, nil
 		}
 		return p.forceSyncInternationals(args)
@@ -154,21 +153,21 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 		return
 	}
 	config := p.getConfiguration()
-	if config.Enabled && config.InternationalStudents_OnOffBool {
+	if config.InternationalStudents_OnOffBool {
 		if err := p.onboardInternationalStudent(user); err != nil {
-			p.reportError("International student setup failed", "user_id", user.Id, "error", err.Error())
+			p.reportError("International student setup failed", "user_id", user.Id, "error", err)
 		}
 	}
-	if config.Enabled && config.OIDCOnboarding_OnOffBool {
+	if config.OIDCOnboarding_OnOffBool {
 		if err := p.onboardOIDCUser(user); err != nil {
-			p.reportError("OIDC onboarding failed", "user_id", user.Id, "error", err.Error())
+			p.reportError("OIDC onboarding failed", "user_id", user.Id, "error", err)
 		}
 	}
 }
 
 func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
 	config := p.getConfiguration()
-	if config.Enabled && config.InternationalStudents_OnOffBool {
+	if config.InternationalStudents_OnOffBool {
 		p.handleInternationalStudentJoinedChannel(member, config)
 	}
 }

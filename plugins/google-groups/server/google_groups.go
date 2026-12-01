@@ -692,7 +692,7 @@ func (p *Plugin) listGoogleGroupSyncs(args *model.CommandArgs) (*model.CommandRe
 			continue
 		}
 		if _, _, err := p.googleGroupChannelSnapshot(job.GroupEmail, actingEmail); err != nil {
-			p.reportError("Verify Google Group access for sync list failed", "group", job.GroupEmail, "user_id", args.UserId, "error", err.Error())
+			p.reportError("Verify Google Group access for sync list failed", "group", job.GroupEmail, "user_id", args.UserId, "error", err)
 			response.Text = "Could not verify access to a configured Google Group; no syncs were listed. Check Google permissions and server logs."
 			return response, nil
 		}
@@ -853,7 +853,7 @@ func (p *Plugin) googleGroupSyncNow(args *model.CommandArgs) (*model.CommandResp
 		})
 		introduction, err := p.googleGroupConfirmationIntroduction(snapshot, "", "")
 		if err != nil {
-			p.reportError("Filter Google Group members for manual sync preview failed", "group", job.GroupEmail, "error", err.Error())
+			p.reportError("Filter Google Group members for manual sync preview failed", "group", job.GroupEmail, "error", err)
 			response.Text = "Could not check Mattermost accounts for Google Group members; no sync was run."
 			return response, nil
 		}
@@ -959,7 +959,7 @@ func (p *Plugin) applyGoogleGroupSyncNow(plan googleGroupConfirmation, actingEma
 		added, syncErr := p.syncGoogleGroupMembers(item.snapshot, item.job, true)
 		total += added
 		if syncErr != nil {
-			p.reportError("Manual Google Group sync failed", "group", item.job.GroupEmail, "channel_id", channel.Id, "error", syncErr.Error())
+			p.reportError("Manual Google Group sync failed", "group", item.job.GroupEmail, "channel_id", channel.Id, "error", syncErr)
 			failures = append(failures, fmt.Sprintf("%s: %v", item.job.GroupEmail, syncErr))
 		}
 	}
@@ -1628,7 +1628,7 @@ func (p *Plugin) openGoogleGroupConfirmation(args *model.CommandArgs, plan googl
 	}
 	introduction, err := p.googleGroupConfirmationIntroduction(snapshot, channelName, action)
 	if err != nil {
-		p.reportError("Filter Google Group members for confirmation failed", "group", snapshot.Group.Email, "error", err.Error())
+		p.reportError("Filter Google Group members for confirmation failed", "group", snapshot.Group.Email, "error", err)
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
 			Text:         "Could not check Mattermost accounts for Google Group members; no changes were made.",
@@ -1692,13 +1692,13 @@ func (p *Plugin) openGoogleGroupConfirmationText(args *model.CommandArgs, plan g
 	}
 	if err := dialog.IsValid(); err != nil {
 		if deleteErr := p.API.KVDelete(googleGroupConfirmationPrefix + id); deleteErr != nil {
-			p.reportError("Delete invalid Google Group confirmation failed", "error", deleteErr.Error())
+			p.reportError("Delete invalid Google Group confirmation failed", "error", deleteErr)
 		}
 		return nil, model.NewAppError("openGoogleGroupConfirmation", "plugin.google_groups.dialog", nil, err.Error(), http.StatusInternalServerError)
 	}
 	if appErr := p.API.OpenInteractiveDialog(dialog); appErr != nil {
 		if deleteErr := p.API.KVDelete(googleGroupConfirmationPrefix + id); deleteErr != nil {
-			p.reportError("Delete unopened Google Group confirmation failed", "error", deleteErr.Error())
+			p.reportError("Delete unopened Google Group confirmation failed", "error", deleteErr)
 		}
 		return nil, appErr
 	}
@@ -1744,7 +1744,7 @@ func (p *Plugin) serveGoogleGroupConfirmation(w http.ResponseWriter, r *http.Req
 	}
 	config := p.getConfiguration()
 	management := plan.Action == "manage_add" || plan.Action == "manage_remove"
-	if !config.Enabled || (management && !config.GroupManagementEnabled) || (!management && !config.ChannelSyncEnabled) {
+	if (management && !config.GroupManagementEnabled) || (!management && !config.ChannelSyncEnabled) {
 		fail(http.StatusServiceUnavailable, "This Google Groups feature is disabled.")
 		return
 	}
@@ -2018,9 +2018,9 @@ func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (str
 func (p *Plugin) googleGroupActionEnabled(action string) bool {
 	config := p.getConfiguration()
 	if action == "manage_add" || action == "manage_remove" {
-		return config.Enabled && config.GroupManagementEnabled
+		return config.GroupManagementEnabled
 	}
-	return config.Enabled && config.ChannelSyncEnabled
+	return config.ChannelSyncEnabled
 }
 
 func (p *Plugin) applyGoogleGroupSyncRemove(plan googleGroupConfirmation) (string, error) {
@@ -2166,7 +2166,7 @@ func (p *Plugin) applyGoogleGroupSyncAdd(plan googleGroupConfirmation, snapshot 
 		if !p.googleGroupActionEnabled(plan.Action) {
 			for _, key := range savedKeys {
 				if deleteErr := p.API.KVDelete(key); deleteErr != nil {
-					p.reportError("Rollback partial Google Group sync setup failed", "key", key, "error", deleteErr.Error())
+					p.reportError("Rollback partial Google Group sync setup failed", "key", key, "error", deleteErr)
 				}
 			}
 			return "", fmt.Errorf("this Google Groups feature is disabled; sync setup was stopped")
@@ -2174,7 +2174,7 @@ func (p *Plugin) applyGoogleGroupSyncAdd(plan googleGroupConfirmation, snapshot 
 		if appErr := p.API.KVSet(target.key, data); appErr != nil {
 			for _, key := range savedKeys {
 				if deleteErr := p.API.KVDelete(key); deleteErr != nil {
-					p.reportError("Rollback partial Google Group sync setup failed", "key", key, "error", deleteErr.Error())
+					p.reportError("Rollback partial Google Group sync setup failed", "key", key, "error", deleteErr)
 				}
 			}
 			return "", fmt.Errorf("save sync settings: %s", appErr.Error())
@@ -2196,7 +2196,7 @@ func (p *Plugin) applyGoogleGroupSyncAdd(plan googleGroupConfirmation, snapshot 
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s sync: %v", syncTargetLabel(target.job), err))
 			p.reportError("Initial Google Group sync completed with errors",
-				"group", target.job.GroupEmail, "team_id", target.job.TeamID, "channel_id", target.job.ChannelID, "error", err.Error())
+				"group", target.job.GroupEmail, "team_id", target.job.TeamID, "channel_id", target.job.ChannelID, "error", err)
 			continue
 		}
 		target.job.LastSyncedAt = time.Now().UnixMilli()
@@ -2260,7 +2260,7 @@ func (p *Plugin) syncGoogleGroupMembers(snapshot *googleDirectoryGroupSnapshot, 
 	added := 0
 	var firstErr error
 	for _, member := range snapshot.Members {
-		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
+		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return added, firstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
 		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
@@ -2302,7 +2302,7 @@ func (p *Plugin) syncGoogleGroupMembers(snapshot *googleDirectoryGroupSnapshot, 
 		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
 			return added, firstError(firstErr, fmt.Errorf("Google Group sync expired"))
 		}
-		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
+		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return added, firstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
 		if _, appErr := p.API.AddChannelMember(job.ChannelID, user.Id); appErr != nil {
@@ -2316,7 +2316,7 @@ func (p *Plugin) syncGoogleGroupMembers(snapshot *googleDirectoryGroupSnapshot, 
 		added++
 		if notify {
 			if err := p.notifyGoogleGroupSyncAddition(job, user.Id); err != nil {
-				p.reportError("Could not send Google Group sync addition notification", "user_id", user.Id, "channel_id", job.ChannelID, "error", err.Error())
+				p.reportError("Could not send Google Group sync addition notification", "user_id", user.Id, "channel_id", job.ChannelID, "error", err)
 			}
 		}
 	}
@@ -2331,7 +2331,7 @@ func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *googleDirectoryGroupS
 	added := 0
 	var firstErr error
 	for _, member := range snapshot.Members {
-		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
+		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return added, firstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
 		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
@@ -2361,7 +2361,7 @@ func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *googleDirectoryGroupS
 		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
 			return added, firstError(firstErr, fmt.Errorf("Google Group sync expired"))
 		}
-		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
+		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return added, firstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
 		if _, appErr := p.API.CreateTeamMember(job.TeamID, user.Id); appErr != nil {
@@ -2375,7 +2375,7 @@ func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *googleDirectoryGroupS
 		added++
 		if notify {
 			if err := p.notifyGoogleGroupSyncAddition(job, user.Id); err != nil {
-				p.reportError("Could not send Google Group team sync addition notification", "user_id", user.Id, "team_id", job.TeamID, "error", err.Error())
+				p.reportError("Could not send Google Group team sync addition notification", "user_id", user.Id, "team_id", job.TeamID, "error", err)
 			}
 		}
 	}
@@ -2386,7 +2386,7 @@ func (p *Plugin) removeGoogleGroupTeamMembers(snapshot *googleDirectoryGroupSnap
 	removed := 0
 	var firstErr error
 	for _, member := range snapshot.Members {
-		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
+		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return removed, firstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
 		if member.Email == "" || !strings.EqualFold(member.Type, "USER") {
@@ -2425,7 +2425,7 @@ func (p *Plugin) removeGoogleGroupChannelMembers(snapshot *googleDirectoryGroupS
 	removed := 0
 	var firstErr error
 	for _, member := range snapshot.Members {
-		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
+		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return removed, firstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
 		if member.Email == "" || !strings.EqualFold(member.Type, "USER") {
@@ -2498,7 +2498,7 @@ func (p *Plugin) runGoogleGroupSyncJobs(ctx context.Context) {
 func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool, contention *googleSyncLockContention) (wait time.Duration) {
 	const retryDelay = 2 * time.Second
 	config := p.getConfiguration()
-	if !config.Enabled || !config.ChannelSyncEnabled {
+	if !config.ChannelSyncEnabled {
 		if continuous {
 			*contention = googleSyncLockContention{}
 		}
@@ -2512,7 +2512,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 	}
 	lock, err := cluster.NewMutex(p.API, "google_groups_sync")
 	if err != nil {
-		p.reportError("Create Google Group sync lock failed", "error", err.Error())
+		p.reportError("Create Google Group sync lock failed", "error", err)
 		return retryDelay
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -2521,9 +2521,9 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 	if err := lock.LockWithContext(lockCtx); err != nil {
 		if ctx.Err() == nil {
 			config := p.getConfiguration()
-			if config.Enabled && config.ChannelSyncEnabled && (config.GoogleGroupsSyncMode == "continuous") == continuous &&
+			if config.ChannelSyncEnabled && (config.GoogleGroupsSyncMode == "continuous") == continuous &&
 				(!continuous || contention.shouldReport(attemptStarted, time.Now())) {
-				p.reportError("Lock Google Group sync failed", "error", err.Error())
+				p.reportError("Lock Google Group sync failed", "error", err)
 			}
 		}
 		return retryDelay
@@ -2546,12 +2546,12 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 	if continuous {
 		data, appErr := p.API.KVGet(googleGroupContinuousStateKey)
 		if appErr != nil {
-			p.reportError("Read continuous Google Group sync state failed", "error", appErr.Error())
+			p.reportError("Read continuous Google Group sync state failed", "error", appErr)
 			return retryDelay
 		}
 		if len(data) > 0 {
 			if err := json.Unmarshal(data, &state); err != nil {
-				p.reportError("Decode continuous Google Group sync state failed", "error", err.Error())
+				p.reportError("Decode continuous Google Group sync state failed", "error", err)
 				return retryDelay
 			}
 		}
@@ -2571,7 +2571,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 	for page := 0; ; page++ {
 		batch, appErr := p.API.KVList(page, 100)
 		if appErr != nil {
-			p.reportError("List Google Group syncs failed", "error", appErr.Error())
+			p.reportError("List Google Group syncs failed", "error", appErr)
 			return retryDelay
 		}
 		for _, key := range batch {
@@ -2590,7 +2590,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 		}
 		data, appErr := p.API.KVGet(key)
 		if appErr != nil {
-			p.reportError("Read Google Group sync failed", "key", key, "error", appErr.Error())
+			p.reportError("Read Google Group sync failed", "key", key, "error", appErr)
 			continue
 		}
 		if len(data) == 0 {
@@ -2598,7 +2598,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 		}
 		var job googleGroupSync
 		if err := json.Unmarshal(data, &job); err != nil {
-			p.reportError("Decode Google Group sync failed", "key", key, "error", err.Error())
+			p.reportError("Decode Google Group sync failed", "key", key, "error", err)
 			continue
 		}
 		records = append(records, googleGroupSyncRecord{Key: key, Data: data, Job: job})
@@ -2631,12 +2631,12 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 			state.CompletedAt = time.Now().UnixNano()
 			data, marshalErr := json.Marshal(state)
 			if marshalErr != nil {
-				p.reportError("Encode continuous Google Group sync state failed", "error", marshalErr.Error())
+				p.reportError("Encode continuous Google Group sync state failed", "error", marshalErr)
 				wait = retryDelay
 				return
 			}
 			if appErr := p.API.KVSet(googleGroupContinuousStateKey, data); appErr != nil {
-				p.reportError("Save continuous Google Group sync state failed", "error", appErr.Error())
+				p.reportError("Save continuous Google Group sync state failed", "error", appErr)
 				wait = retryDelay
 			}
 		}()
@@ -2645,7 +2645,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 		if ctx.Err() != nil {
 			return retryDelay
 		}
-		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
+		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return 30 * time.Second
 		}
 		if !continuous && p.getConfiguration().GoogleGroupsSyncMode == "continuous" {
@@ -2655,7 +2655,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 		now := time.Now()
 		if now.UnixMilli() >= job.DeadlineAt {
 			if appErr := p.API.KVDelete(key); appErr != nil {
-				p.reportError("Expire Google Group sync failed", "group", job.GroupEmail, "error", appErr.Error())
+				p.reportError("Expire Google Group sync failed", "group", job.GroupEmail, "error", appErr)
 			} else {
 				p.API.LogInfo("Google Group sync expired", "group", job.GroupEmail, "channel_id", job.ChannelID)
 				p.auditAt(auditSyncs, fmt.Sprintf("Google Group sync expired: group `%s`, team `%s`, channel `%s`.", job.GroupEmail, job.TeamID, job.ChannelID))
@@ -2671,12 +2671,12 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 			continue
 		}
 		if err := p.verifyGoogleGroupSyncRequester(job); err != nil {
-			p.reportError("Scheduled Google Group sync creator cannot read group", "group", job.GroupEmail, "channel_id", job.ChannelID, "error", err.Error())
+			p.reportError("Scheduled Google Group sync creator cannot read group", "group", job.GroupEmail, "channel_id", job.ChannelID, "error", err)
 			continue
 		}
 		delegatedEmail, err := p.googleGroupActingEmail(job.CreatedBy)
 		if err != nil {
-			p.reportError("Scheduled Google Group sync creator account is unavailable", "group", job.GroupEmail, "error", err.Error())
+			p.reportError("Scheduled Google Group sync creator account is unavailable", "group", job.GroupEmail, "error", err)
 			continue
 		}
 		adminEmail, adminOK := p.googleOrganizationEmail(p.getConfiguration().GoogleGroupsSyncAdminEmail)
@@ -2700,12 +2700,12 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 			}
 			team, appErr := p.API.GetTeam(job.TeamID)
 			if appErr != nil && appErr.StatusCode != http.StatusNotFound {
-				p.reportError("Load team for Google Group sync failed", "group", job.GroupEmail, "team_id", job.TeamID, "error", appErr.Error())
+				p.reportError("Load team for Google Group sync failed", "group", job.GroupEmail, "team_id", job.TeamID, "error", appErr)
 				continue
 			}
 			if team == nil || team.DeleteAt != 0 {
 				if deleteErr := p.API.KVDelete(key); deleteErr != nil {
-					p.reportError("Delete Google Group sync for inactive team failed", "group", job.GroupEmail, "team_id", job.TeamID, "error", deleteErr.Error())
+					p.reportError("Delete Google Group sync for inactive team failed", "group", job.GroupEmail, "team_id", job.TeamID, "error", deleteErr)
 				} else {
 					p.auditAt(auditSyncs, fmt.Sprintf("Google Group sync stopped for inactive team: group `%s`, team `%s`.", job.GroupEmail, job.TeamID))
 				}
@@ -2715,13 +2715,13 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 			var appErr *model.AppError
 			channel, appErr = p.API.GetChannel(job.ChannelID)
 			if appErr != nil {
-				p.reportError("Load channel for Google Group sync failed", "group", job.GroupEmail, "channel_id", job.ChannelID, "error", appErr.Error())
+				p.reportError("Load channel for Google Group sync failed", "group", job.GroupEmail, "channel_id", job.ChannelID, "error", appErr)
 				continue
 			}
 			if channel == nil || channel.DeleteAt != 0 || channel.TeamId != job.TeamID ||
 				(channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate) {
 				if deleteErr := p.API.KVDelete(key); deleteErr != nil {
-					p.reportError("Delete Google Group sync for inactive channel failed", "group", job.GroupEmail, "error", deleteErr.Error())
+					p.reportError("Delete Google Group sync for inactive channel failed", "group", job.GroupEmail, "error", deleteErr)
 				} else {
 					p.auditAt(auditSyncs, fmt.Sprintf("Google Group sync stopped for inactive channel: group `%s`, team `%s`, channel `%s`.", job.GroupEmail, job.TeamID, job.ChannelID))
 				}
@@ -2734,7 +2734,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 		}
 		snapshot, err := p.googleGroupSnapshot(job.GroupEmail, job.ActingEmail, true)
 		if err != nil {
-			p.reportError("Read Google Group for scheduled sync failed", "group", job.GroupEmail, "channel_id", job.ChannelID, "error", err.Error())
+			p.reportError("Read Google Group for scheduled sync failed", "group", job.GroupEmail, "channel_id", job.ChannelID, "error", err)
 			continue
 		}
 		if message := p.googleGroupChannelPermissionMessage(job.CreatedBy, job.TeamID, len(snapshot.Members)); message != "" {
@@ -2744,7 +2744,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 		if job.ChannelID == "" {
 			added, syncErr := p.syncGoogleGroupTeamMembersUntil(snapshot, job, true)
 			if syncErr != nil {
-				p.reportError("Scheduled Google Group team sync completed with errors", "group", job.GroupEmail, "team_id", job.TeamID, "added", added, "error", syncErr.Error())
+				p.reportError("Scheduled Google Group team sync completed with errors", "group", job.GroupEmail, "team_id", job.TeamID, "added", added, "error", syncErr)
 				if added > 0 {
 					p.auditAt(auditAll, fmt.Sprintf("Scheduled Google Group sync partially added %d members: group `%s`, team `%s`.", added, job.GroupEmail, job.TeamID))
 				}
@@ -2756,7 +2756,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 		} else {
 			added, syncErr := p.syncGoogleGroupMembers(snapshot, job, true)
 			if syncErr != nil {
-				p.reportError("Scheduled Google Group sync completed with errors", "group", job.GroupEmail, "channel_id", job.ChannelID, "added", added, "error", syncErr.Error())
+				p.reportError("Scheduled Google Group sync completed with errors", "group", job.GroupEmail, "channel_id", job.ChannelID, "added", added, "error", syncErr)
 				if added > 0 {
 					p.auditAt(auditAll, fmt.Sprintf("Scheduled Google Group sync partially added %d members: group `%s`, channel `%s`.", added, job.GroupEmail, job.ChannelID))
 				}
@@ -2770,7 +2770,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 		job.LastSyncedAt = time.Now().UnixMilli()
 		updated, err := json.Marshal(job)
 		if err != nil {
-			p.reportError("Encode Google Group sync status failed", "group", job.GroupEmail, "error", err.Error())
+			p.reportError("Encode Google Group sync status failed", "group", job.GroupEmail, "error", err)
 			continue
 		}
 		saved, appErr := p.API.KVSetWithOptions(key, updated, model.PluginKVSetOptions{Atomic: true, OldValue: data})

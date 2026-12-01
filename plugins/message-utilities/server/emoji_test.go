@@ -22,14 +22,14 @@ func TestInsertZeroWidthSpacesAngryFace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			post := &model.Post{Message: tc.message}
 			for pass := 0; pass < 2; pass++ {
-				result, reason := p.InsertZeroWidthSpaces(post, &configuration{Enabled: true, ConvertToTextEmojies: true})
+				result, reason := p.InsertZeroWidthSpaces(post, &configuration{ConvertToTextEmojies: true})
 				if reason != "" || result.Message != tc.want {
 					t.Fatalf("pass %d: message = %q, reason = %q; want %q", pass, result.Message, reason, tc.want)
 				}
 			}
 		})
 	}
-	post, reason := p.InsertZeroWidthSpaces(&model.Post{Message: ">:("}, &configuration{Enabled: true})
+	post, reason := p.InsertZeroWidthSpaces(&model.Post{Message: ">:("}, &configuration{})
 	if reason != "" || post.Message != ">:(" {
 		t.Fatalf("disabled conversion changed message: %q, reason = %q", post.Message, reason)
 	}

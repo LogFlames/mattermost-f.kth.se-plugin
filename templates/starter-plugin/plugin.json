@@ -23,8 +23,7 @@
         "sections": [
             {"key": "general", "title": "General", "settings": [
             {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
-            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for audit messages."},
-            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for audit messages."}
             ]}
         ]
     }

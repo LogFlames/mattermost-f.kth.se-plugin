@@ -119,7 +119,7 @@ func TestReactionFailuresAreReported(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := &messageTestAPI{reactionErr: tc.reactionErr, userErr: tc.userErr, missingUser: tc.missingUser}
-			p := &Plugin{configuration: &configuration{Enabled: true, Reactions_OnOffBool: true, ErrorChannelID: "errors"}, pluginBot: model.Bot{UserId: "bot"}}
+			p := &Plugin{configuration: &configuration{Reactions_OnOffBool: true, ErrorChannelID: "errors"}, pluginBot: model.Bot{UserId: "bot"}}
 			p.SetAPI(api)
 			post := &model.Post{Id: "post", ChannelId: "channel", RootId: "root", Message: "@reactions hello"}
 			result, reason := p.FilterPost(post)
@@ -139,7 +139,7 @@ func TestReactionUserLookupFailureKeepsOtherMentions(t *testing.T) {
 		userErr:      model.NewAppError("user", "failed", nil, "lookup failed", 500),
 		failedUserID: "bad",
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, Reactions_OnOffBool: true}}
+	p := &Plugin{configuration: &configuration{Reactions_OnOffBool: true}}
 	p.SetAPI(api)
 	post := &model.Post{ChannelId: "channel", RootId: "root", Message: "@reactions hello"}
 	result, reason := p.FilterPost(post)
@@ -150,7 +150,7 @@ func TestReactionUserLookupFailureKeepsOtherMentions(t *testing.T) {
 
 func TestReportingChannelsRemainExcludedFromMessageFilters(t *testing.T) {
 	api := &messageTestAPI{}
-	p := &Plugin{configuration: &configuration{Enabled: true, Reactions_OnOffBool: true, ErrorChannelID: "errors", AuditChannelID: "audit"}}
+	p := &Plugin{configuration: &configuration{Reactions_OnOffBool: true, ErrorChannelID: "errors", AuditChannelID: "audit"}}
 	p.SetAPI(api)
 	for _, channel := range []string{"errors", "audit", "ordinary"} {
 		post := &model.Post{ChannelId: channel, RootId: "root", Message: "@reactions"}
@@ -163,7 +163,7 @@ func TestReportingChannelsRemainExcludedFromMessageFilters(t *testing.T) {
 
 func TestMessageFilterOrder(t *testing.T) {
 	api := &messageTestAPI{}
-	p := &Plugin{configuration: &configuration{Enabled: true,
+	p := &Plugin{configuration: &configuration{
 		ConvertToTextEmojies: true, JoinLeaveFree_OnOffBool: true, Reactions_OnOffBool: true,
 	}}
 	p.SetAPI(api)
@@ -182,7 +182,7 @@ func TestMessageFilterOrder(t *testing.T) {
 }
 
 func TestJoinLeaveMembershipHooks(t *testing.T) {
-	p := &Plugin{configuration: &configuration{Enabled: true, JoinLeaveFree_OnOffBool: true, JoinLeaveFree_BotUserId: "selector"}, joinLeaveFreeSelector: "selector"}
+	p := &Plugin{configuration: &configuration{JoinLeaveFree_OnOffBool: true, JoinLeaveFree_BotUserId: "selector"}, joinLeaveFreeSelector: "selector"}
 	member := &model.ChannelMember{UserId: "selector", ChannelId: "channel"}
 	post := &model.Post{ChannelId: "channel", Type: "system_join_channel"}
 	p.UserHasJoinedChannel(nil, member, nil)
@@ -196,7 +196,7 @@ func TestJoinLeaveMembershipHooks(t *testing.T) {
 }
 
 func TestJoinLeaveHooksConcurrentWithFiltering(t *testing.T) {
-	p := &Plugin{configuration: &configuration{Enabled: true, JoinLeaveFree_OnOffBool: true, JoinLeaveFree_BotUserId: "selector"}, joinLeaveFreeSelector: "selector"}
+	p := &Plugin{configuration: &configuration{JoinLeaveFree_OnOffBool: true, JoinLeaveFree_BotUserId: "selector"}, joinLeaveFreeSelector: "selector"}
 	member := &model.ChannelMember{UserId: "selector", ChannelId: "channel"}
 	var wg sync.WaitGroup
 	for i := 0; i < 2; i++ {
@@ -233,11 +233,11 @@ func (a *loadingChannelsAPI) GetChannelsForTeamForUser(string, string, bool) ([]
 
 func TestJoinLeaveMembershipDuringReload(t *testing.T) {
 	api := &loadingChannelsAPI{loading: make(chan struct{}), release: make(chan struct{})}
-	p := &Plugin{configuration: &configuration{Enabled: true, JoinLeaveFree_OnOffBool: true}}
+	p := &Plugin{configuration: &configuration{JoinLeaveFree_OnOffBool: true}}
 	p.SetAPI(api)
 	done := make(chan error, 1)
 	go func() {
-		done <- p.setupJoinLeaveFreeChannelIDs(&configuration{Enabled: true, JoinLeaveFree_BotUserId: "selector"})
+		done <- p.setupJoinLeaveFreeChannelIDs(&configuration{JoinLeaveFree_BotUserId: "selector"})
 	}()
 	<-api.loading
 	hookDone := make(chan struct{})

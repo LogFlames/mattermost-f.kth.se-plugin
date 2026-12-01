@@ -197,6 +197,14 @@ func TestMistralFailureDiagnostics(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), tc.want) || !strings.Contains(err.Error(), "request-123") || strings.Contains(err.Error(), "private text") || strings.Contains(err.Error(), "test-key") {
 				t.Fatalf("unsafe or incomplete public error: %v", err)
 			}
+			status, ok := err.(interface{ HTTPStatus() (string, int) })
+			if !ok {
+				t.Fatal("response failure omitted HTTP status")
+			}
+			source, code := status.HTTPStatus()
+			if source != "Mistral" || code != tc.status {
+				t.Fatalf("status = %s %d, want Mistral %d", source, code, tc.status)
+			}
 			if len(logs) != 1 {
 				t.Fatalf("got %d diagnostic logs", len(logs))
 			}

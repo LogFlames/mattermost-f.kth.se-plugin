@@ -20,14 +20,14 @@ func (p *Plugin) setupJoinLeaveFreeChannelIDs(configuration *configuration) erro
 	defer p.channelsLock.Unlock()
 	teams, err := p.API.GetTeamsForUser(configuration.JoinLeaveFree_BotUserId)
 	if err != nil {
-		p.reportError("JoinLeaveFree: Failed to get teams for bot user")
+		p.reportError("JoinLeaveFree: Failed to get teams for bot user", "user_id", configuration.JoinLeaveFree_BotUserId, "error", err)
 		return errors.New("JoinLeaveFree: Failed to get teams for bot user")
 	}
 
 	for _, team := range teams {
 		channels, err := p.API.GetChannelsForTeamForUser(team.Id, configuration.JoinLeaveFree_BotUserId, false)
 		if err != nil {
-			p.reportError("JoinLeaveFree: Failed to get channels for team")
+			p.reportError("JoinLeaveFree: Failed to get channels for team", "team_id", team.Id, "user_id", configuration.JoinLeaveFree_BotUserId, "error", err)
 			return errors.New("JoinLeaveFree: Failed to get channels for team")
 		}
 

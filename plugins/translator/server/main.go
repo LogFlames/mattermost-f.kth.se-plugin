@@ -14,7 +14,6 @@ import (
 )
 
 type configuration struct {
-	Enabled                               bool
 	TranslatorBot_OnOffBool               bool
 	TranslatorBot_APIKey                  string
 	TranslatorBot_MistralModel            mistral.ModelSettings
@@ -80,13 +79,13 @@ func (p *Plugin) OnActivate() error {
 }
 
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
-	if config := p.getConfiguration(); config.Enabled && config.TranslatorBot_OnOffBool {
+	if config := p.getConfiguration(); config.TranslatorBot_OnOffBool {
 		p.translatorMessageHasBeenPosted(post)
 	}
 }
 
 func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reaction) {
-	if config := p.getConfiguration(); config.Enabled && config.TranslatorBot_OnOffBool {
+	if config := p.getConfiguration(); config.TranslatorBot_OnOffBool {
 		p.translatorReactionHasBeenAdded(reaction)
 	}
 }

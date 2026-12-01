@@ -22,7 +22,7 @@ var internationalStudentsConfigLock sync.Mutex
 
 func (p *Plugin) internationalOnboardingEnabled() bool {
 	config := p.getConfiguration()
-	return config.Enabled && config.InternationalStudents_OnOffBool
+	return config.InternationalStudents_OnOffBool
 }
 
 func (p *Plugin) onboardInternationalStudent(user *model.User) error {
@@ -212,7 +212,7 @@ func (p *Plugin) forceSyncInternationals(args *model.CommandArgs) (*model.Comman
 	}
 
 	if firstErr != nil {
-		p.reportError("International student channel synchronization failed", "team_id", args.TeamId, "error", firstErr.Error())
+		p.reportError("International student channel synchronization failed", "team_id", args.TeamId, "error", firstErr)
 		response.Text = fmt.Sprintf("International student channel synchronization completed with errors after processing %d users. Check the server logs.", added)
 	} else {
 		response.Text = fmt.Sprintf("Re-added %d international students in this team to the configured international channels.", added)
@@ -284,7 +284,7 @@ func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.Ch
 
 	channel, err := p.API.GetChannel(channelMember.ChannelId)
 	if err != nil {
-		p.reportError("Could not inspect international student channel membership", "channel_id", channelMember.ChannelId, "user_id", channelMember.UserId, "error", err.Error())
+		p.reportError("Could not inspect international student channel membership", "channel_id", channelMember.ChannelId, "user_id", channelMember.UserId, "error", err)
 		return
 	}
 	if channel == nil || channel.Type != model.ChannelTypeOpen || channel.DeleteAt != 0 ||
@@ -294,9 +294,9 @@ func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.Ch
 	}
 	defaults, defaultsErr := teamchannels.GetDefaultChannels(p.API)
 	if defaultsErr != nil {
-		p.reportError("Could not load default channels for international student", "user_id", channelMember.UserId, "error", defaultsErr.Error())
+		p.reportError("Could not load default channels for international student", "user_id", channelMember.UserId, "error", defaultsErr)
 		if err := p.queueMuteRetry(channelMember.UserId); err != nil {
-			p.reportError("Could not queue international student retry", "user_id", channelMember.UserId, "error", err.Error())
+			p.reportError("Could not queue international student retry", "user_id", channelMember.UserId, "error", err)
 		}
 		return
 	}
@@ -304,9 +304,9 @@ func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.Ch
 		return
 	}
 	if err := p.muteChannelForUser(channelMember.ChannelId, channelMember.UserId); err != nil {
-		p.reportError("Could not mute international student channel", "channel_id", channelMember.ChannelId, "user_id", channelMember.UserId, "error", err.Error())
+		p.reportError("Could not mute international student channel", "channel_id", channelMember.ChannelId, "user_id", channelMember.UserId, "error", err)
 		if queueErr := p.queueMuteRetry(channelMember.UserId); queueErr != nil {
-			p.reportError("Could not queue international student retry", "user_id", channelMember.UserId, "error", queueErr.Error())
+			p.reportError("Could not queue international student retry", "user_id", channelMember.UserId, "error", queueErr)
 		}
 	}
 }

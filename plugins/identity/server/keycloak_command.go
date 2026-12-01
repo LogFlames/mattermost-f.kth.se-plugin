@@ -123,7 +123,7 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 			return response, nil
 		}
 		if err := p.createKeycloakUser(fields[2], fields[3], fields[4], fields[5], fields[6], international); err != nil {
-			p.reportError("Keycloak user creation failed", "email", fields[2], "error", err.Error())
+			p.reportError("Keycloak user creation failed", "email", fields[2], "error", err)
 			if strings.HasSuffix(strings.SplitN(err.Error(), ":", 2)[0], "account conflict") {
 				response.Text = err.Error()
 				return response, nil
@@ -520,7 +520,7 @@ func (p *Plugin) setKeycloakAccountBan(args *model.CommandArgs, fields []string)
 		response.Text = fmt.Sprintf("Unbanned the Keycloak account for @%s. Their Mattermost account was not reactivated.", user.Username)
 	}
 	if err := p.logKeycloakModerationDecision(args.UserId, user.Username, ban, reason); err != nil {
-		p.reportError("Could not post Keycloak moderation log", "user_id", args.UserId, "error", err.Error())
+		p.reportError("Could not post Keycloak moderation log", "user_id", args.UserId, "error", err)
 		response.Text += "\n\nCould not post the moderation log. Check the server logs for details."
 	}
 	p.audit(fmt.Sprintf("Keycloak moderation by user `%s` for user `%s`: ban=%t, Mattermost deactivation failed=%t.", args.UserId, user.Id, ban, deactivationFailed))
@@ -1190,7 +1190,7 @@ func (p *Plugin) notifyMigrationInitiator(userID, username, googleEmail, keycloa
 
 	dm, err := p.API.GetDirectChannel(userID, p.pluginBot.UserId)
 	if err != nil {
-		p.reportError("Could not create migration notification direct-message channel", "user_id", userID, "error", err.Error())
+		p.reportError("Could not create migration notification direct-message channel", "user_id", userID, "error", err)
 		return
 	}
 
@@ -1200,7 +1200,7 @@ func (p *Plugin) notifyMigrationInitiator(userID, username, googleEmail, keycloa
 		Message:   fmt.Sprintf("You migrated @%s to Google account %s. Their Keycloak e-mail is %s. %s Please review the attached example DM and e-mail before sending them.", username, googleEmail, keycloakEmail, keycloakLoginPermissionMessage(keepKeycloakLogin)),
 	})
 	if err != nil {
-		p.reportError("Could not send migration notification thread", "user_id", userID, "error", err.Error())
+		p.reportError("Could not send migration notification thread", "user_id", userID, "error", err)
 		return
 	}
 
@@ -1214,7 +1214,7 @@ func (p *Plugin) notifyMigrationInitiator(userID, username, googleEmail, keycloa
 			RootId:    root.Id,
 			Message:   text,
 		}); appErr != nil {
-			p.reportError("Could not send migration notification direct message", "user_id", userID, "error", appErr.Error())
+			p.reportError("Could not send migration notification direct message", "user_id", userID, "error", appErr)
 		}
 	}
 }

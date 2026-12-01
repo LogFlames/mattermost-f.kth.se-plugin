@@ -14,6 +14,6 @@ func (p *Plugin) onboardOIDCUser(user *model.User) error {
 	}
 	return p.addUserToTeams(user.Id, teams, func() bool {
 		config := p.getConfiguration()
-		return config.Enabled && config.OIDCOnboarding_OnOffBool
+		return config.OIDCOnboarding_OnOffBool
 	})
 }

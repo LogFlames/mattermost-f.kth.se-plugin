@@ -44,11 +44,13 @@ still builds its own independent webapp bundle. `plugins/package.json` defines
 the frontend package boundary used by the shared lint tooling; dependencies
 are installed only in `webapp/`.
 
-Plugin and feature switches default to off. Enable the plugin and the desired
-features in their System Console settings. The server plugins provide an
+Feature switches default to off. Enable each plugin in Mattermost and the
+desired features in its System Console settings. The server plugins provide an
 optional error-reporting channel and, where applicable, an audit channel;
 their bots must be able to post there. The webapp-only dashboard reports
-through its feature owners instead.
+through its feature owners instead. Error-channel posts include available
+identifiers, configuration entry numbers, and HTTP status codes; full errors
+remain in the server log. Restrict access to the error channel accordingly.
 Diagnostic debug messages use the Mattermost server log rather than a plugin
 channel; set the relevant Mattermost log level to Debug to see them.
 Queued work pauses while its feature is disabled and resumes when enabled.

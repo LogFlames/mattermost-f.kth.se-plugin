@@ -23,7 +23,7 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 			return
 		}
 		config := p.getConfiguration()
-		_ = json.NewEncoder(w).Encode(map[string]bool{"team_leave_cleanup": config.Enabled && config.TeamLeaveCleanupEnabled})
+		_ = json.NewEncoder(w).Encode(map[string]bool{"team_leave_cleanup": config.TeamLeaveCleanupEnabled})
 		return
 	}
 	if r.URL.Path == teamchannels.Defaults || r.URL.Path == teamchannels.Placement {

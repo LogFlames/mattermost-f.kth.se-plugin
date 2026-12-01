@@ -16,26 +16,6 @@ import (
 
 const PreviewPrefix = "admin_preview_"
 const Version = 1
-const PluginID = "se.fysiksektionen.mattermost.admin-dashboard"
-
-func Enabled(api plugin.API) bool {
-	config := api.GetConfig()
-	if config == nil {
-		return false
-	}
-	for pluginID, settings := range config.PluginSettings.Plugins {
-		if !strings.EqualFold(pluginID, PluginID) {
-			continue
-		}
-		for key, value := range settings {
-			if strings.EqualFold(key, "enabled") {
-				enabled, ok := value.(bool)
-				return ok && enabled
-			}
-		}
-	}
-	return false
-}
 
 type Input struct {
 	Action    string `json:"action"`
@@ -102,7 +82,7 @@ func AvailableDuringApply(ctx context.Context) bool {
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, message string) {
-		if status >= 500 && message != "The admin dashboard is disabled." && message != "This feature is disabled." && h.Report != nil {
+		if status >= 500 && message != "This feature is disabled." && h.Report != nil {
 			h.Report(message)
 		}
 		w.WriteHeader(status)
@@ -115,10 +95,6 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.API.HasPermissionTo(userID, model.PermissionManageSystem) {
 		fail(http.StatusForbidden, "Only system admins can access the admin dashboard.")
-		return
-	}
-	if !Enabled(h.API) {
-		fail(http.StatusServiceUnavailable, "The admin dashboard is disabled.")
 		return
 	}
 	if r.URL.Path == "/admin/capabilities" && r.Method == http.MethodGet {
@@ -226,7 +202,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "Enter a temporary password before creating the account.")
 		return
 	}
-	if !Enabled(h.API) || (h.Available != nil && !h.Available(saved.Input.Action)) {
+	if h.Available != nil && !h.Available(saved.Input.Action) {
 		fail(http.StatusServiceUnavailable, "This feature is disabled.")
 		return
 	}
@@ -248,7 +224,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.WithValue(r.Context(), availabilityKey{}, func() bool {
-		return Enabled(h.API) && h.API.HasPermissionTo(userID, model.PermissionManageSystem) &&
+		return h.API.HasPermissionTo(userID, model.PermissionManageSystem) &&
 			(h.Available == nil || h.Available(saved.Input.Action))
 	})
 	result := h.Apply(ctx, userID, saved.Input, request.Password, preview)

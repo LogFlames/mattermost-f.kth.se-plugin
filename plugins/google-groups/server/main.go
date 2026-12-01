@@ -35,7 +35,6 @@ type googleDirectoryUser struct {
 }
 
 type configuration struct {
-	Enabled                                  bool
 	ErrorChannelID                           string
 	AuditChannelID                           string
 	AuditLevel                               string
@@ -112,8 +111,8 @@ func (p *Plugin) setConfiguration(config *configuration) {
 		default:
 		}
 	}
-	if p.googleHourlyWake != nil && config != nil && config.Enabled && config.ChannelSyncEnabled &&
-		(old == nil || !old.Enabled || !old.ChannelSyncEnabled) {
+	if p.googleHourlyWake != nil && config != nil && config.ChannelSyncEnabled &&
+		(old == nil || !old.ChannelSyncEnabled) {
 		select {
 		case p.googleHourlyWake <- struct{}{}:
 		default:
@@ -126,7 +125,6 @@ func sameGoogleUsergroupSyncSettings(a, b *configuration) bool {
 		return a == b
 	}
 	return a.GoogleGroupsSyncServiceAccountKey == b.GoogleGroupsSyncServiceAccountKey &&
-		a.Enabled == b.Enabled &&
 		a.UsergroupSyncEnabled == b.UsergroupSyncEnabled &&
 		a.GoogleGroupsSyncAdminEmail == b.GoogleGroupsSyncAdminEmail &&
 		a.GoogleGroupsSyncFallbackEmail == b.GoogleGroupsSyncFallbackEmail &&
@@ -270,7 +268,7 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 	} else if trigger == "ggroup" && len(fields) > 1 {
 		subcommand = fields[1]
 	}
-	if !config.Enabled || (subcommand == "manage" && !config.GroupManagementEnabled) ||
+	if subcommand == "manage" && !config.GroupManagementEnabled ||
 		(subcommand != "manage" && !config.ChannelSyncEnabled) {
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This Google Groups feature is disabled."}, nil
 	}
@@ -300,9 +298,9 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	config := p.getConfiguration()
-	if r.URL.Path != "/google-groups/syncs" && (!config.Enabled ||
-		(r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
-		(r.URL.Path == "/google-groups/syncs/stop" && !config.ChannelSyncEnabled)) {
+	if r.URL.Path != "/google-groups/syncs" &&
+		((r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
+			(r.URL.Path == "/google-groups/syncs/stop" && !config.ChannelSyncEnabled)) {
 		http.Error(w, "This Google Groups feature is disabled.", http.StatusServiceUnavailable)
 		return
 	}

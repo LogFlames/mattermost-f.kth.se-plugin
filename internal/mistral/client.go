@@ -61,6 +61,16 @@ type mistralResponse struct {
 	} `json:"error,omitempty"`
 }
 
+type responseError struct {
+	message string
+	status  int
+}
+
+func (e *responseError) Error() string { return e.message }
+func (e *responseError) HTTPStatus() (string, int) {
+	return "Mistral", e.status
+}
+
 // NewClient creates a client for the given API key and completion model.
 func NewClient(apiKey, model string) *Client {
 	effort := ""
@@ -136,7 +146,7 @@ func (c *Client) Complete(systemPrompt, userPrompt string) (string, error) {
 				c.LogError("Mistral response failed", "status", response.StatusCode, "content_type", contentType,
 					"request_id", requestID, "reason", reason, "response_body", body, "truncated", truncated)
 			}
-			return fmt.Errorf("%s (HTTP %d, content-type %q, request-id %q)", reason, response.StatusCode, contentType, requestID)
+			return &responseError{message: fmt.Sprintf("%s (HTTP %d, content-type %q, request-id %q)", reason, response.StatusCode, contentType, requestID), status: response.StatusCode}
 		}
 
 		if response.StatusCode == http.StatusTooManyRequests {

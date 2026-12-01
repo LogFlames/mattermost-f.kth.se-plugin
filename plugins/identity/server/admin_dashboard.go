@@ -32,8 +32,8 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		Password: func(input dashboard.Input) bool { return input.Action == "keycloak_new_user" },
 		Available: func(action string) bool {
 			config := p.getConfiguration()
-			return config.Enabled && ((action == "internationals" && config.InternationalStudents_OnOffBool) ||
-				((action == "keycloak_new_user" || action == "keycloak_inspect") && config.KeycloakEnabled))
+			return (action == "internationals" && config.InternationalStudents_OnOffBool) ||
+				((action == "keycloak_new_user" || action == "keycloak_inspect") && config.KeycloakEnabled)
 		},
 	}.ServeHTTP(w, r)
 }
@@ -53,8 +53,8 @@ func (p *Plugin) serveAdminKeycloakAccount(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	config := p.getConfiguration()
-	if !dashboard.Enabled(p.API) || !config.Enabled || !config.KeycloakEnabled {
-		fail(http.StatusServiceUnavailable, "The dashboard or Keycloak feature is disabled.")
+	if !config.KeycloakEnabled {
+		fail(http.StatusServiceUnavailable, "The Keycloak feature is disabled.")
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -238,7 +238,7 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input das
 			return map[string]any{"completed": 0, "failed": 1, "queued": 0, "message": "Account creation stopped because the dashboard or feature was disabled."}
 		}
 		if err := p.createKeycloakUser(input.Email, password, input.FirstName, input.LastName, input.Username, false); err != nil {
-			p.reportError("Dashboard Keycloak account creation failed", "error", err.Error())
+			p.reportError("Dashboard Keycloak account creation failed", "error", err)
 			return map[string]any{"completed": 0, "failed": 1, "queued": 0, "message": "Account creation failed or its outcome is unknown. Generate a new preview to check for an existing account before retrying."}
 		}
 		return map[string]any{"completed": 1, "failed": 0, "queued": 0, "message": "Keycloak account created. The temporary password must be changed at first login."}
@@ -246,7 +246,7 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input das
 	queued, failed := 0, 0
 	for _, change := range preview.Changes {
 		config := p.getConfiguration()
-		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.Enabled || !config.InternationalStudents_OnOffBool {
+		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.InternationalStudents_OnOffBool {
 			failed = len(preview.Changes) - queued
 			break
 		}
@@ -257,7 +257,7 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input das
 			continue
 		}
 		if err := p.queueReviewedChannelRetry(change.UserID, input.TeamID, change.ChannelID); err != nil {
-			p.reportError("Could not queue dashboard onboarding retry", "user_id", change.UserID, "error", err.Error())
+			p.reportError("Could not queue dashboard onboarding retry", "user_id", change.UserID, "error", err)
 			failed++
 			continue
 		}

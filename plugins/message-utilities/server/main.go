@@ -13,7 +13,6 @@ import (
 )
 
 type configuration struct {
-	Enabled                 bool
 	ErrorChannelID          string
 	AuditChannelID          string
 	ConvertToTextEmojies    bool
@@ -54,7 +53,7 @@ func (p *Plugin) OnConfigurationChange() error {
 		return fmt.Errorf("load message utilities configuration: %w", err)
 	}
 	config.ModeratorBot_Channels = slices.Clone(config.ModeratorBot_Channels)
-	if config.Enabled && config.JoinLeaveFree_OnOffBool {
+	if config.JoinLeaveFree_OnOffBool {
 		if err := p.setupJoinLeaveFreeChannelIDs(config); err != nil {
 			return err
 		}
@@ -89,7 +88,7 @@ func (p *Plugin) OnActivate() error {
 	if err != nil {
 		return err
 	}
-	if config := p.getConfiguration(); config.Enabled && config.JoinLeaveFree_OnOffBool {
+	if config := p.getConfiguration(); config.JoinLeaveFree_OnOffBool {
 		return p.setupJoinLeaveFreeChannelIDs(config)
 	}
 	return nil
@@ -97,9 +96,6 @@ func (p *Plugin) OnActivate() error {
 
 func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {
 	config := p.getConfiguration()
-	if !config.Enabled {
-		return post, ""
-	}
 	if post.ChannelId == config.ErrorChannelID || post.ChannelId == config.AuditChannelID {
 		return post, ""
 	}
@@ -132,19 +128,19 @@ func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, _ *model.Post) (*
 }
 
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
-	if config := p.getConfiguration(); config.Enabled && config.ModeratorBot_OnOffBool {
+	if config := p.getConfiguration(); config.ModeratorBot_OnOffBool {
 		p.moderatePostedMessage(post, config)
 	}
 }
 
 func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if config := p.getConfiguration(); member != nil && config.Enabled && config.JoinLeaveFree_OnOffBool {
+	if config := p.getConfiguration(); member != nil && config.JoinLeaveFree_OnOffBool {
 		p.handleJoinLeaveFreeUserJoinedChannel(member)
 	}
 }
 
 func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if config := p.getConfiguration(); member != nil && config.Enabled && config.JoinLeaveFree_OnOffBool {
+	if config := p.getConfiguration(); member != nil && config.JoinLeaveFree_OnOffBool {
 		p.handleJoinLeaveFreeUserLeftChannel(member)
 	}
 }

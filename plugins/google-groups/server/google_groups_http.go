@@ -50,7 +50,7 @@ func (p *Plugin) serveGoogleGroupSyncOverview(w http.ResponseWriter, r *http.Req
 	}
 	overview, err := p.googleGroupSyncsForConsole()
 	if err != nil {
-		p.reportError("Load Google Group sync overview failed", "error", err.Error())
+		p.reportError("Load Google Group sync overview failed", "error", err)
 		fail(http.StatusInternalServerError, "Could not load Google Group syncs. Check server logs and try again.")
 		return
 	}
@@ -92,7 +92,7 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 	}
 	lock, err := cluster.NewMutex(p.API, "google_groups_sync")
 	if err != nil {
-		p.reportError("Create Google Group sync lock failed", "error", err.Error())
+		p.reportError("Create Google Group sync lock failed", "error", err)
 		fail(http.StatusInternalServerError, "Could not lock Google Group syncs.")
 		return
 	}
@@ -105,7 +105,7 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 	defer lock.Unlock()
 
 	config := p.getConfiguration()
-	if !config.Enabled || (r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
+	if (r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
 		(r.URL.Path == "/google-groups/syncs/stop" && !config.ChannelSyncEnabled) {
 		fail(http.StatusServiceUnavailable, "This Google Groups feature is disabled.")
 		return
@@ -114,7 +114,7 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 		err := p.runGoogleUsergroupSyncs(r.Context())
 		p.auditAt(auditUsers, fmt.Sprintf("User `%s` ran Google usergroup syncs: incomplete=%t.", userID, err != nil))
 		if err != nil {
-			p.reportError("Manual Google usergroup sync failed", "error", err.Error())
+			p.reportError("Manual Google usergroup sync failed", "error", err)
 			fail(http.StatusInternalServerError, "One or more usergroup syncs failed. Check server logs.")
 			return
 		}
@@ -124,7 +124,7 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 	key := googleGroupSyncKey(target.TeamID, target.ChannelID, target.GroupEmail)
 	data, appErr := p.API.KVGet(key)
 	if appErr != nil {
-		p.reportError("Read Google Group sync for removal failed", "error", appErr.Error())
+		p.reportError("Read Google Group sync for removal failed", "error", appErr)
 		fail(http.StatusInternalServerError, "Could not load the sync. Please retry.")
 		return
 	}
@@ -138,7 +138,7 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if appErr := p.API.KVDelete(key); appErr != nil {
-		p.reportError("Remove Google Group sync failed", "error", appErr.Error())
+		p.reportError("Remove Google Group sync failed", "error", appErr)
 		fail(http.StatusInternalServerError, "Could not stop the sync. Please retry.")
 		return
 	}

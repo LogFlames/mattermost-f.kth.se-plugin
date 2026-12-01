@@ -99,7 +99,7 @@ func TestStatsHTTPAccess(t *testing.T) {
 			q := validStatsRequest()
 			readable, hidden := strings.Repeat("r", 26), strings.Repeat("h", 26)
 			api := &statsTestAPI{readable: readable, post: &model.Post{Id: strings.Repeat("p", 26), ChannelId: readable}}
-			p := &Plugin{config: configuration{Enabled: true}}
+			p := &Plugin{config: configuration{}}
 			p.SetAPI(api)
 			p.statsLock.Lock()
 			defer p.statsLock.Unlock()
@@ -197,7 +197,7 @@ func (a *statsChannelsAPI) GetPublicChannelsForTeam(team string, page, perPage i
 
 func TestStatsPublicChannels(t *testing.T) {
 	api := &statsChannelsAPI{}
-	p := &Plugin{config: configuration{Enabled: true}}
+	p := &Plugin{config: configuration{}}
 	p.SetAPI(api)
 	for _, tc := range []struct {
 		viewer, method string

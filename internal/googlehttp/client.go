@@ -26,6 +26,10 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("Google API returned HTTP %d: %s", e.Status, e.Body)
 }
 
+func (e *APIError) HTTPStatus() (string, int) {
+	return "Google API", e.Status
+}
+
 type TokenError struct {
 	Status      int
 	Body        string
@@ -35,6 +39,10 @@ type TokenError struct {
 
 func (e *TokenError) Error() string {
 	return fmt.Sprintf("Google token endpoint returned HTTP %d: %s", e.Status, e.Body)
+}
+
+func (e *TokenError) HTTPStatus() (string, int) {
+	return "Google token endpoint", e.Status
 }
 
 type ServiceAccount struct {

@@ -34,9 +34,6 @@ func (p *Plugin) serveAdminDashboard(w http.ResponseWriter, r *http.Request) {
 		Audit:  p.audit,
 		Available: func(action string) bool {
 			config := p.getConfiguration()
-			if !config.Enabled {
-				return false
-			}
 			switch action {
 			case "categories":
 				return config.CategoriesEnabled
@@ -333,12 +330,12 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input adm
 		}
 		for _, job := range jobs {
 			config := p.getConfiguration()
-			if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.Enabled || !config.CategoriesEnabled {
+			if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.CategoriesEnabled {
 				failed += len(job.Pending)
 				continue
 			}
 			if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
-				p.reportError("Could not queue dashboard category synchronization", "channel_id", job.ChannelID, "error", err.Error())
+				p.reportError("Could not queue dashboard category synchronization", "channel_id", job.ChannelID, "error", err)
 				failed += len(job.Pending)
 			} else {
 				queued += len(job.Pending)
@@ -348,7 +345,7 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input adm
 	} else {
 		for _, change := range preview.Changes {
 			config := p.getConfiguration()
-			if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.Enabled || !config.MassAddEnabled {
+			if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.MassAddEnabled {
 				failed = len(preview.Changes) - completed
 				break
 			}

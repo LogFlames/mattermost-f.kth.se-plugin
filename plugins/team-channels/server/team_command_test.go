@@ -48,7 +48,7 @@ func TestTeamCommandJoinLeaveAndList(t *testing.T) {
 	public := &model.Team{Id: "public-id", Name: "public", DisplayName: "Public", Description: "Public team", AllowOpenInvite: true}
 	private := &model.Team{Id: "private-id", Name: "private", DisplayName: "Private", Description: "Private team", AllowOpenInvite: false}
 	api := &teamCommandTestAPI{teams: []*model.Team{private, public, member}, memberTeams: []*model.Team{member, private}}
-	p := &Plugin{configuration: &configuration{Enabled: true, TeamCommandsEnabled: true}}
+	p := &Plugin{configuration: &configuration{TeamCommandsEnabled: true}}
 	p.SetAPI(api)
 
 	response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "user", Command: "/team join public"})
@@ -92,7 +92,7 @@ func TestTeamCommandJoinLeaveAndList(t *testing.T) {
 func TestTeamCommandRejectsPrivateTeamJoin(t *testing.T) {
 	private := &model.Team{Id: "private-id", Name: "private", DisplayName: "Private", AllowOpenInvite: false}
 	api := &teamCommandTestAPI{teams: []*model.Team{private}}
-	p := &Plugin{configuration: &configuration{Enabled: true, TeamCommandsEnabled: true}}
+	p := &Plugin{configuration: &configuration{TeamCommandsEnabled: true}}
 	p.SetAPI(api)
 
 	response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "user", Command: "/team join private"})
@@ -156,7 +156,7 @@ func (a *memberCommandTestAPI) DeleteTeamMember(teamID, userID, _ string) *model
 
 func TestMemberCommandRequiresOperationPermissionAndSupportsAtSign(t *testing.T) {
 	api := &memberCommandTestAPI{user: &model.User{Id: "target-id", Username: "target"}, team: &model.Team{Id: "other-team", Name: "other", DisplayName: "Other"}}
-	p := &Plugin{configuration: &configuration{Enabled: true, TeamCommandsEnabled: true}}
+	p := &Plugin{configuration: &configuration{TeamCommandsEnabled: true}}
 	p.SetAPI(api)
 
 	response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "admin", TeamId: "team", Command: "/member add @target"})

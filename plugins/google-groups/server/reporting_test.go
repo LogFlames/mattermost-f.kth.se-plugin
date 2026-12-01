@@ -139,7 +139,7 @@ func TestGoogleAuditConsoleEvents(t *testing.T) {
 				},
 			}}
 			p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{
-				Enabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, AuditChannelID: "audit", AuditLevel: level,
+				ChannelSyncEnabled: true, UsergroupSyncEnabled: true, AuditChannelID: "audit", AuditLevel: level,
 			}}
 			p.SetAPI(api)
 			job := googleGroupSync{TeamID: "team", ChannelID: "channel", GroupEmail: "group@example.org"}

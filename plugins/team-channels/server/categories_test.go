@@ -123,7 +123,7 @@ func newCategoryTestPlugin(t *testing.T) (*Plugin, *categoryTestAPI) {
 	}))
 	t.Cleanup(server.Close)
 	api.siteURL = server.URL
-	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{Enabled: true, CategoriesEnabled: true, TeamJoinCategories_OnOffBool: true}}
+	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{CategoriesEnabled: true, TeamJoinCategories_OnOffBool: true}}
 	p.SetAPI(api)
 	return p, api
 }
@@ -259,9 +259,6 @@ func (a *categoryTestAPI) UpdateChannelSidebarCategories(userID, _ string, categ
 func (a *categoryTestAPI) GetConfig() *model.Config {
 	return &model.Config{
 		ServiceSettings: model.ServiceSettings{SiteURL: &a.siteURL},
-		PluginSettings: model.PluginSettings{Plugins: map[string]map[string]any{
-			"se.fysiksektionen.mattermost.admin-dashboard": {"Enabled": true},
-		}},
 	}
 }
 func (a *categoryTestAPI) GetUser(string) (*model.User, *model.AppError) {
@@ -577,7 +574,7 @@ func TestCategoryJobPausesMidMutationAndResumes(t *testing.T) {
 	if err := json.Unmarshal(api.kv["job"], &resumed); err != nil {
 		t.Fatal(err)
 	}
-	p.setConfiguration(&configuration{Enabled: true, CategoriesEnabled: true})
+	p.setConfiguration(&configuration{CategoriesEnabled: true})
 	if done, err := p.runCategoryJob(context.Background(), rest, "job", &resumed); !done || err != nil || len(api.deleted) != 1 {
 		t.Fatalf("job did not resume: done=%t err=%v deleted=%v", done, err, api.deleted)
 	}

@@ -15,7 +15,7 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	config := p.getConfiguration()
-	if !config.Enabled || (r.URL.Path == teamchannels.Placement && !config.CategoriesEnabled) {
+	if r.URL.Path == teamchannels.Placement && !config.CategoriesEnabled {
 		http.Error(w, "The required team/channels feature is disabled", http.StatusServiceUnavailable)
 		return
 	}
@@ -61,7 +61,7 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if err := p.queueMemberDefaultCategory(input.UserID, channel, false); err != nil {
-			p.reportError("Cannot queue onboarding category placement", "channel_id", input.ChannelID, "user_id", input.UserID, "error", err.Error())
+			p.reportError("Cannot queue onboarding category placement", "channel_id", input.ChannelID, "user_id", input.UserID, "error", err)
 			http.Error(w, "Could not queue category placement", http.StatusServiceUnavailable)
 			return
 		}

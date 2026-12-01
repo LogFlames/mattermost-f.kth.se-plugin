@@ -8,6 +8,6 @@ func (p *Plugin) reportError(message string, fields ...any) {
 
 func (p *Plugin) audit(message string) {
 	if err := reporting.Audit(p.API, p.pluginBot.UserId, p.getConfiguration().AuditChannelID, message); err != nil {
-		p.reportError("Could not write identity audit", "error", err.Error())
+		p.reportError("Could not write identity audit", "error", err)
 	}
 }

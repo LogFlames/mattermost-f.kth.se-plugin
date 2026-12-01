@@ -27,7 +27,7 @@ func (p *Plugin) checkCategoryJob(ctx context.Context, job *categoryJob) error {
 		return err
 	}
 	config := p.getConfiguration()
-	if !config.Enabled || !config.CategoriesEnabled || (job.TeamJoin && !config.TeamJoinCategories_OnOffBool) {
+	if !config.CategoriesEnabled || (job.TeamJoin && !config.TeamJoinCategories_OnOffBool) {
 		return errCategoryPaused
 	}
 	return nil
@@ -83,7 +83,7 @@ func (p *Plugin) forceSyncCategories(args *model.CommandArgs) (*model.CommandRes
 			RequesterID: args.UserId, ReplyChannelID: args.ChannelId,
 		}
 		if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
-			p.reportError("Cannot queue team category synchronization", "team_id", args.TeamId, "error", err.Error())
+			p.reportError("Cannot queue team category synchronization", "team_id", args.TeamId, "error", err)
 			response.Text = "Could not queue category synchronization. Please try again."
 		} else {
 			response.Text = "Queued category synchronization for all members of this team's public and private channels with a default category. Empty categories associated with archived defaults will also be cleaned up. This runs in the background and overrides personal placement, including Favorites. You'll receive an ephemeral report here when it finishes."
@@ -93,7 +93,7 @@ func (p *Plugin) forceSyncCategories(args *model.CommandArgs) (*model.CommandRes
 }
 
 func (p *Plugin) ChannelWillBeUpdated(_ *plugin.Context, newChannel, oldChannel *model.Channel) (*model.Channel, string) {
-	if config := p.getConfiguration(); !config.Enabled || !config.CategoriesEnabled {
+	if config := p.getConfiguration(); !config.CategoriesEnabled {
 		return nil, ""
 	}
 	if newChannel.DefaultCategoryName == oldChannel.DefaultCategoryName || newChannel.TeamId == "" ||
@@ -105,7 +105,7 @@ func (p *Plugin) ChannelWillBeUpdated(_ *plugin.Context, newChannel, oldChannel 
 		OldUpdateAt: oldChannel.UpdateAt, CreatedAt: time.Now().UnixMilli(), Pending: make(map[string][]string),
 	}
 	if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
-		p.reportError("Cannot queue default category synchronization", "channel_id", newChannel.Id, "error", err.Error())
+		p.reportError("Cannot queue default category synchronization", "channel_id", newChannel.Id, "error", err)
 		return nil, "Could not schedule the category update. Please try again."
 	}
 	return nil, ""
@@ -138,12 +138,12 @@ func (p *Plugin) queueMemberDefaultCategory(userID string, channel *model.Channe
 func (p *Plugin) queueTeamJoinCategories(member *model.TeamMember) {
 	channels, err := p.API.GetChannelsForTeamForUser(member.TeamId, member.UserId, false)
 	if err != nil {
-		p.reportError("Get channels for team join category synchronization failed", "team_id", member.TeamId, "user_id", member.UserId, "error", err.Error())
+		p.reportError("Get channels for team join category synchronization failed", "team_id", member.TeamId, "user_id", member.UserId, "error", err)
 		return
 	}
 	for _, channel := range channels {
 		if err := p.queueMemberDefaultCategory(member.UserId, channel, true); err != nil {
-			p.reportError("Queue team join category synchronization failed", "team_id", member.TeamId, "user_id", member.UserId, "channel_id", channel.Id, "error", err.Error())
+			p.reportError("Queue team join category synchronization failed", "team_id", member.TeamId, "user_id", member.UserId, "channel_id", channel.Id, "error", err)
 		}
 	}
 }
@@ -170,7 +170,7 @@ func (p *Plugin) runCategoryJobs(ctx context.Context) {
 	for page := 0; ; page++ {
 		batch, err := p.API.KVList(page, categoryPageSize)
 		if err != nil {
-			p.reportError("List category jobs failed", "error", err.Error())
+			p.reportError("List category jobs failed", "error", err)
 			return
 		}
 		for _, key := range batch {
@@ -188,12 +188,12 @@ func (p *Plugin) runCategoryJobs(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if config := p.getConfiguration(); !config.Enabled || !config.CategoriesEnabled {
+		if config := p.getConfiguration(); !config.CategoriesEnabled {
 			return
 		}
 		data, appErr := p.API.KVGet(key)
 		if appErr != nil {
-			p.reportError("Read category job failed", "error", appErr.Error())
+			p.reportError("Read category job failed", "error", appErr)
 			continue
 		}
 		if len(data) == 0 {
@@ -201,7 +201,7 @@ func (p *Plugin) runCategoryJobs(ctx context.Context) {
 		}
 		var job categoryJob
 		if err := json.Unmarshal(data, &job); err != nil {
-			p.reportError("Invalid category job", "key", key, "error", err.Error())
+			p.reportError("Invalid category job", "key", key, "error", err)
 			continue
 		}
 		if job.TeamJoin && !p.getConfiguration().TeamJoinCategories_OnOffBool {
@@ -222,15 +222,15 @@ func (p *Plugin) runCategoryJobs(ctx context.Context) {
 			done = false
 		}
 		if err != nil {
-			p.reportError("Category synchronization will retry", "channel_id", job.ChannelID, "team_id", job.TeamID, "error", err.Error())
+			p.reportError("Category synchronization will retry", "channel_id", job.ChannelID, "team_id", job.TeamID, "error", err)
 			job.Attempts++
 			job.NextAttempt = time.Now().Add(time.Second * time.Duration(1<<min(job.Attempts, 8))).UnixMilli()
 			if saveErr := p.saveCategoryJob(key, &job); saveErr != nil {
-				p.reportError("Save category retry failed", "error", saveErr.Error())
+				p.reportError("Save category retry failed", "error", saveErr)
 			}
 		} else if done {
 			if appErr := p.API.KVDelete(key); appErr != nil {
-				p.reportError("Delete completed category job failed", "error", appErr.Error())
+				p.reportError("Delete completed category job failed", "error", appErr)
 			}
 		}
 	}
@@ -614,7 +614,7 @@ type categoryREST struct {
 func (r *categoryREST) close() {
 	if r.session != nil {
 		if err := r.plugin.API.RevokeSession(r.session.Id); err != nil {
-			r.plugin.reportError("Revoke category bot session failed", "error", err.Error())
+			r.plugin.reportError("Revoke category bot session failed", "error", err)
 		}
 		r.session = nil
 		r.client = nil

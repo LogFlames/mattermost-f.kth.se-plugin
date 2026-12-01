@@ -13,7 +13,6 @@ import (
 )
 
 type configuration struct {
-	Enabled                      bool
 	ErrorChannelID               string
 	AuditChannelID               string
 	TeamCommandsEnabled          bool
@@ -92,16 +91,16 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	}
 	config := p.getConfiguration()
 	command := strings.TrimPrefix(fields[0], "/")
-	enabled := config.Enabled
+	enabled := true
 	switch command {
 	case "mass_add":
-		enabled = enabled && config.MassAddEnabled
+		enabled = config.MassAddEnabled
 	case "force_sync_categories":
-		enabled = enabled && config.CategoriesEnabled
+		enabled = config.CategoriesEnabled
 	case "default_channel":
-		enabled = enabled && config.DefaultChannels_OnOffBool
+		enabled = config.DefaultChannels_OnOffBool
 	case "team", "member":
-		enabled = enabled && config.TeamCommandsEnabled
+		enabled = config.TeamCommandsEnabled
 	}
 	if !enabled {
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This team and channels feature is disabled."}, nil
@@ -123,7 +122,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 }
 
 func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if config := p.getConfiguration(); member != nil && config.Enabled && config.CategoriesEnabled {
+	if config := p.getConfiguration(); member != nil && config.CategoriesEnabled {
 		p.queueLeftChannelCategory(member)
 	}
 }

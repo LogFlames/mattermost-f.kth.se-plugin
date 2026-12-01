@@ -14,15 +14,8 @@ import (
 
 type dashboardTestAPI struct {
 	plugin.API
-	enabled bool
-	admin   bool
-	kv      map[string][]byte
-}
-
-func (a *dashboardTestAPI) GetConfig() *model.Config {
-	return &model.Config{PluginSettings: model.PluginSettings{Plugins: map[string]map[string]any{
-		PluginID: {"Enabled": a.enabled},
-	}}}
+	admin bool
+	kv    map[string][]byte
 }
 
 func (a *dashboardTestAPI) HasPermissionTo(string, *model.Permission) bool { return a.admin }
@@ -43,9 +36,9 @@ func (a *dashboardTestAPI) KVSetWithOptions(key string, data []byte, options mod
 func (a *dashboardTestAPI) LogInfo(string, ...any) {}
 
 func TestDashboardRechecksAvailabilityAndPermission(t *testing.T) {
-	for _, scenario := range []string{"feature", "dashboard", "permission"} {
+	for _, scenario := range []string{"feature", "permission"} {
 		t.Run(scenario, func(t *testing.T) {
-			api := &dashboardTestAPI{enabled: true, admin: true, kv: map[string][]byte{}}
+			api := &dashboardTestAPI{admin: true, kv: map[string][]byte{}}
 			feature, builds, applied := true, 0, false
 			h := Handler{
 				API: api, Available: func(string) bool { return feature },
@@ -55,8 +48,6 @@ func TestDashboardRechecksAvailabilityAndPermission(t *testing.T) {
 						switch scenario {
 						case "feature":
 							feature = false
-						case "dashboard":
-							api.enabled = false
 						case "permission":
 							api.admin = false
 						}
@@ -90,7 +81,7 @@ func TestDashboardRechecksAvailabilityAndPermission(t *testing.T) {
 }
 
 func TestDashboardAvailabilityDuringApply(t *testing.T) {
-	api := &dashboardTestAPI{enabled: true, admin: true, kv: map[string][]byte{}}
+	api := &dashboardTestAPI{admin: true, kv: map[string][]byte{}}
 	feature := true
 	h := Handler{
 		API: api, Available: func(string) bool { return feature },
@@ -101,11 +92,7 @@ func TestDashboardAvailabilityDuringApply(t *testing.T) {
 			if !AvailableDuringApply(ctx) {
 				t.Fatal("enabled action unavailable")
 			}
-			api.enabled = false
-			if AvailableDuringApply(ctx) {
-				t.Fatal("disabled dashboard remained available")
-			}
-			api.enabled, api.admin = true, false
+			api.admin = false
 			if AvailableDuringApply(ctx) {
 				t.Fatal("revoked administrator permission remained available")
 			}

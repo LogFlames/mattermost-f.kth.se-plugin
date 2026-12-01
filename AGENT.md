@@ -9,14 +9,19 @@
 - Identity's default-channel and category features depend on team/channels.
   Preserve their versioned inter-plugin contract, explicit failure handling,
   and durable, idempotent retries.
-- Plugin and feature switches default to off. Disabled durable work must not
-  execute; respect feature-specific expiry and authorization rules on resume.
+- Feature switches default to off; Mattermost controls whether a plugin is
+  enabled. Disabled durable work must not execute; respect feature-specific
+  expiry and authorization rules on resume.
 - For user-facing output, prefer testing required data and behavior over exact
   prose or formatting. Keep assertions for authorization, side effects, and
   safety; do not reduce meaningful output checks to merely non-empty strings.
 - Provide error reporting and, where applicable, audit logging through the
   owning plugin. Never include credentials in channel posts; distinguish
   partial or unknown outcomes from success.
+- Error-channel reports should include actionable, safe context by default,
+  such as the affected configuration entry, identifiers, and HTTP status.
+  Keep full diagnostics in the server log; never post raw API errors or
+  message contents to the channel.
 - Use `internal/reporting.Debug` for structured server debug logs; configure
   Mattermost's server log level to see them. Report failures with
   `reporting.Reporter.Error` instead, and never log credentials or post contents.

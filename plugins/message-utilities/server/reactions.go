@@ -29,7 +29,7 @@ func (p *Plugin) filterReactions(post *model.Post, configuration *configuration)
 	// Fetch reactions on the root post
 	reactions, err := p.API.GetReactions(post.RootId)
 	if err != nil {
-		p.reportError("Could not load reactions for mention", "post_id", post.Id, "root_id", post.RootId, "error", err.Error())
+		p.reportError("Could not load reactions for mention", "post_id", post.Id, "root_id", post.RootId, "error", err)
 		return post, ""
 	}
 
@@ -49,7 +49,7 @@ func (p *Plugin) filterReactions(post *model.Post, configuration *configuration)
 	for userId := range userIdSet {
 		user, err := p.API.GetUser(userId)
 		if err != nil {
-			p.reportError("Could not resolve reactor for mention", "root_id", post.RootId, "user_id", userId, "error", err.Error())
+			p.reportError("Could not resolve reactor for mention", "root_id", post.RootId, "user_id", userId, "error", err)
 			continue
 		}
 		if user == nil {

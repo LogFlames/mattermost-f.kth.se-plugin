@@ -22,8 +22,7 @@
             {"key": "general", "title": "General", "settings": [
             {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for administrative action and sync audits."},
-            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Levels include all events from the preceding levels. Large actions use the team admin group size threshold. Errors are reported separately.", "options": [{"display_name": "Large actions only", "value": "large"}, {"display_name": "Large actions and sync starts/stops", "value": "syncs"}, {"display_name": "All user actions", "value": "users"}, {"display_name": "All actions, including scheduled sync changes", "value": "all"}], "default": "all"},
-            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Levels include all events from the preceding levels. Large actions use the team admin group size threshold. Errors are reported separately.", "options": [{"display_name": "Large actions only", "value": "large"}, {"display_name": "Large actions and sync starts/stops", "value": "syncs"}, {"display_name": "All user actions", "value": "users"}, {"display_name": "All actions, including scheduled sync changes", "value": "all"}], "default": "all"}
             ]},
             {
                 "key": "google-workspace",
