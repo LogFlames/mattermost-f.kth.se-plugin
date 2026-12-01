@@ -201,10 +201,13 @@ func (p *Plugin) setDefaultChannel(args *model.CommandArgs, set bool, settings m
 	if err := p.API.SavePluginConfig(settings); err != nil {
 		if set {
 			if deleteErr := p.API.KVDelete(key); deleteErr != nil {
-				p.API.LogError("Delete uncommitted default channel job failed", "error", deleteErr.Error())
+				p.reportError("Delete uncommitted default channel job failed", "error", deleteErr.Error())
 			}
 		}
 		return nil, err
+	}
+	if args.UserId != "" {
+		p.audit(fmt.Sprintf("User `%s` changed default channel `%s` in team `%s`: set=%t.", args.UserId, channel.Id, args.TeamId, set))
 	}
 	if set {
 		response.Text = "This channel is now a default channel. Adding current team members in the background; you'll receive a completion message here. New team members will be added automatically."
@@ -230,7 +233,10 @@ func (p *Plugin) UserHasJoinedTeam(_ *plugin.Context, member *model.TeamMember, 
 		return
 	}
 	config := p.getConfiguration()
-	if config.TeamJoinCategories_OnOffBool {
+	if !config.Enabled {
+		return
+	}
+	if config.CategoriesEnabled && config.TeamJoinCategories_OnOffBool {
 		p.queueTeamJoinCategories(member)
 	}
 	if !config.DefaultChannels_OnOffBool {
@@ -241,7 +247,7 @@ func (p *Plugin) UserHasJoinedTeam(_ *plugin.Context, member *model.TeamMember, 
 		// this join event. Scanned means only this member needs processing.
 		job := &defaultChannelJob{TeamID: member.TeamId, ChannelID: id, Scanned: true, Pending: []string{member.UserId}}
 		if err := p.saveDefaultChannelJob(defaultChannelJobPrefix+model.NewId(), job); err != nil {
-			p.API.LogError("Queue default channels for team join failed", "team_id", member.TeamId, "user_id", member.UserId, "error", err.Error())
+			p.reportError("Queue default channels for team join failed", "team_id", member.TeamId, "user_id", member.UserId, "error", err.Error())
 		}
 	}
 }
@@ -252,7 +258,7 @@ func (p *Plugin) runDefaultChannelJobs(ctx context.Context) {
 	for page := 0; ; page++ {
 		batch, err := p.API.KVList(page, 100)
 		if err != nil {
-			p.API.LogError("List default channel jobs failed", "error", err.Error())
+			p.reportError("List default channel jobs failed", "error", err.Error())
 			return
 		}
 		for _, key := range batch {
@@ -268,8 +274,11 @@ func (p *Plugin) runDefaultChannelJobs(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if config := p.getConfiguration(); !config.Enabled || !config.DefaultChannels_OnOffBool {
+			return
+		}
 		if err := p.processDefaultChannelJob(ctx, key); err != nil {
-			p.API.LogError("Default channel addition will retry", "key", key, "error", err.Error())
+			p.reportError("Default channel addition will retry", "key", key, "error", err.Error())
 		}
 	}
 }
@@ -307,7 +316,7 @@ func (p *Plugin) processDefaultChannelJob(ctx context.Context, key string) error
 	if err := json.Unmarshal(configData, &config); err != nil {
 		return err
 	}
-	if !config.DefaultChannels_OnOffBool {
+	if !config.Enabled || !config.DefaultChannels_OnOffBool {
 		return nil // Pause queued work while the module is disabled.
 	}
 	channel, appErr := p.API.GetChannel(job.ChannelID)
@@ -342,8 +351,11 @@ func (p *Plugin) processDefaultChannelJob(ctx context.Context, key string) error
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if current := p.getConfiguration(); !current.Enabled || !current.DefaultChannels_OnOffBool {
+			return nil
+		}
 		if err := p.addDefaultChannelMember(&job, userID); err != nil {
-			p.API.LogError("Add default channel member failed", "channel_id", job.ChannelID, "user_id", userID, "error", err.Error())
+			p.reportError("Add default channel member failed", "channel_id", job.ChannelID, "user_id", userID, "error", err.Error())
 			// Rotate failed users behind members not yet attempted.
 			job.Pending = append(slices.DeleteFunc(job.Pending, func(id string) bool { return id == userID }), userID)
 		} else {

@@ -65,6 +65,7 @@ func newDefaultChannelTestPlugin(t *testing.T) (*Plugin, *defaultChannelTestAPI)
 	}
 	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}}
 	api := &defaultChannelTestAPI{categoryTestAPI: base, p: p, left: map[string]bool{}, settings: map[string]any{
+		"enabled": true, "categoriesenabled": true, "teamcommandsenabled": true, "massaddenabled": true,
 		"defaultchannels_onoffbool": true, "defaultchannels_custom": []string{}, "UnrelatedSetting": "keep",
 	}}
 	p.SetAPI(api)
@@ -237,7 +238,7 @@ func TestDefaultChannelSetPaginationRestartAndRetry(t *testing.T) {
 		t.Fatalf("first page: added=%d reports=%d", len(api.added), len(api.reports))
 	}
 	// Restart from persisted jobs, without relying on an in-memory config.
-	restarted := &Plugin{pluginBot: p.pluginBot}
+	restarted := &Plugin{pluginBot: p.pluginBot, configuration: p.getConfiguration().Clone()}
 	restarted.SetAPI(api)
 	restarted.runDefaultChannelJobs(context.Background())
 	if len(api.added) != 100 || len(api.reports) != 0 || !slices.Equal(api.pages, []int{0, 1}) {
@@ -495,7 +496,7 @@ func TestDefaultChannelThousandJoinsRestartAndRetry(t *testing.T) {
 		t.Fatalf("interrupted pass lost work: added=%d jobs=%d", len(api.added), len(api.kv))
 	}
 	api.afterAdd = nil
-	restarted := &Plugin{pluginBot: p.pluginBot}
+	restarted := &Plugin{pluginBot: p.pluginBot, configuration: p.getConfiguration().Clone()}
 	restarted.SetAPI(api)
 	restarted.runDefaultChannelJobs(context.Background())
 	if len(api.added) != 3996 || len(api.kv) != 4 {

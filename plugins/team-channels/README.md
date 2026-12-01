@@ -6,7 +6,7 @@ and `/member`. Requires Mattermost 11.11 or later.
 
 Install webapp dependencies, build with `make -C plugins/team-channels dist`,
 then upload and enable the bundle. Configure default channels and category
-placement in the System Console. The `f-team-channels` bot is granted system
+placement in the System Console. The `f.kth.se-channels-bot` is granted system
 administrator privileges for sidebar operations; configure the optional debug
 channel to accept its posts.
 

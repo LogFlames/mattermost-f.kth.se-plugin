@@ -19,6 +19,14 @@
         "footer": "",
         "settings": null,
         "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for administrative action and sync audits."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false},
+            {"key": "GroupManagementEnabled", "display_name": "Enable Google Group management", "type": "bool", "default": false},
+            {"key": "ChannelSyncEnabled", "display_name": "Enable team and channel group operations", "type": "bool", "default": false},
+            {"key": "UsergroupSyncEnabled", "display_name": "Enable usergroup sync", "type": "bool", "default": false}
+            ]},
             {
                 "key": "google-workspace",
                 "title": "Google Workspace Integration",

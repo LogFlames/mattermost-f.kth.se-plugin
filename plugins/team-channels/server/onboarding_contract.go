@@ -14,6 +14,11 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
+	config := p.getConfiguration()
+	if !config.Enabled || (r.URL.Path == teamchannels.Placement && !config.CategoriesEnabled) {
+		http.Error(w, "The required team/channels feature is disabled", http.StatusServiceUnavailable)
+		return
+	}
 	switch r.URL.Path {
 	case teamchannels.Defaults:
 		if r.Method != http.MethodGet {
@@ -21,7 +26,6 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		config := p.getConfiguration()
 		ids := config.defaultChannelIDs()
 		if ids == nil {
 			ids = []string{}
@@ -47,7 +51,7 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 		}
 		channel, appErr := p.API.GetChannel(input.ChannelID)
 		if appErr != nil || channel == nil {
-			p.API.LogError("Cannot load channel for onboarding category placement", "channel_id", input.ChannelID, "error", appErr)
+			p.reportError("Cannot load channel for onboarding category placement", "channel_id", input.ChannelID, "error", appErr)
 			http.Error(w, "Could not load channel", http.StatusServiceUnavailable)
 			return
 		}
@@ -56,8 +60,8 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "User is not a channel member or membership could not be verified", http.StatusConflict)
 			return
 		}
-		if err := p.queueMemberDefaultCategory(input.UserID, channel); err != nil {
-			p.API.LogError("Cannot queue onboarding category placement", "channel_id", input.ChannelID, "user_id", input.UserID, "error", err.Error())
+		if err := p.queueMemberDefaultCategory(input.UserID, channel, false); err != nil {
+			p.reportError("Cannot queue onboarding category placement", "channel_id", input.ChannelID, "user_id", input.UserID, "error", err.Error())
 			http.Error(w, "Could not queue category placement", http.StatusServiceUnavailable)
 			return
 		}

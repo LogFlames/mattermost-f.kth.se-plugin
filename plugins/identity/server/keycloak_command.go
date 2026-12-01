@@ -83,7 +83,7 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 	case "ban", "unban":
 		return p.setKeycloakAccountBan(args, fields)
 	case "delete-user":
-		return p.deleteKeycloakAccount(fields)
+		return p.deleteKeycloakAccount(args.UserId, fields)
 	case "reset-password":
 		if len(fields) != 3 {
 			response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["reset-password"], "reset-password")
@@ -91,7 +91,7 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 		}
 		return p.resetKeycloakUserPassword(args, fields[2])
 	case "set-login-method":
-		return p.setLoginMethod(fields)
+		return p.setLoginMethod(args.UserId, fields)
 	case "migrate-to-google":
 		return p.migrateKeycloakUserToGoogle(args, fields)
 	case "migrate-to-keycloak":
@@ -119,7 +119,7 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 			return response, nil
 		}
 		if err := p.createKeycloakUser(fields[2], fields[3], fields[4], fields[5], fields[6]); err != nil {
-			p.API.LogError("Keycloak user creation failed", "email", fields[2], "error", err.Error())
+			p.reportError("Keycloak user creation failed", "email", fields[2], "error", err.Error())
 			if strings.HasSuffix(strings.SplitN(err.Error(), ":", 2)[0], "account conflict") {
 				response.Text = err.Error()
 				return response, nil
@@ -127,6 +127,7 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 			response.Text = "Could not create the Keycloak account. Check the server logs for details."
 			return response, nil
 		}
+		p.audit(fmt.Sprintf("Keycloak account created by user `%s`: email `%s`, username `%s`.", args.UserId, fields[2], fields[6]))
 		response.Text = fmt.Sprintf("Keycloak account created for %s with temporary password `%s`. The user will be required to change this password on first login.", fields[2], fields[3])
 		return response, nil
 	default:
@@ -274,7 +275,7 @@ func (p *Plugin) getKeycloakUserDetails(userID string) (*keycloakUserDetails, er
 	return &user, nil
 }
 
-func (p *Plugin) setLoginMethod(fields []string) (*model.CommandResponse, *model.AppError) {
+func (p *Plugin) setLoginMethod(actor string, fields []string) (*model.CommandResponse, *model.AppError) {
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
 	if len(fields) != 4 {
 		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["set-login-method"], "set-login-method")
@@ -367,10 +368,11 @@ func (p *Plugin) setLoginMethod(fields []string) (*model.CommandResponse, *model
 	} else {
 		response.Text = fmt.Sprintf("Set @%s to Google/OpenID authentication and disabled Keycloak Mattermost login.", user.Username)
 	}
+	p.audit(fmt.Sprintf("User `%s` set user `%s` login method to `%s`.", actor, user.Id, target))
 	return response, nil
 }
 
-func (p *Plugin) deleteKeycloakAccount(fields []string) (*model.CommandResponse, *model.AppError) {
+func (p *Plugin) deleteKeycloakAccount(actor string, fields []string) (*model.CommandResponse, *model.AppError) {
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
 	if (len(fields) != 4 && len(fields) != 5) || (len(fields) == 5 && fields[4] != "--also-deactivate") {
 		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["delete-user"], "delete-user")
@@ -429,6 +431,7 @@ func (p *Plugin) deleteKeycloakAccount(fields []string) (*model.CommandResponse,
 	}
 	if deactivate {
 		if appErr := p.API.UpdateUserActive(user.Id, false); appErr != nil {
+			p.audit(fmt.Sprintf("User `%s` deleted Keycloak account `%s`, but Mattermost deactivation failed.", actor, keycloakUser.ID))
 			response.Text = fmt.Sprintf("Deleted the Keycloak account for @%s, but Mattermost deactivation failed or was incomplete: %s. Deactivate the Mattermost user separately.", user.Username, appErr.Error())
 			return response, nil
 		}
@@ -441,6 +444,7 @@ func (p *Plugin) deleteKeycloakAccount(fields []string) (*model.CommandResponse,
 			response.Text += " The user can no longer log in through Keycloak/SAML."
 		}
 	}
+	p.audit(fmt.Sprintf("User `%s` deleted Keycloak account `%s`; Mattermost deactivation requested=%t.", actor, keycloakUser.ID, deactivate))
 	return response, nil
 }
 
@@ -500,8 +504,10 @@ func (p *Plugin) setKeycloakAccountBan(args *model.CommandArgs, fields []string)
 		return response, nil
 	}
 
+	deactivationFailed := false
 	if ban {
 		if appErr := p.API.UpdateUserActive(user.Id, false); appErr != nil {
+			deactivationFailed = true
 			response.Text = fmt.Sprintf("The Keycloak account for @%s was banned, but Mattermost deactivation failed or was incomplete: %s. Retry the ban command.", user.Username, appErr.Error())
 		} else {
 			response.Text = fmt.Sprintf("Banned the Keycloak account and deactivated the Mattermost account for @%s.", user.Username)
@@ -510,9 +516,10 @@ func (p *Plugin) setKeycloakAccountBan(args *model.CommandArgs, fields []string)
 		response.Text = fmt.Sprintf("Unbanned the Keycloak account for @%s. Their Mattermost account was not reactivated.", user.Username)
 	}
 	if err := p.logKeycloakModerationDecision(args.UserId, user.Username, ban, reason); err != nil {
-		p.API.LogError("Could not post Keycloak moderation log", "user_id", args.UserId, "error", err.Error())
+		p.reportError("Could not post Keycloak moderation log", "user_id", args.UserId, "error", err.Error())
 		response.Text += "\n\nCould not post the moderation log. Check the server logs for details."
 	}
+	p.audit(fmt.Sprintf("Keycloak moderation by user `%s` for user `%s`: ban=%t, Mattermost deactivation failed=%t.", args.UserId, user.Id, ban, deactivationFailed))
 	return response, nil
 }
 
@@ -570,6 +577,7 @@ func (p *Plugin) resetKeycloakUserPassword(args *model.CommandArgs, reference st
 		response.Text = err.Error()
 		return response, nil
 	}
+	p.audit(fmt.Sprintf("User `%s` reset the Keycloak password for user `%s`.", args.UserId, user.Id))
 	response.Text = fmt.Sprintf("Reset the password for @%s's Keycloak account %s.\n\nTemporary password: `%s`\nThe user will be required to change this password on first login.", user.Username, keycloakUser.Username, password)
 	return response, nil
 }
@@ -770,6 +778,7 @@ func (p *Plugin) migrateKeycloakUserToGoogle(args *model.CommandArgs, fields []s
 		targetService = model.UserAuthServiceSaml
 	}
 	if err = p.updateMattermostIdentity(user, targetService, googleUser.ID); err != nil {
+		p.audit(fmt.Sprintf("Migration to Google by user `%s` for user `%s` was incomplete after external account changes.", args.UserId, user.Id))
 		if rollbackErr := p.writeKeycloakMigrationProfile(&previousKeycloakUser); rollbackErr != nil {
 			response.Text = fmt.Sprintf("Keycloak migration profile was updated, but %v; restoring the previous Keycloak profile failed: %v", err, rollbackErr)
 		} else {
@@ -784,6 +793,7 @@ func (p *Plugin) migrateKeycloakUserToGoogle(args *model.CommandArgs, fields []s
 		p.notifyMigrationInitiator(args.UserId, user.Username, googleUser.PrimaryEmail, keycloakUser.Email, password, fields[2], keepKeycloakLogin)
 	}
 	response.Text = fmt.Sprintf("Migrated @%s to Google account %s with Google ID %s. %s", user.Username, googleUser.PrimaryEmail, googleUser.ID, keycloakLoginPermissionMessage(keepKeycloakLogin))
+	p.audit(fmt.Sprintf("User `%s` migrated user `%s` to Google (method `%s`).", args.UserId, user.Id, fields[2]))
 	if password != "" && fields[2] == "create-external" {
 		response.Text += fmt.Sprintf("\n\nTemporary Google password: `%s`", password)
 	}
@@ -835,10 +845,12 @@ func (p *Plugin) unmigrateKeycloakUserFromGoogle(args *model.CommandArgs, refere
 		return response, nil
 	}
 	if err = p.updateMattermostIdentity(user, model.UserAuthServiceSaml, oldMattermostID); err != nil {
+		p.audit(fmt.Sprintf("Unmigration by user `%s` for user `%s` was incomplete after the Keycloak profile changed.", args.UserId, user.Id))
 		response.Text = fmt.Sprintf("Keycloak migration profile was restored, but %v", err)
 		return response, nil
 	}
 	response.Text = fmt.Sprintf("Unmigrated @%s back to Keycloak account %s.", user.Username, keycloakUser.Username)
+	p.audit(fmt.Sprintf("User `%s` unmigrated user `%s` to Keycloak.", args.UserId, user.Id))
 	return response, nil
 }
 
@@ -1084,6 +1096,7 @@ func (p *Plugin) migrateGoogleUserToKeycloak(args *model.CommandArgs, fields []s
 		}
 	}
 	if err = p.updateMattermostIdentity(user, model.UserAuthServiceSaml, googleUser.ID); err != nil {
+		p.audit(fmt.Sprintf("Migration to Keycloak by user `%s` for user `%s` was incomplete after the Keycloak profile changed.", args.UserId, user.Id))
 		response.Text = fmt.Sprintf("Keycloak migration profile was updated, but %v", err)
 		if migrationPassword != "" {
 			response.Text += fmt.Sprintf("\n\nTemporary Keycloak password: `%s`", migrationPassword)
@@ -1091,6 +1104,7 @@ func (p *Plugin) migrateGoogleUserToKeycloak(args *model.CommandArgs, fields []s
 		return response, nil
 	}
 	response.Text = fmt.Sprintf("Migrated @%s to Keycloak account %s. The Mattermost account now uses SAML/Keycloak authentication.", user.Username, keycloakUser.Username)
+	p.audit(fmt.Sprintf("User `%s` migrated user `%s` to Keycloak (method `%s`).", args.UserId, user.Id, fields[2]))
 	if fields[2] == "create" && migrationPassword != "" {
 		response.Text += fmt.Sprintf("\n\nTemporary password: `%s`\nKeycloak will require this password to be changed upon first log-in.", migrationPassword)
 	}
@@ -1172,7 +1186,7 @@ func (p *Plugin) notifyMigrationInitiator(userID, username, googleEmail, keycloa
 
 	dm, err := p.API.GetDirectChannel(userID, p.pluginBot.UserId)
 	if err != nil {
-		p.API.LogError("Could not create migration notification direct-message channel", "user_id", userID, "error", err.Error())
+		p.reportError("Could not create migration notification direct-message channel", "user_id", userID, "error", err.Error())
 		return
 	}
 
@@ -1182,7 +1196,7 @@ func (p *Plugin) notifyMigrationInitiator(userID, username, googleEmail, keycloa
 		Message:   fmt.Sprintf("You migrated @%s to Google account %s. Their Keycloak e-mail is %s. %s Please review the attached example DM and e-mail before sending them.", username, googleEmail, keycloakEmail, keycloakLoginPermissionMessage(keepKeycloakLogin)),
 	})
 	if err != nil {
-		p.API.LogError("Could not send migration notification thread", "user_id", userID, "error", err.Error())
+		p.reportError("Could not send migration notification thread", "user_id", userID, "error", err.Error())
 		return
 	}
 
@@ -1196,7 +1210,7 @@ func (p *Plugin) notifyMigrationInitiator(userID, username, googleEmail, keycloa
 			RootId:    root.Id,
 			Message:   text,
 		}); appErr != nil {
-			p.API.LogError("Could not send migration notification direct message", "user_id", userID, "error", appErr.Error())
+			p.reportError("Could not send migration notification direct message", "user_id", userID, "error", appErr.Error())
 		}
 	}
 }

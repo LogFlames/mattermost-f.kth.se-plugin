@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -14,6 +15,43 @@ type translatorTestAPI struct {
 	user   *model.User
 	bot    *model.Bot
 	config configuration
+	posts  []*model.Post
+}
+
+type translatorReactionTestAPI struct {
+	*translatorTestAPI
+	plugin  *Plugin
+	removed bool
+}
+
+func (a *translatorReactionTestAPI) GetChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError) {
+	return &model.ChannelMember{ChannelId: channelID, UserId: userID}, nil
+}
+func (a *translatorReactionTestAPI) GetReactions(string) ([]*model.Reaction, *model.AppError) {
+	return nil, nil
+}
+func (a *translatorReactionTestAPI) AddReaction(r *model.Reaction) (*model.Reaction, *model.AppError) {
+	return r, nil
+}
+func (a *translatorReactionTestAPI) RemoveReaction(*model.Reaction) *model.AppError {
+	a.removed = true
+	return nil
+}
+func (a *translatorReactionTestAPI) GetPost(id string) (*model.Post, *model.AppError) {
+	a.plugin.configurationLock.Lock()
+	a.plugin.configuration = &configuration{}
+	a.plugin.configurationLock.Unlock()
+	return &model.Post{Id: id, Message: "message"}, nil
+}
+
+func TestDisabledTranslationRemovesUnfinishedReactionMarker(t *testing.T) {
+	p := &Plugin{translatorBot: model.Bot{UserId: "bot"}, configuration: &configuration{Enabled: true, TranslatorBot_OnOffBool: true}}
+	api := &translatorReactionTestAPI{translatorTestAPI: &translatorTestAPI{}, plugin: p}
+	p.SetAPI(api)
+	p.ReactionHasBeenAdded(nil, &model.Reaction{UserId: "user", ChannelId: "channel", PostId: "post", EmojiName: "english"})
+	if !api.removed {
+		t.Fatal("unfinished reaction marker was not removed")
+	}
 }
 
 func (a *translatorTestAPI) GetPluginID() string     { return "translator" }
@@ -45,6 +83,20 @@ func (a *translatorTestAPI) LoadPluginConfiguration(target any) error {
 }
 func (a *translatorTestAPI) HasPermissionTo(user string, permission *model.Permission) bool {
 	return user == "system-admin" && permission == model.PermissionManageSystem
+}
+func (a *translatorTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
+	a.posts = append(a.posts, post)
+	return post, nil
+}
+
+func TestTranslationAuditDoesNotCopyMessageContent(t *testing.T) {
+	api := &translatorTestAPI{}
+	p := &Plugin{translatorBot: model.Bot{UserId: "bot"}}
+	p.SetAPI(api)
+	p.translatorAudit(&model.Post{Id: "post", ChannelId: "channel", Message: "sensitive content"}, &configuration{TranslatorBot_AuditChannelID: "audit"})
+	if len(api.posts) != 1 || strings.Contains(api.posts[0].Message, "sensitive content") || !strings.Contains(api.posts[0].Message, "post") {
+		t.Fatalf("unsafe translation audit: %+v", api.posts)
+	}
 }
 
 func TestTranslatorBotOwnership(t *testing.T) {

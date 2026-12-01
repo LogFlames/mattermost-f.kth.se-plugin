@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -122,7 +123,7 @@ func newCategoryTestPlugin(t *testing.T) (*Plugin, *categoryTestAPI) {
 	}))
 	t.Cleanup(server.Close)
 	api.siteURL = server.URL
-	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}}
+	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{Enabled: true, CategoriesEnabled: true, TeamJoinCategories_OnOffBool: true}}
 	p.SetAPI(api)
 	return p, api
 }
@@ -256,7 +257,12 @@ func (a *categoryTestAPI) UpdateChannelSidebarCategories(userID, _ string, categ
 	return categories, nil
 }
 func (a *categoryTestAPI) GetConfig() *model.Config {
-	return &model.Config{ServiceSettings: model.ServiceSettings{SiteURL: &a.siteURL}}
+	return &model.Config{
+		ServiceSettings: model.ServiceSettings{SiteURL: &a.siteURL},
+		PluginSettings: model.PluginSettings{Plugins: map[string]map[string]any{
+			"se.fysiksektionen.mattermost.admin-dashboard": {"Enabled": true},
+		}},
+	}
 }
 func (a *categoryTestAPI) GetUser(string) (*model.User, *model.AppError) {
 	copy := *a.user
@@ -440,7 +446,7 @@ func TestCategoryDeletionRechecksAndRetries(t *testing.T) {
 			t.Fatalf("cleanup IDs not saved before move: %+v", resumed)
 		}
 		api.deleteStatus = 0
-		restarted := &Plugin{pluginBot: p.pluginBot}
+		restarted := &Plugin{pluginBot: p.pluginBot, configuration: p.getConfiguration().Clone()}
 		restarted.SetAPI(api)
 		rest = &categoryREST{plugin: restarted}
 		defer rest.close()
@@ -543,6 +549,37 @@ func TestCategoryPaginationAndFailedMember(t *testing.T) {
 	}
 	if resumed.Created != 103 || resumed.Moved != 103 || resumed.Deleted != 0 {
 		t.Fatalf("retry lost or double-counted operations: %+v", resumed)
+	}
+}
+
+func TestCategoryJobPausesMidMutationAndResumes(t *testing.T) {
+	p, api := newCategoryTestPlugin(t)
+	api.categories["user"] = []*model.SidebarCategoryWithChannels{
+		testCategory("old", "Old", model.SidebarCategoryCustom, "channel"),
+		testCategory("target", "New", model.SidebarCategoryCustom),
+	}
+	job := testCategoryJob()
+	job.Pending = map[string][]string{"user": nil}
+	job.Scanned = true
+	api.afterUpdate = func() {
+		p.setConfiguration(&configuration{})
+		api.afterUpdate = nil
+	}
+	rest := &categoryREST{plugin: p}
+	defer rest.close()
+	if done, err := p.runCategoryJob(context.Background(), rest, "job", job); done || !errors.Is(err, errCategoryPaused) {
+		t.Fatalf("expected paused job: done=%t err=%v", done, err)
+	}
+	if len(api.deleted) != 0 {
+		t.Fatal("category cleanup continued while disabled")
+	}
+	var resumed categoryJob
+	if err := json.Unmarshal(api.kv["job"], &resumed); err != nil {
+		t.Fatal(err)
+	}
+	p.setConfiguration(&configuration{Enabled: true, CategoriesEnabled: true})
+	if done, err := p.runCategoryJob(context.Background(), rest, "job", &resumed); !done || err != nil || len(api.deleted) != 1 {
+		t.Fatalf("job did not resume: done=%t err=%v deleted=%v", done, err, api.deleted)
 	}
 }
 

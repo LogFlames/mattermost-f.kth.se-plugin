@@ -45,6 +45,17 @@ func (p *Plugin) runGoogleUsergroupSyncWorker(ctx context.Context, wake <-chan s
 	dailyDue := false
 	var retryAt time.Time
 	for {
+		if config := p.getConfiguration(); !config.Enabled || !config.UsergroupSyncEnabled {
+			woken, ok := worker.Wait(ctx, wake, 30*time.Second)
+			if !ok {
+				return
+			}
+			if woken {
+				pending = true
+				retryAt = time.Time{}
+			}
+			continue
+		}
 		now := time.Now()
 		if !now.Before(nextDaily) {
 			dailyDue = true
@@ -58,7 +69,7 @@ func (p *Plugin) runGoogleUsergroupSyncWorker(ctx context.Context, wake <-chan s
 				if ctx.Err() != nil {
 					return
 				}
-				p.API.LogError("Scheduled Google usergroup sync failed", "error", err.Error())
+				p.reportError("Scheduled Google usergroup sync failed", "error", err.Error())
 				retryAt = time.Now().Add(time.Minute)
 			} else {
 				pending = false
@@ -147,23 +158,26 @@ func validateGoogleUsergroupSyncs(syncs []googleUsergroupSync) error {
 
 func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
 	config := p.getConfiguration()
+	if !config.Enabled || !config.UsergroupSyncEnabled {
+		return fmt.Errorf("Google usergroup sync is disabled")
+	}
 	if len(config.GoogleGroupsUsergroupSyncs) == 0 {
 		if config.GoogleGroupsUsergroupSyncReportOnly {
 			if err := p.updateUsergroupReport(ctx, config, nil); err != nil {
-				p.API.LogError("Google usergroup report failed", "error", err.Error())
+				p.reportError("Google usergroup report failed", "error", err.Error())
 				return err
 			}
 		}
 		return nil
 	}
 	if err := validateGoogleUsergroupSyncs(config.GoogleGroupsUsergroupSyncs); err != nil {
-		p.API.LogError("Invalid Google usergroup sync configuration", "error", err.Error())
+		p.reportError("Invalid Google usergroup sync configuration", "error", err.Error())
 		return err
 	}
 	adminEmail := strings.TrimSpace(config.GoogleGroupsSyncAdminEmail)
 	normalizedAdmin, ok := p.googleOrganizationEmail(adminEmail)
 	if !ok || !strings.EqualFold(adminEmail, normalizedAdmin) {
-		p.API.LogError("Google usergroup sync requires a valid admin email")
+		p.reportError("Google usergroup sync requires a valid admin email")
 		return fmt.Errorf("Google usergroup sync requires a valid admin email")
 	}
 	var result error
@@ -186,24 +200,30 @@ func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
 			err = p.syncGoogleUsergroup(ctx, config, sync, adminEmail)
 		}
 		if err != nil {
-			p.API.LogError("Google usergroup sync failed", "usergroup", sync.Usergroup, "group", sync.GroupEmail, "error", err.Error())
+			p.reportError("Google usergroup sync failed", "usergroup", sync.Usergroup, "group", sync.GroupEmail, "error", err.Error())
 			result = errors.Join(result, fmt.Errorf("%s: %w", sync.Usergroup, err))
 		}
 	}
 	if result == nil && config.GoogleGroupsUsergroupSyncReportOnly {
 		if err := p.updateUsergroupReport(ctx, config, changes); err != nil {
-			p.API.LogError("Google usergroup report failed", "error", err.Error())
+			p.reportError("Google usergroup report failed", "error", err.Error())
 			return err
 		}
 	}
 	return result
 }
 
-func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config *configuration, sync googleUsergroupSync, adminEmail string) error {
+func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config *configuration, sync googleUsergroupSync, adminEmail string) (result error) {
 	changes, err := p.googleUsergroupChanges(sync, adminEmail)
 	if err != nil {
 		return err
 	}
+	added, removed := 0, 0
+	defer func() {
+		if added > 0 || removed > 0 {
+			p.audit(fmt.Sprintf("Google usergroup `%s` synchronized from `%s`: %d additions, %d removals, incomplete=%t.", sync.Usergroup, sync.GroupEmail, added, removed, result != nil))
+		}
+	}()
 	checkActive := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -220,6 +240,7 @@ func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config *configuration,
 		if _, addErr := p.API.UpsertGroupMember(changes.groupID, user.Id); addErr != nil {
 			return fmt.Errorf("add user %s: %s", user.Id, addErr.Error())
 		}
+		added++
 	}
 	for _, user := range changes.remove {
 		if err := checkActive(); err != nil {
@@ -228,6 +249,7 @@ func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config *configuration,
 		if _, removeErr := p.API.DeleteGroupMember(changes.groupID, user.Id); removeErr != nil {
 			return fmt.Errorf("remove user %s: %s", user.Id, removeErr.Error())
 		}
+		removed++
 	}
 	return nil
 }

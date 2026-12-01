@@ -1,5 +1,12 @@
 import {registerTeamLeaveCleanup} from './team_leave_cleanup';
 
+let mockTeamLeaveEnabled = true;
+jest.mock('mattermost-redux/client/client4', () => jest.fn().mockImplementation(() => ({
+    setUrl: jest.fn(),
+    getUrl: () => '',
+    doFetch: jest.fn().mockImplementation(() => Promise.resolve({team_leave_cleanup: mockTeamLeaveEnabled})),
+})));
+
 function setup(channelsInTeam) {
     const state = {
         entities: {
@@ -51,10 +58,10 @@ function setup(channelsInTeam) {
 test.each([
     ['set', new Set(['town', 'off'])],
     ['array', ['town', 'off']],
-])('cleans up only the leaving user team channels (%s)', (_, channels) => {
+])('cleans up only the leaving user team channels (%s)', async (_, channels) => {
     const {state, store, handle} = setup({team: channels, otherTeam: ['other']});
 
-    handle({data: {user_id: 'me', team_id: 'team'}});
+    await handle({data: {user_id: 'me', team_id: 'team'}});
 
     expect(store.dispatch).toHaveBeenCalledTimes(1);
     expect(store.dispatch.mock.calls[0][0]).toEqual({
@@ -73,25 +80,36 @@ test.each([
     expect(state.entities.channels.currentChannelId).toBe('other');
 });
 
-test('deselects the channel only if the removed team is still active', () => {
+test('deselects the channel only if the removed team is still active', async () => {
     const {state, store, handle} = setup({team: new Set(['town'])});
     state.entities.teams.currentTeamId = 'team';
     state.entities.channels.currentChannelId = 'town';
-    handle({data: {user_id: 'me', team_id: 'team'}});
+    await handle({data: {user_id: 'me', team_id: 'team'}});
     expect(store.dispatch.mock.calls[0][0].payload).toContainEqual({type: 'SELECT_CHANNEL', data: ''});
     expect(state.entities.channels.currentChannelId).toBe('');
 });
 
-test('does not clear post lists when someone else leaves', () => {
+test('does not clear post lists when someone else leaves', async () => {
     const {state, store, handle} = setup({team: new Set(['town'])});
-    handle({data: {user_id: 'someone-else', team_id: 'team'}});
+    await handle({data: {user_id: 'someone-else', team_id: 'team'}});
     expect(store.dispatch).not.toHaveBeenCalled();
     expect(state.entities.posts.postsInChannel.town).toBeDefined();
 });
 
-test('does not reset all channels for a missing or unknown team', () => {
+test('does not reset all channels for a missing or unknown team', async () => {
     const {store, handle} = setup({team: new Set(['town'])});
-    handle({data: {user_id: 'me'}});
-    handle({data: {user_id: 'me', team_id: 'unknown'}});
+    await handle({data: {user_id: 'me'}});
+    await handle({data: {user_id: 'me', team_id: 'unknown'}});
     expect(store.dispatch).not.toHaveBeenCalled();
+});
+
+test('does not clean up when the feature is disabled', async () => {
+    mockTeamLeaveEnabled = false;
+    try {
+        const {store, handle} = setup({team: new Set(['town'])});
+        await handle({data: {user_id: 'me', team_id: 'team'}});
+        expect(store.dispatch).not.toHaveBeenCalled();
+    } finally {
+        mockTeamLeaveEnabled = true;
+    }
 });

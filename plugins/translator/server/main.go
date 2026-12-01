@@ -8,11 +8,13 @@ import (
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mistral"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 type configuration struct {
+	Enabled                               bool
 	TranslatorBot_OnOffBool               bool
 	TranslatorBot_APIKey                  string
 	TranslatorBot_MistralModel            mistral.ModelSettings
@@ -30,6 +32,7 @@ type Plugin struct {
 	configurationLock sync.RWMutex
 	configuration     *configuration
 	translatorBot     model.Bot
+	reporter          reporting.Reporter
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -77,13 +80,13 @@ func (p *Plugin) OnActivate() error {
 }
 
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
-	if p.getConfiguration().TranslatorBot_OnOffBool {
+	if config := p.getConfiguration(); config.Enabled && config.TranslatorBot_OnOffBool {
 		p.translatorMessageHasBeenPosted(post)
 	}
 }
 
 func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reaction) {
-	if p.getConfiguration().TranslatorBot_OnOffBool {
+	if config := p.getConfiguration(); config.Enabled && config.TranslatorBot_OnOffBool {
 		p.translatorReactionHasBeenAdded(reaction)
 	}
 }

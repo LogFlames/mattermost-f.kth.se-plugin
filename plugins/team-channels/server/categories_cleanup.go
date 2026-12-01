@@ -21,6 +21,9 @@ const (
 )
 
 func (p *Plugin) ChannelWillBeArchived(_ *plugin.Context, channel *model.Channel) string {
+	if config := p.getConfiguration(); !config.Enabled || !config.CategoriesEnabled {
+		return ""
+	}
 	if channel == nil || channel.TeamId == "" || channel.DefaultCategoryName == "" ||
 		(channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate) {
 		return ""
@@ -30,7 +33,7 @@ func (p *Plugin) ChannelWillBeArchived(_ *plugin.Context, channel *model.Channel
 		OldName: channel.DefaultCategoryName, CreatedAt: time.Now().UnixMilli(),
 	}
 	if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
-		p.API.LogError("Cannot queue archived channel category cleanup", "channel_id", channel.Id, "error", err.Error())
+		p.reportError("Cannot queue archived channel category cleanup", "channel_id", channel.Id, "error", err.Error())
 		return "Could not schedule category cleanup. Please try again."
 	}
 	return ""
@@ -49,19 +52,22 @@ func (p *Plugin) queueLeftChannelCategory(member *model.ChannelMember) {
 		}
 		job.TeamID, job.OldName = channel.TeamId, channel.DefaultCategoryName
 	} else {
-		p.API.LogError("Cannot look up left channel for category cleanup; queued for retry", "channel_id", member.ChannelId, "error", err.Error())
+		p.reportError("Cannot look up left channel for category cleanup; queued for retry", "channel_id", member.ChannelId, "error", err.Error())
 	}
 	if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
-		p.API.LogError("Cannot queue left channel category cleanup", "channel_id", member.ChannelId, "user_id", member.UserId, "error", err.Error())
+		p.reportError("Cannot queue left channel category cleanup", "channel_id", member.ChannelId, "user_id", member.UserId, "error", err.Error())
 	}
 }
 
-func (p *Plugin) queueTeamCategoryCleanupJobs(key string, job *categoryJob) (bool, error) {
+func (p *Plugin) queueTeamCategoryCleanupJobs(ctx context.Context, key string, job *categoryJob) (bool, error) {
 	members, appErr := p.API.GetTeamMembers(job.TeamID, job.Page, categoryPageSize)
 	if appErr != nil {
 		return false, appErr
 	}
 	for _, member := range members {
+		if err := p.checkCategoryJob(ctx, job); err != nil {
+			return false, err
+		}
 		if member.DeleteAt != 0 {
 			continue
 		}
@@ -137,6 +143,9 @@ func (p *Plugin) runCategoryCleanupJob(ctx context.Context, rest *categoryREST, 
 	}
 	var failures error
 	process := func(userID string) error {
+		if err := p.checkCategoryJob(ctx, job); err != nil {
+			return err
+		}
 		if err := p.cleanupMemberCategories(ctx, rest, key, job, userID, nil); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("user %s: %w", userID, err))
 			return nil
@@ -150,7 +159,7 @@ func (p *Plugin) runCategoryCleanupJob(ctx context.Context, rest *categoryREST, 
 		}
 	}
 	for !job.Scanned {
-		if err := ctx.Err(); err != nil {
+		if err := p.checkCategoryJob(ctx, job); err != nil {
 			return false, err
 		}
 		members, err := p.API.GetChannelMembers(job.ChannelID, job.Page, categoryPageSize)
@@ -182,6 +191,9 @@ func (p *Plugin) runCategoryCleanupJob(ctx context.Context, rest *categoryREST, 
 }
 
 func (p *Plugin) cleanupMemberCategories(ctx context.Context, rest *categoryREST, key string, job *categoryJob, userID string, archived map[string]string) error {
+	if err := p.checkCategoryJob(ctx, job); err != nil {
+		return err
+	}
 	member, memberErr := p.API.GetTeamMember(job.TeamID, userID)
 	if memberErr != nil {
 		if memberErr.StatusCode == http.StatusNotFound {
@@ -197,7 +209,7 @@ func (p *Plugin) cleanupMemberCategories(ctx context.Context, rest *categoryREST
 		return appErr
 	}
 	for _, category := range categories.Categories {
-		if err := ctx.Err(); err != nil {
+		if err := p.checkCategoryJob(ctx, job); err != nil {
 			return err
 		}
 		if category.Type != model.SidebarCategoryCustom {
@@ -273,6 +285,9 @@ func (p *Plugin) cleanupMemberCategories(ctx context.Context, rest *categoryREST
 			if channel.DeleteAt == 0 {
 				return nil
 			}
+		}
+		if err := p.checkCategoryJob(ctx, job); err != nil {
+			return err
 		}
 		deleted, deleteErr := rest.deleteCategory(ctx, userID, job.TeamID, category.Id)
 		if deleteErr != nil {

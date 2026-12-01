@@ -9,10 +9,12 @@ test('registers team and channel settings and cleanup under its plugin', async (
         const registry = {registerAdminConsoleCustomSetting: jest.fn(), registerWebSocketEventHandler: jest.fn()};
         registerPlugin.mock.calls[0][1].initialize(registry, {});
         expect(registry.registerAdminConsoleCustomSetting.mock.calls.map(([key]) => key)).toEqual([
+            'ErrorChannelID',
+            'AuditChannelID',
             'DefaultChannels_Custom',
             'LoggingChannelID',
         ]);
-        const setting = registry.registerAdminConsoleCustomSetting.mock.calls[0][1]({
+        const setting = registry.registerAdminConsoleCustomSetting.mock.calls[2][1]({
             id: 'defaults', config: {}, onChange: jest.fn(), registerSaveAction: jest.fn(), unRegisterSaveAction: jest.fn(),
         });
         expect(setting.props.pluginId).toBe(manifest.id);

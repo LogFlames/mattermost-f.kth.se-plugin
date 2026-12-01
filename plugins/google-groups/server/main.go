@@ -14,6 +14,7 @@ import (
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/googlehttp"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mattermostutil"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
@@ -34,6 +35,12 @@ type googleDirectoryUser struct {
 }
 
 type configuration struct {
+	Enabled                                  bool
+	ErrorChannelID                           string
+	AuditChannelID                           string
+	GroupManagementEnabled                   bool
+	ChannelSyncEnabled                       bool
+	UsergroupSyncEnabled                     bool
 	GoogleGroupsSyncServiceAccountKey        string
 	GoogleGroupsSyncAdminEmail               string
 	GoogleGroupsSyncFallbackEmail            string
@@ -64,9 +71,11 @@ type Plugin struct {
 	configurationLock       sync.RWMutex
 	configuration           *configuration
 	googleSyncWake          chan struct{}
+	googleHourlyWake        chan struct{}
 	googleUsergroupSyncWake chan struct{}
 	pluginBot               model.Bot
 	workers                 *worker.Group
+	reporter                reporting.Reporter
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -98,6 +107,13 @@ func (p *Plugin) setConfiguration(config *configuration) {
 		default:
 		}
 	}
+	if p.googleHourlyWake != nil && config != nil && config.Enabled && config.ChannelSyncEnabled &&
+		(old == nil || !old.Enabled || !old.ChannelSyncEnabled) {
+		select {
+		case p.googleHourlyWake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func sameGoogleUsergroupSyncSettings(a, b *configuration) bool {
@@ -105,6 +121,8 @@ func sameGoogleUsergroupSyncSettings(a, b *configuration) bool {
 		return a == b
 	}
 	return a.GoogleGroupsSyncServiceAccountKey == b.GoogleGroupsSyncServiceAccountKey &&
+		a.Enabled == b.Enabled &&
+		a.UsergroupSyncEnabled == b.UsergroupSyncEnabled &&
 		a.GoogleGroupsSyncAdminEmail == b.GoogleGroupsSyncAdminEmail &&
 		a.GoogleGroupsSyncFallbackEmail == b.GoogleGroupsSyncFallbackEmail &&
 		a.GoogleGroupsSyncDomain == b.GoogleGroupsSyncDomain &&
@@ -156,7 +174,7 @@ func (p *Plugin) OnConfigurationChange() error {
 
 func (p *Plugin) OnActivate() error {
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f-google-groups", DisplayName: "Google Groups",
+		Username: "f.kth.se-groups-bot", DisplayName: "Google Groups",
 		Description: "Reports and manages Google Groups synchronization.",
 	})
 	if err != nil {
@@ -178,6 +196,8 @@ func (p *Plugin) OnActivate() error {
 	p.configurationLock.Lock()
 	p.googleSyncWake = make(chan struct{}, 1)
 	wake := p.googleSyncWake
+	p.googleHourlyWake = make(chan struct{}, 1)
+	hourlyWake := p.googleHourlyWake
 	p.googleUsergroupSyncWake = make(chan struct{}, 1)
 	usergroupWake := p.googleUsergroupSyncWake
 	p.configurationLock.Unlock()
@@ -186,19 +206,22 @@ func (p *Plugin) OnActivate() error {
 		func(ctx context.Context) {
 			p.runGoogleUsergroupSyncWorker(ctx, usergroupWake, location, nextGoogleUsergroupSyncRun(time.Now(), location))
 		},
-		func(ctx context.Context) { p.runHourlyGoogleGroupWorker(ctx) },
+		func(ctx context.Context) { p.runHourlyGoogleGroupWorker(ctx, hourlyWake) },
 	)
 	return nil
 }
 
-func (p *Plugin) runHourlyGoogleGroupWorker(ctx context.Context) {
+func (p *Plugin) runHourlyGoogleGroupWorker(ctx context.Context, wake <-chan struct{}) {
 	next := nextGoogleGroupSyncRun(time.Now())
 	for {
-		if _, ok := worker.Wait(ctx, nil, time.Until(next)); !ok {
+		woken, ok := worker.Wait(ctx, wake, time.Until(next))
+		if !ok {
 			return
 		}
 		p.runGoogleGroupSyncJobs(ctx)
-		next = nextGoogleGroupSyncRun(time.Now())
+		if !woken || !time.Now().Before(next) {
+			next = nextGoogleGroupSyncRun(time.Now())
+		}
 	}
 }
 
@@ -215,6 +238,17 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "Missing command."}, nil
 	}
 	trigger := strings.TrimPrefix(fields[0], "/")
+	config := p.getConfiguration()
+	subcommand := ""
+	if trigger == "google" && len(fields) > 2 {
+		subcommand = fields[2]
+	} else if trigger == "ggroup" && len(fields) > 1 {
+		subcommand = fields[1]
+	}
+	if !config.Enabled || (subcommand == "manage" && !config.GroupManagementEnabled) ||
+		(subcommand != "manage" && !config.ChannelSyncEnabled) {
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This Google Groups feature is disabled."}, nil
+	}
 	if (trigger == "google" && len(fields) > 3) || (trigger == "ggroup" && len(fields) > 2) {
 		_ = p.API.SendEphemeralPost(args.UserId, &model.Post{
 			UserId: p.pluginBot.UserId, ChannelId: args.ChannelId,
@@ -240,6 +274,13 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	config := p.getConfiguration()
+	if r.URL.Path != "/google-groups/syncs" && (!config.Enabled ||
+		(r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
+		(r.URL.Path == "/google-groups/syncs/stop" && !config.ChannelSyncEnabled)) {
+		http.Error(w, "This Google Groups feature is disabled.", http.StatusServiceUnavailable)
+		return
+	}
 	switch r.URL.Path {
 	case "/google-groups/confirm":
 		p.serveGoogleGroupConfirmation(w, r)

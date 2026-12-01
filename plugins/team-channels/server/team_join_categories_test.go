@@ -89,8 +89,8 @@ func TestTeamJoinPlacesDefaultCategoriesForAnyUser(t *testing.T) {
 	api.categories = map[string][]*model.SidebarCategoryWithChannels{"new-user": {newCategory}, "existing": {existing}}
 	before, _ := json.Marshal(api.categories["existing"])
 
-	if !p.getConfiguration().TeamJoinCategories_OnOffBool {
-		t.Fatal("team join category fix should default to enabled")
+	if p.getConfiguration().TeamJoinCategories_OnOffBool {
+		t.Fatal("team join category fix should default to disabled")
 	}
 	api.settings["teamjoincategories_onoffbool"] = false
 	if err := p.OnConfigurationChange(); err != nil {
@@ -109,6 +109,14 @@ func TestTeamJoinPlacesDefaultCategoriesForAnyUser(t *testing.T) {
 		t.Fatalf("queued %d jobs, want two built-in channels", len(api.kv))
 	}
 	api.settings["teamjoincategories_onoffbool"] = false
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	p.runCategoryJobs(context.Background())
+	if len(api.kv) != 2 {
+		t.Fatal("disabled category fix did not pause queued jobs")
+	}
+	api.settings["teamjoincategories_onoffbool"] = true
 	if err := p.OnConfigurationChange(); err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +144,7 @@ func TestTeamJoinCategoryFailuresAreLogged(t *testing.T) {
 			api := &onboardingCategoryTestAPI{adminTestAPI: base}
 			p.SetAPI(api)
 			api.settings["defaultchannels_onoffbool"] = false
+			api.settings["teamjoincategories_onoffbool"] = true
 			if err := p.OnConfigurationChange(); err != nil {
 				t.Fatal(err)
 			}

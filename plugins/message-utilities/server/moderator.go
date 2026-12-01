@@ -9,6 +9,9 @@ import (
 )
 
 func (p *Plugin) Moderator_MessageHasBeenPosted(post *model.Post, configuration *configuration) {
+	if post == nil {
+		return
+	}
 	if !slices.Contains(configuration.ModeratorBot_Channels, post.ChannelId) {
 		return
 	}
@@ -22,7 +25,7 @@ func (p *Plugin) Moderator_MessageHasBeenPosted(post *model.Post, configuration 
 	}
 
 	if !strings.HasPrefix(post.Message, "#") || strings.HasPrefix(post.Message, "######") {
-		p.API.SendEphemeralPost(post.UserId, &model.Post{
+		if p.API.SendEphemeralPost(post.UserId, &model.Post{
 			UserId:    p.pluginBot.UserId,
 			ChannelId: post.ChannelId,
 			Message: fmt.Sprintf("### Please include titles in your messages\n" +
@@ -37,6 +40,10 @@ func (p *Plugin) Moderator_MessageHasBeenPosted(post *model.Post, configuration 
 				"```\n" +
 				"\n" +
 				"Consider editing in a title in the message you just sent.\n"),
-		})
+		}) == nil {
+			p.reportError("Could not send moderator reminder", "post_id", post.Id, "channel_id", post.ChannelId)
+			return
+		}
+		p.audit(fmt.Sprintf("Moderator reminder sent to user `%s` for post `%s` in channel `%s`.", post.UserId, post.Id, post.ChannelId))
 	}
 }

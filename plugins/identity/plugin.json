@@ -22,6 +22,13 @@
         "footer": "",
         "settings": null,
         "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for identity action audits."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false},
+            {"key": "KeycloakEnabled", "display_name": "Enable Keycloak management", "type": "bool", "default": false},
+            {"key": "MigrationEnabled", "display_name": "Enable account migration", "type": "bool", "default": false}
+            ]},
             {
                 "key": "oidc-onboarding",
                 "title": "OIDC Onboarding",
@@ -33,6 +40,7 @@
                         "key": "OIDCOnboarding_OnOffBool",
                         "display_name": "OIDC Onboarding: Module enabled?",
                         "type": "bool",
+                        "default": false,
                         "help_text": "When enabled, newly created OIDC users are added to the configured teams."
                     },
                     {
@@ -54,6 +62,7 @@
                         "key": "InternationalStudents_OnOffBool",
                         "display_name": "International Students: Module enabled?",
                         "type": "bool",
+                        "default": false,
                         "help_text": "When enabled, newly created SAML users are added to the configured teams and non-English default public channels are muted."
                     },
                     {

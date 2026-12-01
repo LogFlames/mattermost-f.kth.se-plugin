@@ -9,6 +9,8 @@ test('registers message utility settings under their plugin', async () => {
         const registry = {registerAdminConsoleCustomSetting: jest.fn()};
         registerPlugin.mock.calls[0][1].initialize(registry);
         expect(registry.registerAdminConsoleCustomSetting.mock.calls.map(([key]) => key)).toEqual([
+            'ErrorChannelID',
+            'AuditChannelID',
             'ModeratorBot_Channels',
             'JoinLeaveFree_BotUserId',
             'LoggingChannelID',

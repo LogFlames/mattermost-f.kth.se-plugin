@@ -19,11 +19,20 @@
         "footer": "",
         "settings": null,
         "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for administrative action audits."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false},
+            {"key": "TeamCommandsEnabled", "display_name": "Enable team and member commands", "type": "bool", "default": false},
+            {"key": "MassAddEnabled", "display_name": "Enable mass add", "type": "bool", "default": false},
+            {"key": "CategoriesEnabled", "display_name": "Enable category synchronization", "type": "bool", "default": false},
+            {"key": "TeamLeaveCleanupEnabled", "display_name": "Enable team leave cleanup", "type": "bool", "default": false}
+            ]},
             {
                 "key": "debugging",
                 "title": "Debugging",
                 "settings": [
-                    {"key": "DebugLogging", "display_name": "Log debug messages", "type": "bool", "help_text": "Log debug messages to the configured channel."},
+                    {"key": "DebugLogging", "display_name": "Log debug messages", "type": "bool", "default": false, "help_text": "Log debug messages to the configured channel."},
                     {"key": "LoggingChannelID", "display_name": "Debug channel", "type": "custom", "help_text": "Channel for debug messages."}
                 ]
             },
@@ -32,7 +41,7 @@
                 "title": "Team Join Category Fix",
                 "subtitle": "Places newly joined team channels in their default categories.",
                 "settings": [
-                    {"key": "TeamJoinCategories_OnOffBool", "display_name": "Team Join Category Fix: Enabled?", "type": "bool", "default": true, "help_text": "Queue category placement for a user's joined channels when they join a team, including Town Square and Off-Topic. Disabling this does not cancel already queued jobs."}
+                    {"key": "TeamJoinCategories_OnOffBool", "display_name": "Team Join Category Fix: Enabled?", "type": "bool", "default": false, "help_text": "Queue category placement for a user's joined channels when they join a team, including Town Square and Off-Topic. Queued work pauses when disabled."}
                 ]
             },
             {
@@ -42,7 +51,7 @@
                 "header": null,
                 "footer": null,
                 "settings": [
-                    {"key": "DefaultChannels_OnOffBool", "display_name": "Default Channels: Module enabled?", "type": "bool", "help_text": "Automatically add new team members to configured channels. Team admins can use /default_channel set, unset, and list."},
+                    {"key": "DefaultChannels_OnOffBool", "display_name": "Default Channels: Module enabled?", "type": "bool", "default": false, "help_text": "Automatically add new team members to configured channels. Team admins can use /default_channel set, unset, and list."},
                     {"key": "DefaultChannels_Custom", "display_name": "Default Channels: Configuration", "type": "custom", "help_text": "Manage default channels by team and native category. Press Save to apply additions and removals. Newly added defaults add current team members in the background."}
                 ]
             }

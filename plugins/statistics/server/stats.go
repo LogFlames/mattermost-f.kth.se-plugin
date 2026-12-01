@@ -159,6 +159,7 @@ func (p *Plugin) serveStats(w http.ResponseWriter, r *http.Request) {
 		}
 		channels, err := p.statsPublicChannels()
 		if err != nil {
+			p.reportError("Could not load statistics channels", err)
 			fail(http.StatusServiceUnavailable, "Could not load public channels.")
 			return
 		}
@@ -200,6 +201,7 @@ func (p *Plugin) serveStats(w http.ResponseWriter, r *http.Request) {
 	}
 	db, err := p.statsStore.Store.GetMasterDB()
 	if err != nil {
+		p.reportError("Statistics database is unavailable", err)
 		fail(http.StatusServiceUnavailable, "Statistics database is unavailable.")
 		return
 	}
@@ -209,6 +211,7 @@ func (p *Plugin) serveStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		p.reportError("Could not load statistics", err)
 		fail(http.StatusServiceUnavailable, "Could not load statistics. Try a smaller date range or fewer users.")
 		return
 	}

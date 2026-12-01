@@ -7,6 +7,8 @@ import SelectUsers from './components/admin_settings/single_type_input/select_us
 
 class Plugin {
     initialize(registry) {
+        registry.registerAdminConsoleCustomSetting('ErrorChannelID', SelectChannel, {showTitle: true});
+        registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('KeycloakModerationLogChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('InternationalStudents_Users', SelectUsers, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('InternationalStudents_DefaultSwedishTeams', SelectTeams, {showTitle: true});

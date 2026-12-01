@@ -85,7 +85,7 @@ func TestGoogleUsergroupWorkerStartupAndConfiguration(t *testing.T) {
 		}},
 		attempts: make(chan struct{}, 2),
 	}
-	config := &configuration{
+	config := &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncAdminEmail: "admin@fysiksektionen.se",
 		GoogleGroupsUsergroupSyncs: []googleUsergroupSync{{Usergroup: "@target", GroupEmail: "team@fysiksektionen.se"}},
 	}
@@ -133,7 +133,7 @@ func TestGoogleUsergroupWorkerRunsDailyDeadline(t *testing.T) {
 		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
 		reports:         make(chan struct{}, 2),
 	}
-	config := &configuration{GoogleGroupsUsergroupSyncReportOnly: true, GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
+	config := &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsUsergroupSyncReportOnly: true, GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
 	p := &Plugin{configuration: config}
 	p.SetAPI(api)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -257,7 +257,7 @@ func TestGoogleUsergroupReportSaveFailure(t *testing.T) {
 		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}, failSave: true}},
 		posts:                  map[string]*model.Post{},
 	}
-	config := &configuration{GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
+	config := &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
 	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
 	p.SetAPI(api)
 	changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "user", Username: "user"}}}}
@@ -311,7 +311,7 @@ func TestGoogleUsergroupReport(t *testing.T) {
 		}
 	})
 	channelID := model.NewId()
-	config := &configuration{
+	config := &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncAdminEmail: "admin@fysiksektionen.se",
 		GoogleGroupsSyncServiceAccountKey: key, GoogleGroupsUsergroupSyncReportOnly: true,
 		GoogleGroupsUsergroupSyncReportChannelID: channelID,
@@ -425,7 +425,7 @@ func TestGoogleUsergroupSync(t *testing.T) {
 			return http.StatusNotFound, `{}`
 		}
 	})
-	config := &configuration{GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncAdminEmail: "admin@fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key}
+	config := &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncAdminEmail: "admin@fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key}
 	excluded := model.NewId()
 	sync := googleUsergroupSync{Usergroup: "@target", GroupEmail: "team@fysiksektionen.se", ExcludedUsers: []string{excluded}}
 	config.GoogleGroupsUsergroupSyncs = []googleUsergroupSync{sync}

@@ -12,6 +12,12 @@ type adminTestAPI struct {
 	plugin.API
 	users       []*model.User
 	systemAdmin bool
+	auditPosts  []*model.Post
+}
+
+func (a *adminTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
+	a.auditPosts = append(a.auditPosts, post)
+	return post, nil
 }
 
 func testAppError(status int) *model.AppError {
@@ -36,6 +42,11 @@ func newAdminTestPlugin(t *testing.T) (*Plugin, *adminTestAPI) {
 
 func (a *adminTestAPI) HasPermissionTo(userID string, permission *model.Permission) bool {
 	return (userID == "admin" || userID == "other-admin") && a.systemAdmin && permission == model.PermissionManageSystem
+}
+func (a *adminTestAPI) GetConfig() *model.Config {
+	return &model.Config{PluginSettings: model.PluginSettings{Plugins: map[string]map[string]any{
+		"se.fysiksektionen.mattermost.admin-dashboard": {"Enabled": true},
+	}}}
 }
 func (a *adminTestAPI) GetUser(id string) (*model.User, *model.AppError) {
 	for _, user := range a.users {

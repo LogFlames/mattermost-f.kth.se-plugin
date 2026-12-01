@@ -90,6 +90,7 @@ func (p *Plugin) memberCommand(args *model.CommandArgs) (*model.CommandResponse,
 		if _, err := p.API.CreateTeamMember(teamID, user.Id); err != nil {
 			return nil, err
 		}
+		p.audit(fmt.Sprintf("User `%s` added user `%s` to team `%s`.", args.UserId, user.Id, teamID))
 		response.Text = fmt.Sprintf("Added @%s to %s.", user.Username, teamDescription)
 		return response, nil
 	} else {
@@ -104,6 +105,7 @@ func (p *Plugin) memberCommand(args *model.CommandArgs) (*model.CommandResponse,
 		if err := p.API.DeleteTeamMember(teamID, user.Id, args.UserId); err != nil {
 			return nil, err
 		}
+		p.audit(fmt.Sprintf("User `%s` removed user `%s` from team `%s`.", args.UserId, user.Id, teamID))
 		response.Text = fmt.Sprintf("Removed @%s from %s.", user.Username, teamDescription)
 		return response, nil
 	}

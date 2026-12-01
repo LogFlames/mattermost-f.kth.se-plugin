@@ -23,7 +23,14 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	dashboard.Handler{
 		API: p.API, Actions: []string{"internationals", "keycloak_new_user"},
 		Options: p.adminOptions, Build: p.buildAdminPreview, Apply: p.applyAdminPreview,
+		Report:   func(message string) { p.reportError("Dashboard operation failed", "detail", message) },
+		Audit:    p.audit,
 		Password: func(input dashboard.Input) bool { return input.Action == "keycloak_new_user" },
+		Available: func(action string) bool {
+			config := p.getConfiguration()
+			return config.Enabled && ((action == "internationals" && config.InternationalStudents_OnOffBool) ||
+				(action == "keycloak_new_user" && config.KeycloakEnabled))
+		},
 	}.ServeHTTP(w, r)
 }
 
@@ -162,14 +169,19 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input das
 		return map[string]any{"completed": 0, "failed": 0, "queued": 0, "message": "Nothing to change."}
 	}
 	if input.Action == "keycloak_new_user" {
+		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) {
+			return map[string]any{"completed": 0, "failed": 1, "queued": 0, "message": "Account creation stopped because the dashboard or feature was disabled."}
+		}
 		if err := p.createKeycloakUser(input.Email, password, input.FirstName, input.LastName, input.Username); err != nil {
+			p.reportError("Dashboard Keycloak account creation failed", "error", err.Error())
 			return map[string]any{"completed": 0, "failed": 1, "queued": 0, "message": "Account creation failed or its outcome is unknown. Generate a new preview to check for an existing account before retrying."}
 		}
 		return map[string]any{"completed": 1, "failed": 0, "queued": 0, "message": "Keycloak account created. The temporary password must be changed at first login."}
 	}
 	queued, failed := 0, 0
 	for _, change := range preview.Changes {
-		if ctx.Err() != nil {
+		config := p.getConfiguration()
+		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.Enabled || !config.InternationalStudents_OnOffBool {
 			failed = len(preview.Changes) - queued
 			break
 		}
@@ -180,7 +192,7 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input das
 			continue
 		}
 		if err := p.queueReviewedChannelRetry(change.UserID, input.TeamID, change.ChannelID); err != nil {
-			p.API.LogError("Could not queue dashboard onboarding retry", "user_id", change.UserID, "error", err.Error())
+			p.reportError("Could not queue dashboard onboarding retry", "user_id", change.UserID, "error", err.Error())
 			failed++
 			continue
 		}

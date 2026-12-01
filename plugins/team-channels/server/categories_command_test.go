@@ -103,7 +103,7 @@ func TestTeamCategorySyncPaginationAndMembers(t *testing.T) {
 		t.Fatalf("first pass should queue two children and retain parent: jobs=%d updates=%d", len(api.kv), api.updates)
 	}
 	// A new plugin object resumes only from persisted state.
-	restarted := &Plugin{pluginBot: p.pluginBot}
+	restarted := &Plugin{pluginBot: p.pluginBot, configuration: p.getConfiguration().Clone()}
 	restarted.SetAPI(api)
 	restarted.runCategoryJobs(context.Background())
 	restarted.runCategoryJobs(context.Background())
@@ -235,7 +235,7 @@ func TestTeamCategoryReportWaitsForRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	api.deleteStatus = 0
-	restarted := &Plugin{pluginBot: p.pluginBot}
+	restarted := &Plugin{pluginBot: p.pluginBot, configuration: p.getConfiguration().Clone()}
 	restarted.SetAPI(api)
 	restarted.runCategoryJobs(context.Background())
 	restarted.runCategoryJobs(context.Background())

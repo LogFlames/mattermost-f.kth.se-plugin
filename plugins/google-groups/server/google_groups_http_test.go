@@ -23,7 +23,7 @@ func TestGoogleSyncConsoleStop(t *testing.T) {
 		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
 		systemAdmins:    map[string]bool{"system": true},
 	}}
-	p := &Plugin{}
+	p := &Plugin{configuration: &configuration{Enabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true}}
 	p.SetAPI(api)
 	request := func(user, method string, body []byte) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "/google-groups/syncs/stop", bytes.NewReader(body))
@@ -67,7 +67,7 @@ func TestGoogleUsergroupSyncConsoleAuthorizationAndErrors(t *testing.T) {
 		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
 		systemAdmins:    map[string]bool{"system": true},
 	}}
-	p := &Plugin{configuration: &configuration{GoogleGroupsUsergroupSyncs: []googleUsergroupSync{{Usergroup: "invalid"}}}}
+	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsUsergroupSyncs: []googleUsergroupSync{{Usergroup: "invalid"}}}}
 	p.SetAPI(api)
 	for _, tc := range []struct {
 		user, method string
@@ -115,7 +115,7 @@ func TestGoogleSyncConsoleAuthorization(t *testing.T) {
 		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
 		systemAdmins:    map[string]bool{"system": true},
 	}}
-	p := &Plugin{}
+	p := &Plugin{configuration: &configuration{Enabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true}}
 	p.SetAPI(api)
 	for _, tc := range []struct {
 		method, user string
@@ -160,7 +160,7 @@ func TestGoogleSyncConsoleReportsStoredSyncs(t *testing.T) {
 		},
 		teams: map[string]*model.Team{"team": {Id: "team", DisplayName: "Physics"}},
 	}
-	p := &Plugin{}
+	p := &Plugin{configuration: &configuration{Enabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true}}
 	p.SetAPI(api)
 	w := googleSyncConsoleRequest(p, http.MethodGet, "system")
 	if w.Code != http.StatusOK {
@@ -193,7 +193,7 @@ func TestGoogleSyncConsoleReportsStoredSyncs(t *testing.T) {
 			t.Fatalf("unexpected sync: %+v", entry)
 		}
 	}
-	p.setConfiguration(&configuration{GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10})
+	p.setConfiguration(&configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10})
 	w = googleSyncConsoleRequest(p, http.MethodGet, "system")
 	if w.Code != http.StatusOK {
 		t.Fatalf("continuous overview status %d: %s", w.Code, w.Body)

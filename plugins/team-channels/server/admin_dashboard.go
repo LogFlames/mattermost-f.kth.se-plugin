@@ -30,6 +30,24 @@ func (p *Plugin) serveAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	h := dashboard.Handler{
 		API: p.API, Actions: []string{"categories", "mass_add", "default_set", "default_unset"},
 		Options: p.adminOptions, Build: p.buildAdminPreview, Apply: p.applyAdminPreview,
+		Report: func(message string) { p.reportError("Dashboard operation failed", "detail", message) },
+		Audit:  p.audit,
+		Available: func(action string) bool {
+			config := p.getConfiguration()
+			if !config.Enabled {
+				return false
+			}
+			switch action {
+			case "categories":
+				return config.CategoriesEnabled
+			case "mass_add":
+				return config.MassAddEnabled
+			case "default_set", "default_unset":
+				return config.DefaultChannels_OnOffBool
+			default:
+				return false
+			}
+		},
 		Lock: func(ctx context.Context, input dashboard.Input) (func(), *model.AppError) {
 			if input.Action != "default_set" && input.Action != "default_unset" {
 				return nil, nil
@@ -290,6 +308,9 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input adm
 		return map[string]any{"completed": 0, "failed": 0, "queued": 0, "message": "Nothing to change."}
 	}
 	if input.Action == "default_set" || input.Action == "default_unset" {
+		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) {
+			return map[string]any{"completed": 0, "failed": len(preview.Changes), "queued": 0, "message": "Changes stopped because the dashboard or feature was disabled."}
+		}
 		settings := maps.Clone(p.API.GetPluginConfig())
 		data, _ := json.Marshal(settings)
 		var config configuration
@@ -311,7 +332,13 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input adm
 			jobs[change.ChannelID].Pending[change.UserID] = nil
 		}
 		for _, job := range jobs {
+			config := p.getConfiguration()
+			if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.Enabled || !config.CategoriesEnabled {
+				failed += len(job.Pending)
+				continue
+			}
 			if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
+				p.reportError("Could not queue dashboard category synchronization", "channel_id", job.ChannelID, "error", err.Error())
 				failed += len(job.Pending)
 			} else {
 				queued += len(job.Pending)
@@ -320,7 +347,8 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input adm
 		message = "Reviewed category moves queued in the background. Later default-category changes cancel queued work for that channel."
 	} else {
 		for _, change := range preview.Changes {
-			if ctx.Err() != nil {
+			config := p.getConfiguration()
+			if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !config.Enabled || !config.MassAddEnabled {
 				failed = len(preview.Changes) - completed
 				break
 			}

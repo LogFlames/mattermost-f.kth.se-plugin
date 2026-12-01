@@ -4,5 +4,11 @@
     "description": "Review and run actions provided by installed feature plugins",
     "version": "0.1.0",
     "min_server_version": "11.11.0",
-    "webapp": {"bundle_path": "webapp/dist/main.js"}
+    "webapp": {"bundle_path": "webapp/dist/main.js"},
+    "settings_schema": {
+        "header": "Admin dashboard settings",
+        "settings": [
+            {"key": "Enabled", "display_name": "Enable dashboard", "type": "bool", "default": false}
+        ]
+    }
 }

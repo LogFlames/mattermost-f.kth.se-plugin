@@ -7,7 +7,7 @@ membership with Mattermost teams, channels and usergroups. Requires Mattermost
 Install webapp dependencies, build with `make -C plugins/google-groups dist`,
 then upload and enable the bundle. Configure a delegated service account,
 domains, administrator and sync options in the System Console. The
-`f-google-groups` bot posts reports and must be able to post in the report
+`f.kth.se-groups-bot` posts reports and must be able to post in the report
 channel. Group management uses Cloud Identity and the caller's delegated
 account; channel sync also reads derived membership through the Directory API.
 

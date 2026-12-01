@@ -108,7 +108,7 @@ func TestDefaultChannelsConsoleBackfillAfterSaveAndRetry(t *testing.T) {
 		t.Fatalf("console backfill failed: added=%v jobs=%d reports=%d", base.added, len(base.kv), len(base.reports))
 	}
 	// A retry after completion (including after restart) must not run a second pass.
-	restarted := &Plugin{pluginBot: p.pluginBot}
+	restarted := &Plugin{pluginBot: p.pluginBot, configuration: p.getConfiguration().Clone()}
 	restarted.SetAPI(api)
 	if w := consoleRequest(restarted, http.MethodPost, "system-admin", body); w.Code != http.StatusOK {
 		t.Fatal(w.Body)

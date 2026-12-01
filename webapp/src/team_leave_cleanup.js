@@ -1,12 +1,28 @@
 import {ChannelTypes} from 'mattermost-redux/action_types';
 import {batchActions} from 'mattermost-redux/types/actions';
+import Client4 from 'mattermost-redux/client/client4';
+
+import manifest from '../../plugins/team-channels/plugin.json';
 
 // Server-initiated team leaves bypass the webapp's per-channel leave cleanup.
 export function registerTeamLeaveCleanup(registry, store) {
-    registry.registerWebSocketEventHandler('leave_team', (event) => {
+    registry.registerWebSocketEventHandler('leave_team', async (event) => {
         const {user_id: userID, team_id: teamID} = event.data;
         const state = store.getState();
         if (!userID || userID !== state.entities.users.currentUserId || !teamID) {
+            return;
+        }
+
+        try {
+            const client = new Client4();
+            client.setUrl((state.entities.general?.config?.SiteURL || '').replace(/\/$/, ''));
+            const status = await client.doFetch(`${client.getUrl()}/plugins/${manifest.id}/status`, {method: 'get'});
+            if (!status.team_leave_cleanup) {
+                return;
+            }
+        } catch (error) {
+            // eslint-disable-next-line no-console
+            console.error('Could not check team leave cleanup status.', error);
             return;
         }
 

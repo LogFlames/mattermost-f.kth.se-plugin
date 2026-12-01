@@ -24,7 +24,7 @@ func (a *messageTestAPI) GetUser(string) (*model.User, *model.AppError) {
 
 func TestMessageFilterOrder(t *testing.T) {
 	api := &messageTestAPI{}
-	p := &Plugin{configuration: &configuration{
+	p := &Plugin{configuration: &configuration{Enabled: true,
 		ConvertToTextEmojies: true, JoinLeaveFree_OnOffBool: true, Reactions_OnOffBool: true,
 	}}
 	p.SetAPI(api)
@@ -43,7 +43,7 @@ func TestMessageFilterOrder(t *testing.T) {
 }
 
 func TestJoinLeaveMembershipHooks(t *testing.T) {
-	p := &Plugin{configuration: &configuration{JoinLeaveFree_OnOffBool: true, JoinLeaveFree_BotUserId: "selector"}, joinLeaveFreeSelector: "selector"}
+	p := &Plugin{configuration: &configuration{Enabled: true, JoinLeaveFree_OnOffBool: true, JoinLeaveFree_BotUserId: "selector"}, joinLeaveFreeSelector: "selector"}
 	member := &model.ChannelMember{UserId: "selector", ChannelId: "channel"}
 	post := &model.Post{ChannelId: "channel", Type: "system_join_channel"}
 	p.UserHasJoinedChannel(nil, member, nil)
@@ -57,7 +57,7 @@ func TestJoinLeaveMembershipHooks(t *testing.T) {
 }
 
 func TestJoinLeaveHooksConcurrentWithFiltering(t *testing.T) {
-	p := &Plugin{configuration: &configuration{JoinLeaveFree_OnOffBool: true, JoinLeaveFree_BotUserId: "selector"}, joinLeaveFreeSelector: "selector"}
+	p := &Plugin{configuration: &configuration{Enabled: true, JoinLeaveFree_OnOffBool: true, JoinLeaveFree_BotUserId: "selector"}, joinLeaveFreeSelector: "selector"}
 	member := &model.ChannelMember{UserId: "selector", ChannelId: "channel"}
 	var wg sync.WaitGroup
 	for i := 0; i < 2; i++ {
@@ -92,11 +92,11 @@ func (a *loadingChannelsAPI) GetChannelsForTeamForUser(string, string, bool) ([]
 
 func TestJoinLeaveMembershipDuringReload(t *testing.T) {
 	api := &loadingChannelsAPI{loading: make(chan struct{}), release: make(chan struct{})}
-	p := &Plugin{configuration: &configuration{JoinLeaveFree_OnOffBool: true}}
+	p := &Plugin{configuration: &configuration{Enabled: true, JoinLeaveFree_OnOffBool: true}}
 	p.SetAPI(api)
 	done := make(chan error, 1)
 	go func() {
-		done <- p.JoinLeaveFree_SetupChannelIds(&configuration{JoinLeaveFree_BotUserId: "selector"})
+		done <- p.JoinLeaveFree_SetupChannelIds(&configuration{Enabled: true, JoinLeaveFree_BotUserId: "selector"})
 	}()
 	<-api.loading
 	hookDone := make(chan struct{})

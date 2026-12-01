@@ -64,9 +64,12 @@ func (p *Plugin) queueReviewedChannelRetry(userID, teamID, channelID string) err
 }
 
 func (p *Plugin) runOnboardingRetries(ctx context.Context) {
+	if config := p.getConfiguration(); !config.Enabled || !config.InternationalStudents_OnOffBool {
+		return
+	}
 	lock, err := cluster.NewMutex(p.API, "onboarding_retries")
 	if err != nil {
-		p.API.LogError("Could not create onboarding retry lock", "error", err.Error())
+		p.reportError("Could not create onboarding retry lock", "error", err.Error())
 		return
 	}
 	if err := lock.LockWithContext(ctx); err != nil {
@@ -77,7 +80,7 @@ func (p *Plugin) runOnboardingRetries(ctx context.Context) {
 	for page := 0; ; page++ {
 		batch, appErr := p.API.KVList(page, 100)
 		if appErr != nil {
-			p.API.LogError("Could not list onboarding retries", "error", appErr.Error())
+			p.reportError("Could not list onboarding retries", "error", appErr.Error())
 			return
 		}
 		for _, key := range batch {
@@ -93,9 +96,12 @@ func (p *Plugin) runOnboardingRetries(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if config := p.getConfiguration(); !config.Enabled || !config.InternationalStudents_OnOffBool {
+			return
+		}
 		data, appErr := p.API.KVGet(key)
 		if appErr != nil {
-			p.API.LogError("Could not load onboarding retry", "key", key, "error", appErr.Error())
+			p.reportError("Could not load onboarding retry", "key", key, "error", appErr.Error())
 			continue
 		}
 		var job onboardingRetry
@@ -103,7 +109,7 @@ func (p *Plugin) runOnboardingRetries(ctx context.Context) {
 			(job.Full && (job.MuteOnly || key != onboardingRetryPrefix+job.UserID)) ||
 			(job.MuteOnly && key != onboardingRetryPrefix+"mute_"+job.UserID) ||
 			(!job.Full && !job.MuteOnly && (!model.IsValidId(job.TeamID) || len(job.ChannelIDs) != 1 || !model.IsValidId(job.ChannelIDs[0]))) {
-			p.API.LogError("Invalid onboarding retry", "key", key)
+			p.reportError("Invalid onboarding retry", "key", key)
 			continue
 		}
 		config := p.getConfiguration()
@@ -115,17 +121,20 @@ func (p *Plugin) runOnboardingRetries(ctx context.Context) {
 			retryErr = firstError(retryErr, err)
 			swedishTeams, err := p.getTeamsFromTeamIDs(config.InternationalStudents_DefaultSwedishTeams)
 			retryErr = firstError(retryErr, err)
-			retryErr = firstError(retryErr, p.addUserToTeams(job.UserID, append(englishTeams, swedishTeams...)))
+			retryErr = firstError(retryErr, p.addUserToTeams(job.UserID, append(englishTeams, swedishTeams...), p.internationalOnboardingEnabled))
+			if !p.internationalOnboardingEnabled() {
+				return
+			}
 			retryErr = firstError(retryErr, p.addInternationalStudentToConfig(job.UserID))
 		} else if !job.MuteOnly {
 			member, memberErr := p.API.GetTeamMember(job.TeamID, job.UserID)
 			if memberErr != nil || member == nil || member.DeleteAt != 0 {
-				p.API.LogError("Reviewed onboarding retry could not verify team membership", "user_id", job.UserID, "team_id", job.TeamID)
+				p.reportError("Reviewed onboarding retry could not verify team membership", "user_id", job.UserID, "team_id", job.TeamID)
 				continue
 			}
 			user, userErr := p.API.GetUser(job.UserID)
 			if userErr != nil || user == nil || user.DeleteAt != 0 {
-				p.API.LogError("Reviewed onboarding retry could not verify active user", "user_id", job.UserID)
+				p.reportError("Reviewed onboarding retry could not verify active user", "user_id", job.UserID)
 				continue
 			}
 		}
@@ -136,11 +145,17 @@ func (p *Plugin) runOnboardingRetries(ctx context.Context) {
 			retryErr = firstError(retryErr, p.muteExistingDefaultChannels(job.UserID))
 		}
 		if retryErr != nil {
-			p.API.LogError("International student onboarding retry failed", "user_id", job.UserID, "error", retryErr.Error())
+			if !p.internationalOnboardingEnabled() || ctx.Err() != nil {
+				return
+			}
+			p.reportError("International student onboarding retry failed", "user_id", job.UserID, "error", retryErr.Error())
 			continue
 		}
+		if !p.internationalOnboardingEnabled() || ctx.Err() != nil {
+			return
+		}
 		if _, appErr := p.API.KVSetWithOptions(key, nil, model.PluginKVSetOptions{Atomic: true, OldValue: data}); appErr != nil {
-			p.API.LogError("Could not finish onboarding retry", "user_id", job.UserID, "error", appErr.Error())
+			p.reportError("Could not finish onboarding retry", "user_id", job.UserID, "error", appErr.Error())
 		}
 	}
 }

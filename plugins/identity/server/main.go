@@ -9,12 +9,18 @@ import (
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 type configuration struct {
+	Enabled                                   bool
+	ErrorChannelID                            string
+	AuditChannelID                            string
+	KeycloakEnabled                           bool
+	MigrationEnabled                          bool
 	InternationalStudents_Users               []string
 	InternationalStudents_EnglishChannels     []string
 	InternationalStudents_DefaultSwedishTeams []string
@@ -53,6 +59,7 @@ type Plugin struct {
 	configuration     *configuration
 	pluginBot         model.Bot
 	workers           *worker.Group
+	reporter          reporting.Reporter
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -84,7 +91,7 @@ func (p *Plugin) OnConfigurationChange() error {
 
 func (p *Plugin) OnActivate() error {
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f-identity", DisplayName: "Identity and onboarding",
+		Username: "f.kth.se-identity-bot", DisplayName: "Identity and onboarding",
 		Description: "Reports identity and onboarding actions.",
 	})
 	if err != nil {
@@ -125,8 +132,16 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 	}
 	switch strings.TrimPrefix(fields[0], "/") {
 	case "keycloak":
+		config := p.getConfiguration()
+		migration := len(fields) > 1 && (fields[1] == "migrate-to-google" || fields[1] == "migrate-to-keycloak")
+		if !config.Enabled || (migration && !config.MigrationEnabled) || (!migration && !config.KeycloakEnabled) {
+			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This identity feature is disabled."}, nil
+		}
 		return p.keycloakCommand(args)
 	case "force_sync_internationals":
+		if config := p.getConfiguration(); !config.Enabled || !config.InternationalStudents_OnOffBool {
+			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "International onboarding is disabled."}, nil
+		}
 		return p.forceSyncInternationals(args)
 	default:
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: fmt.Sprintf("Unknown command: %s", args.Command)}, nil
@@ -138,21 +153,21 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 		return
 	}
 	config := p.getConfiguration()
-	if config.InternationalStudents_OnOffBool {
+	if config.Enabled && config.InternationalStudents_OnOffBool {
 		if err := p.InternationalStudents_UserCreated(user); err != nil {
-			p.API.LogError("International student setup failed", "user_id", user.Id, "error", err.Error())
+			p.reportError("International student setup failed", "user_id", user.Id, "error", err.Error())
 		}
 	}
-	if config.OIDCOnboarding_OnOffBool {
+	if config.Enabled && config.OIDCOnboarding_OnOffBool {
 		if err := p.OIDCOnboarding_UserCreated(user); err != nil {
-			p.API.LogError("OIDC onboarding failed", "user_id", user.Id, "error", err.Error())
+			p.reportError("OIDC onboarding failed", "user_id", user.Id, "error", err.Error())
 		}
 	}
 }
 
 func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
 	config := p.getConfiguration()
-	if config.InternationalStudents_OnOffBool {
+	if config.Enabled && config.InternationalStudents_OnOffBool {
 		p.InternationalStudents_UserJoinedChannel(member, config)
 	}
 }

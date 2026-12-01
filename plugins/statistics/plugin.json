@@ -15,5 +15,12 @@
     },
     "webapp": {
         "bundle_path": "webapp/dist/main.js"
+    },
+    "settings_schema": {
+        "header": "Statistics settings",
+        "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+        ]
     }
 }

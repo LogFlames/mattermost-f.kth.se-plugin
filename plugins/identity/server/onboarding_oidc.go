@@ -12,5 +12,8 @@ func (p *Plugin) OIDCOnboarding_UserCreated(user *model.User) error {
 	if err != nil {
 		return err
 	}
-	return p.addUserToTeams(user.Id, teams)
+	return p.addUserToTeams(user.Id, teams, func() bool {
+		config := p.getConfiguration()
+		return config.Enabled && config.OIDCOnboarding_OnOffBool
+	})
 }

@@ -75,6 +75,8 @@ type statsTestAPI struct {
 	post     *model.Post
 }
 
+func (a *statsTestAPI) LogError(string, ...any) {}
+
 func (a *statsTestAPI) HasPermissionToChannel(user, channel string, permission *model.Permission) bool {
 	return user == "viewer" && channel == a.readable && permission == model.PermissionReadChannel
 }
@@ -97,7 +99,7 @@ func TestStatsHTTPAccess(t *testing.T) {
 			q := validStatsRequest()
 			readable, hidden := strings.Repeat("r", 26), strings.Repeat("h", 26)
 			api := &statsTestAPI{readable: readable, post: &model.Post{Id: strings.Repeat("p", 26), ChannelId: readable}}
-			p := &Plugin{}
+			p := &Plugin{config: configuration{Enabled: true}}
 			p.SetAPI(api)
 			p.statsLock.Lock()
 			defer p.statsLock.Unlock()
@@ -195,7 +197,7 @@ func (a *statsChannelsAPI) GetPublicChannelsForTeam(team string, page, perPage i
 
 func TestStatsPublicChannels(t *testing.T) {
 	api := &statsChannelsAPI{}
-	p := &Plugin{}
+	p := &Plugin{config: configuration{Enabled: true}}
 	p.SetAPI(api)
 	for _, tc := range []struct {
 		viewer, method string

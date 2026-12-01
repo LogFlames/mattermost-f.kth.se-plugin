@@ -17,6 +17,11 @@ type translatorChannel struct {
 	MistralModelOverride string   `json:"model-override"`
 }
 
+func (p *Plugin) translatorEnabled() bool {
+	config := p.getConfiguration()
+	return config.Enabled && config.TranslatorBot_OnOffBool
+}
+
 /* Checks that required fields are set and non-conflicting. Note: this validation is also performed in the webapp. */
 func validateTranslatorConfiguration(configuration *configuration) error {
 	seen := make(map[string]struct{})
@@ -48,7 +53,7 @@ func validateTranslatorConfiguration(configuration *configuration) error {
 /* If a message is sent in a channel with autotranslation configured, translate it. */
 func (p *Plugin) translatorMessageHasBeenPosted(post *model.Post) {
 	configuration := p.getConfiguration()
-	if post == nil {
+	if post == nil || post.UserId == p.translatorBot.UserId {
 		return
 	}
 
@@ -75,6 +80,9 @@ OuterLoop:
 	}
 
 	for _, addToChannelID := range channelConfiguration.AddToChannelIDs {
+		if !p.translatorEnabled() {
+			return
+		}
 		if strings.TrimSpace(addToChannelID) != "" {
 			if _, err := p.API.AddUserToChannel(addToChannelID, post.UserId, p.translatorBot.UserId); err != nil {
 				p.translatorError("add message author to configured channel", err)
@@ -83,9 +91,12 @@ OuterLoop:
 	}
 
 	translation, err := p.translate(post.Message, configuration, channelConfiguration.MistralModelOverride)
+	if !p.translatorEnabled() {
+		return
+	}
 	if err != nil {
 		p.translatorErrorWithChannel("translate post", err, configuration.TranslatorBot_ErrorChannelID)
-		p.notifyTranslationFailure(post.UserId, post, channelConfiguration.Delivery, err.Error())
+		p.notifyTranslationFailure(post.UserId, post, channelConfiguration.Delivery)
 		return
 	}
 	p.deliverTranslation(post, translation, *channelConfiguration, configuration)
@@ -109,12 +120,21 @@ func (p *Plugin) translatorReactionHasBeenAdded(reaction *model.Reaction) {
 			return
 		}
 	}
-	if _, err := p.API.AddReaction(&model.Reaction{
+	marker := &model.Reaction{
 		UserId: p.translatorBot.UserId, PostId: reaction.PostId, EmojiName: "english",
-	}); err != nil {
+	}
+	if _, err := p.API.AddReaction(marker); err != nil {
 		p.translatorError("mark post as translated", err)
 		return
 	}
+	completed := false
+	defer func() {
+		if !completed {
+			if err := p.API.RemoveReaction(marker); err != nil {
+				p.translatorError("remove unfinished translation marker", err)
+			}
+		}
+	}()
 
 	post, appErr := p.API.GetPost(reaction.PostId)
 	if appErr != nil || post == nil || strings.TrimSpace(post.Message) == "" {
@@ -124,9 +144,12 @@ func (p *Plugin) translatorReactionHasBeenAdded(reaction *model.Reaction) {
 		return
 	}
 	translation, err := p.translate(post.Message, configuration, "")
+	if !p.translatorEnabled() {
+		return
+	}
 	if err != nil {
 		p.translatorErrorWithChannel("translate reaction target", err, configuration.TranslatorBot_ErrorChannelID)
-		p.notifyTranslationFailure(reaction.UserId, post, "dm", err.Error())
+		p.notifyTranslationFailure(reaction.UserId, post, "dm")
 		return
 	}
 	quoted := "> ###### :english: Translation by @translator-bot\n>\n"
@@ -138,7 +161,8 @@ func (p *Plugin) translatorReactionHasBeenAdded(reaction *model.Reaction) {
 		p.translatorError("update reaction target post", appErr)
 		return
 	}
-	p.translatorAudit(post, translation, configuration)
+	completed = true
+	p.translatorAudit(post, configuration)
 }
 
 func (p *Plugin) translatorBotIsMember(channelID string) bool {
@@ -179,8 +203,8 @@ func (p *Plugin) translate(message string, configuration *configuration, modelOv
 	)
 }
 
-func (p *Plugin) notifyTranslationFailure(userID string, post *model.Post, delivery string, error string) {
-	message := "The translation of post [" + post.Id + "](https://mattermost.fysiksektionen.se/fysiksektionen/pl/" + post.Id + ") could not be produced. The error was: \n\n```text\n" + error + "\n```\n\n Please contact the Mattermost administrators for assistance. You can reach us in Mattermost or at mattermaster@f.kth.se."
+func (p *Plugin) notifyTranslationFailure(userID string, post *model.Post, delivery string) {
+	message := "The translation of post [" + post.Id + "](https://mattermost.fysiksektionen.se/fysiksektionen/pl/" + post.Id + ") could not be produced. Please contact the Mattermost administrators for assistance."
 
 	switch delivery {
 	case "reply":
@@ -221,6 +245,9 @@ func (p *Plugin) deliverTranslation(post *model.Post, translation string, channe
 			return
 		}
 		for _, message := range []string{channel.DirectMessagePrefix, translation} {
+			if !p.translatorEnabled() {
+				return
+			}
 			if _, appErr := p.API.CreatePost(&model.Post{
 				UserId: p.translatorBot.UserId, ChannelId: dm.Id, Message: message,
 			}); appErr != nil {
@@ -232,16 +259,16 @@ func (p *Plugin) deliverTranslation(post *model.Post, translation string, channe
 		p.translatorError("deliver translation", fmt.Errorf("unsupported delivery mode %q", channel.Delivery))
 		return
 	}
-	p.translatorAudit(post, translation, configuration)
+	p.translatorAudit(post, configuration)
 }
 
-func (p *Plugin) translatorAudit(post *model.Post, translation string, configuration *configuration) {
+func (p *Plugin) translatorAudit(post *model.Post, configuration *configuration) {
 	if configuration.TranslatorBot_AuditChannelID == "" {
 		return
 	}
 	if _, err := p.API.CreatePost(&model.Post{
 		UserId: p.translatorBot.UserId, ChannelId: configuration.TranslatorBot_AuditChannelID,
-		Message: fmt.Sprintf("Translated post `%s`:\n\n%s", post.Id, translation),
+		Message: fmt.Sprintf("Translated post `%s` in channel `%s`.", post.Id, post.ChannelId),
 	}); err != nil {
 		p.translatorError("write translation audit", err)
 	}
@@ -252,15 +279,7 @@ func (p *Plugin) translatorError(operation string, err error) {
 }
 
 func (p *Plugin) translatorErrorWithChannel(operation string, err error, channelID string) {
-	message := fmt.Sprintf("translator: %s: %v", operation, err)
-	p.API.LogError(message)
-	if channelID != "" {
-		if _, appErr := p.API.CreatePost(&model.Post{
-			UserId: p.translatorBot.UserId, ChannelId: channelID, Message: message,
-		}); appErr != nil {
-			p.API.LogError(fmt.Sprintf("translator: post error report: %v", appErr))
-		}
-	}
+	p.reporter.Error(p.API, p.translatorBot.UserId, channelID, "translator: "+operation, "error", err.Error())
 }
 
 func contains(values []string, value string) bool {

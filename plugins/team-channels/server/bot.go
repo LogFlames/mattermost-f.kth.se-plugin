@@ -19,7 +19,7 @@ func (p *Plugin) EnsureBot() error {
 	defer lock.Unlock()
 
 	desired := model.Bot{
-		Username:    "f-team-channels",
+		Username:    "f.kth.se-channels-bot",
 		DisplayName: "Team and channels",
 		Description: "Maintains team and channel membership and sidebar categories.",
 		OwnerId:     p.API.GetPluginID(),

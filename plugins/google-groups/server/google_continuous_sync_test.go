@@ -19,7 +19,7 @@ func TestGoogleGroupSyncCycleDescription(t *testing.T) {
 		{Job: googleGroupSync{DeadlineAt: now.Add(time.Hour).UnixMilli(), ChannelID: "channel"}},
 		{Job: googleGroupSync{DeadlineAt: now.UnixMilli()}},
 	}
-	config := &configuration{GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10}
+	config := &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10}
 	cycle, seconds, err := googleGroupSyncCycleDescription(records, config, now)
 	if err != nil || seconds != 20 || !strings.Contains(cycle, "20 seconds") || !strings.Contains(cycle, "plus operation time") {
 		t.Fatalf("continuous cycle: %q, %v", cycle, err)
@@ -47,11 +47,56 @@ func TestGoogleGroupSyncCycleDescription(t *testing.T) {
 	}
 }
 
+func TestHourlyWorkerWakesWhenOnlyChannelSyncIsEnabled(t *testing.T) {
+	p := &Plugin{googleHourlyWake: make(chan struct{}, 1), googleUsergroupSyncWake: make(chan struct{}, 1)}
+	p.setConfiguration(&configuration{Enabled: true, UsergroupSyncEnabled: true})
+	<-p.googleUsergroupSyncWake
+	p.setConfiguration(&configuration{Enabled: true, UsergroupSyncEnabled: true, ChannelSyncEnabled: true})
+	select {
+	case <-p.googleHourlyWake:
+	default:
+		t.Fatal("enabling channel sync did not wake the hourly worker")
+	}
+}
+
+func TestExpiredGoogleSyncDoesNotResumeAfterDisabledPeriod(t *testing.T) {
+	base := &categoryTestAPI{kv: map[string][]byte{}}
+	api := &continuousSyncTestAPI{googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: base}}
+	key := googleGroupSyncKey("team", "channel", "group@example.org")
+	data, _ := json.Marshal(googleGroupSync{TeamID: "team", ChannelID: "channel", GroupEmail: "group@example.org", DeadlineAt: time.Now().Add(-time.Second).UnixMilli()})
+	base.kv[key] = data
+	p := &Plugin{configuration: &configuration{GoogleGroupsSyncMode: "hourly"}}
+	p.SetAPI(api)
+	p.runGoogleGroupSyncJobs(context.Background())
+	if len(base.kv[key]) == 0 {
+		t.Fatal("disabled worker removed paused work")
+	}
+	p.setConfiguration(&configuration{Enabled: true, ChannelSyncEnabled: true, GoogleGroupsSyncMode: "hourly"})
+	p.runGoogleGroupSyncJobs(context.Background())
+	if len(base.kv[key]) != 0 || len(api.added) != 0 {
+		t.Fatal("expired work did not expire safely on resume")
+	}
+}
+
+func TestGoogleSyncStopsAtDeadline(t *testing.T) {
+	p := &Plugin{configuration: &configuration{Enabled: true, ChannelSyncEnabled: true}}
+	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{{Email: "user@example.org", Type: "USER"}}}
+	deadline := time.Now().Add(-time.Second).UnixMilli()
+	if n, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{DeadlineAt: deadline}); n != 0 || err == nil {
+		t.Fatalf("expired channel sync: count=%d error=%v", n, err)
+	}
+	if n, err := p.syncGoogleGroupTeamMembersUntil(snapshot, "team", deadline); n != 0 || err == nil {
+		t.Fatalf("expired team sync: count=%d error=%v", n, err)
+	}
+}
+
 type continuousSyncTestAPI struct {
 	*googleGroupSyncTestAPI
 	attempts     chan string
 	attemptTimes chan time.Time
 }
+
+func (a *continuousSyncTestAPI) LogInfo(string, ...any) {}
 
 type lockedContinuousSyncTestAPI struct {
 	*continuousSyncTestAPI
@@ -109,7 +154,7 @@ func TestContinuousGoogleSyncRotationAndSpacing(t *testing.T) {
 		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: base},
 		attempts:               make(chan string, 10),
 	}
-	p := &Plugin{configuration: &configuration{GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10}}
+	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10}}
 	p.SetAPI(api)
 	for _, job := range []googleGroupSync{
 		{GroupEmail: "channel", TeamID: "team", ChannelID: "channel", DeadlineAt: time.Now().Add(time.Hour).UnixMilli(), LastSyncedAt: time.Now().UnixMilli()},
@@ -128,7 +173,7 @@ func TestContinuousGoogleSyncRotationAndSpacing(t *testing.T) {
 	if got := <-api.attempts; got != "team" {
 		t.Fatalf("first attempt = %q, want team", got)
 	}
-	other := &Plugin{configuration: &configuration{GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10}}
+	other := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10}}
 	other.SetAPI(api)
 	wait := other.runGoogleGroupSyncJobsMode(context.Background(), true)
 	if wait < 9*time.Second || wait > 10*time.Second {
@@ -150,7 +195,7 @@ func TestContinuousGoogleSyncRotationAndSpacing(t *testing.T) {
 		t.Fatal(err)
 	}
 	base.kv[googleGroupContinuousStateKey] = data
-	p.setConfiguration(&configuration{GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 2})
+	p.setConfiguration(&configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 2})
 	p.runGoogleGroupSyncJobsMode(context.Background(), true)
 	if got := <-api.attempts; got != "channel" {
 		t.Fatalf("second attempt = %q, want channel", got)
@@ -174,7 +219,7 @@ func TestContinuousGoogleSyncRotationAndSpacing(t *testing.T) {
 	if got := <-api.attempts; got != "team" {
 		t.Fatalf("rotation did not wrap: got %q", got)
 	}
-	p.setConfiguration(&configuration{GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 2})
+	p.setConfiguration(&configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 2})
 	p.runGoogleGroupSyncJobsMode(context.Background(), true)
 	select {
 	case got := <-api.attempts:
@@ -195,7 +240,7 @@ func TestContinuousGoogleSyncWorkerWakesOnConfigurationChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	base.kv[googleGroupSyncKey(job.TeamID, "", job.GroupEmail)] = data
-	p := &Plugin{configuration: &configuration{GoogleGroupsSyncMode: "hourly"}, googleSyncWake: make(chan struct{}, 1)}
+	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "hourly"}, googleSyncWake: make(chan struct{}, 1)}
 	p.SetAPI(api)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -207,7 +252,7 @@ func TestContinuousGoogleSyncWorkerWakesOnConfigurationChange(t *testing.T) {
 		cancel()
 		<-done
 	}()
-	p.setConfiguration(&configuration{GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10})
+	p.setConfiguration(&configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10})
 	select {
 	case got := <-api.attempts:
 		if got != "team" {
@@ -228,7 +273,7 @@ func TestContinuousGoogleSyncWorkerWakesWhenAddedAndSpacesRetries(t *testing.T) 
 		listed: make(chan struct{}, 1),
 	}
 	p := &Plugin{
-		configuration:  &configuration{GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 1},
+		configuration:  &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 1},
 		googleSyncWake: make(chan struct{}, 1),
 	}
 	p.SetAPI(api)

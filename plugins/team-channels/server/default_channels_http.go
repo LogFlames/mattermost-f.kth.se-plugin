@@ -17,6 +17,15 @@ import (
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/status" && r.Method == http.MethodGet {
+		if r.Header.Get("Mattermost-User-Id") == "" {
+			http.Error(w, "Sign in required.", http.StatusUnauthorized)
+			return
+		}
+		config := p.getConfiguration()
+		_ = json.NewEncoder(w).Encode(map[string]bool{"team_leave_cleanup": config.Enabled && config.TeamLeaveCleanupEnabled})
+		return
+	}
 	if r.URL.Path == teamchannels.Defaults || r.URL.Path == teamchannels.Placement {
 		p.serveOnboardingContract(w, r)
 		return

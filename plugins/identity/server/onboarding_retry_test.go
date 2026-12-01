@@ -125,7 +125,7 @@ func TestOnboardingRetriesSurviveUnavailableDependencyAndRestart(t *testing.T) {
 	api := &onboardingRetryAPI{kv: map[string][]byte{}, settings: map[string]any{}, members: map[string]bool{}, unavailable: true}
 	p := &Plugin{}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{InternationalStudents_DefaultChannels: []string{channelID}})
+	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, InternationalStudents_OnOffBool: true, InternationalStudents_DefaultChannels: []string{channelID}})
 	if err := p.queueOnboardingRetry(userID); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestOnboardingRetryDoesNotDeleteNewerWork(t *testing.T) {
 	api := &onboardingRetryAPI{kv: map[string][]byte{}, settings: map[string]any{}, members: map[string]bool{}}
 	p := &Plugin{}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{InternationalStudents_DefaultChannels: []string{channelID}})
+	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, InternationalStudents_OnOffBool: true, InternationalStudents_DefaultChannels: []string{channelID}})
 	if err := p.queueOnboardingRetry(userID); err != nil {
 		t.Fatal(err)
 	}
@@ -167,12 +167,34 @@ func TestOnboardingRetryDoesNotDeleteNewerWork(t *testing.T) {
 	}
 }
 
+func TestOnboardingRetryPausesMidJobAndResumes(t *testing.T) {
+	userID, first, second := model.NewId(), model.NewId(), model.NewId()
+	api := &onboardingRetryAPI{kv: map[string][]byte{}, settings: map[string]any{}, members: map[string]bool{}}
+	p := &Plugin{}
+	p.SetAPI(api)
+	config := &configuration{Enabled: true, InternationalStudents_OnOffBool: true, InternationalStudents_DefaultChannels: []string{first, second}}
+	p.setConfiguration(config)
+	if err := p.queueOnboardingRetry(userID); err != nil {
+		t.Fatal(err)
+	}
+	api.onPlacement = func() { p.setConfiguration(&configuration{}) }
+	p.runOnboardingRetries(context.Background())
+	if len(api.kv) != 1 || api.adds != 1 || api.members[second+":"+userID] {
+		t.Fatalf("disabled retry continued or lost work: jobs=%d adds=%d", len(api.kv), api.adds)
+	}
+	p.setConfiguration(config.Clone())
+	p.runOnboardingRetries(context.Background())
+	if len(api.kv) != 0 || api.adds != 2 || !api.members[second+":"+userID] {
+		t.Fatalf("retry did not resume: jobs=%d adds=%d", len(api.kv), api.adds)
+	}
+}
+
 func TestReviewedRetryOnlyAddsReviewedChannel(t *testing.T) {
 	userID, teamID, channelID, unrelatedID := model.NewId(), model.NewId(), model.NewId(), model.NewId()
 	api := &onboardingRetryAPI{kv: map[string][]byte{}, settings: map[string]any{}, members: map[string]bool{}}
 	p := &Plugin{}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{InternationalStudents_DefaultChannels: []string{channelID, unrelatedID}})
+	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, InternationalStudents_OnOffBool: true, InternationalStudents_DefaultChannels: []string{channelID, unrelatedID}})
 	if err := p.queueReviewedChannelRetry(userID, teamID, channelID); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +218,7 @@ func TestMutingWaitsForAsynchronousDefaultMembership(t *testing.T) {
 	}
 	p := &Plugin{}
 	p.SetAPI(api)
-	p.setConfiguration(&configuration{InternationalStudents_DefaultSwedishTeams: []string{teamID}, InternationalStudents_EnglishChannels: []string{englishID}})
+	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, MigrationEnabled: true, InternationalStudents_OnOffBool: true, InternationalStudents_DefaultSwedishTeams: []string{teamID}, InternationalStudents_EnglishChannels: []string{englishID}})
 	if err := p.muteExistingDefaultChannels(userID); err == nil {
 		t.Fatal("missing scheduled default membership must remain retryable")
 	}

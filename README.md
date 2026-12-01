@@ -27,6 +27,15 @@ Run `npm ci --prefix webapp` once, then `make dist` to build every bundle or
 plugin's `dist/` directory in the Mattermost System Console. Run `make test-ci`
 and `make check-style` for tests, race checks, lint, and type checking.
 
+Plugin and feature switches default to off. Enable the plugin and the desired
+features in their System Console settings. The server plugins provide an
+optional error-reporting channel and, where applicable, an audit channel;
+their bots must be able to post there. The webapp-only dashboard reports
+through its feature owners instead.
+Queued work pauses while its feature is disabled and resumes when enabled.
+Google Group sync deadlines remain absolute: a sync that expires while
+disabled is not run after re-enabling, and disabling does not extend its authorization.
+
 ## Keycloak Integration
 
 The `/keycloak` command requires system management permission. Its desktop
@@ -110,8 +119,8 @@ requested. Copy the current dictionary post into **Translator: Dictionary** and
 save; the bot no longer reads that post. Errors are written to the Mattermost
 log, posted to the test/error channel when configured, and reported to the
 requesting user in the configured reply or direct-message context.
-Successful translations are posted to the audit channel only when an audit
-channel is configured.
+When an audit channel is configured, successful translations are recorded by
+post and channel ID without copying the translated text.
 
 ## Google Groups
 
@@ -325,11 +334,12 @@ since the server's configuration API does not support compare-and-swap updates.
 
 Requires Mattermost 11.11.0+, a reachable `ServiceSettings.SiteURL`, and the Go version in `go.mod`.
 
-**Team Join Category Fix: Enabled?** is enabled by default. When a user joins a
+**Team Join Category Fix: Enabled?** is disabled by default. When a user joins a
 team, their joined channels with a default category are queued for placement in
 that category, including Mattermost's built-in default channels. This setting is
 independent of the Default Channels module and does not cancel already queued
-jobs when disabled. Failures to look up channels or queue jobs are logged.
+jobs when disabled; those jobs pause until the fix is enabled again. Failures
+to look up channels or queue jobs are logged.
 International onboarding's configured-channel placement is controlled separately.
 
 Changing a channel's default category moves it for all members, overriding Favorites
@@ -348,7 +358,7 @@ An ephemeral completion report shows channels moved (including member-sidebar mo
 and categories created/deleted. Counts track successful operations; a crash between a
 change and saving its count can undercount.
 
-Startup ensures `f-team-channels` exists with `system_admin`. REST requests use
+Startup ensures `f.kth.se-channels-bot` exists with `system_admin`. REST requests use
 short-lived bot sessions; tokens stay in memory and existing access tokens are untouched.
 Concurrent manual sidebar edits can race with synchronization, including empty-category deletion.
 

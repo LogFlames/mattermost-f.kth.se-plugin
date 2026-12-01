@@ -9,6 +9,8 @@ test('registers identity settings under the identity plugin', async () => {
         const registry = {registerAdminConsoleCustomSetting: jest.fn()};
         registerPlugin.mock.calls[0][1].initialize(registry);
         expect(registry.registerAdminConsoleCustomSetting.mock.calls.map(([key]) => key)).toEqual([
+            'ErrorChannelID',
+            'AuditChannelID',
             'KeycloakModerationLogChannelID',
             'InternationalStudents_Users',
             'InternationalStudents_DefaultSwedishTeams',

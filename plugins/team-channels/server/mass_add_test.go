@@ -16,7 +16,7 @@ func (*massAddDisconnectedAPI) GetChannel(string) (*model.Channel, *model.AppErr
 }
 
 func TestMassAddDisconnectedAPI(t *testing.T) {
-	p := &Plugin{}
+	p := &Plugin{configuration: &configuration{Enabled: true, MassAddEnabled: true}}
 	p.SetAPI(&massAddDisconnectedAPI{})
 	response, err := p.ExecuteCommand(nil, &model.CommandArgs{
 		Command: "/mass_add", ChannelId: "channel", TeamId: "team", UserId: "admin",

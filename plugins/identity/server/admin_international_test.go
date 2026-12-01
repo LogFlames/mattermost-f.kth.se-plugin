@@ -27,6 +27,7 @@ func TestInternationalDashboardPreviewPaginatesAndQueuesOnlyReviewedScope(t *tes
 		"internationalstudents_users":           []string{api.users[0].Id, api.users[100].Id},
 	}
 	p.SetAPI(api)
+	p.setConfiguration(&configuration{Enabled: true, InternationalStudents_OnOffBool: true})
 	input := dashboard.Input{Action: "internationals", TeamID: teamID}
 	preview, err := p.buildAdminPreview(context.Background(), "admin", input)
 	if err != nil || len(preview.Changes) != 2 {

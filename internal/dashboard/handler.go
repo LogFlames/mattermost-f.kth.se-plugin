@@ -16,6 +16,26 @@ import (
 
 const PreviewPrefix = "admin_preview_"
 const Version = 1
+const PluginID = "se.fysiksektionen.mattermost.admin-dashboard"
+
+func Enabled(api plugin.API) bool {
+	config := api.GetConfig()
+	if config == nil {
+		return false
+	}
+	for pluginID, settings := range config.PluginSettings.Plugins {
+		if !strings.EqualFold(pluginID, PluginID) {
+			continue
+		}
+		for key, value := range settings {
+			if strings.EqualFold(key, "enabled") {
+				enabled, ok := value.(bool)
+				return ok && enabled
+			}
+		}
+	}
+	return false
+}
 
 type Input struct {
 	Action    string `json:"action"`
@@ -60,17 +80,31 @@ func Fingerprint(preview *Preview) string {
 }
 
 type Handler struct {
-	API      plugin.API
-	Actions  []string
-	Options  func(context.Context, string, string) (map[string]any, *model.AppError)
-	Build    func(context.Context, string, Input) (*Preview, *model.AppError)
-	Apply    func(context.Context, string, Input, string, *Preview) map[string]any
-	Lock     func(context.Context, Input) (func(), *model.AppError)
-	Password func(Input) bool
+	API       plugin.API
+	Actions   []string
+	Options   func(context.Context, string, string) (map[string]any, *model.AppError)
+	Build     func(context.Context, string, Input) (*Preview, *model.AppError)
+	Apply     func(context.Context, string, Input, string, *Preview) map[string]any
+	Lock      func(context.Context, Input) (func(), *model.AppError)
+	Password  func(Input) bool
+	Available func(string) bool
+	Report    func(string)
+	Audit     func(string)
+}
+
+type availabilityKey struct{}
+
+// AvailableDuringApply rechecks the dashboard and owning feature during bulk work.
+func AvailableDuringApply(ctx context.Context) bool {
+	check, ok := ctx.Value(availabilityKey{}).(func() bool)
+	return !ok || check()
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, message string) {
+		if status >= 500 && message != "The admin dashboard is disabled." && message != "This feature is disabled." && h.Report != nil {
+			h.Report(message)
+		}
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
 	}
@@ -83,8 +117,18 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusForbidden, "Only system admins can access the admin dashboard.")
 		return
 	}
+	if !Enabled(h.API) {
+		fail(http.StatusServiceUnavailable, "The admin dashboard is disabled.")
+		return
+	}
 	if r.URL.Path == "/admin/capabilities" && r.Method == http.MethodGet {
-		_ = json.NewEncoder(w).Encode(map[string]any{"version": Version, "actions": h.Actions})
+		actions := []string{}
+		for _, action := range h.Actions {
+			if h.Available == nil || h.Available(action) {
+				actions = append(actions, action)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"version": Version, "actions": actions})
 		return
 	}
 	if r.URL.Path == "/admin/options" && r.Method == http.MethodGet {
@@ -117,6 +161,10 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/admin/preview" {
+		if h.Available != nil && !h.Available(request.Input.Action) {
+			fail(http.StatusServiceUnavailable, "This feature is disabled.")
+			return
+		}
 		preview, err := h.Build(r.Context(), userID, request.Input)
 		if err != nil {
 			fail(err.StatusCode, err.DetailedError)
@@ -151,6 +199,10 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusConflict, "This preview expired or belongs to another user. Generate a new preview.")
 		return
 	}
+	if h.Available != nil && !h.Available(saved.Input.Action) {
+		fail(http.StatusServiceUnavailable, "This feature is disabled.")
+		return
+	}
 	if h.Lock != nil {
 		unlock, err := h.Lock(r.Context(), saved.Input)
 		if err != nil {
@@ -174,12 +226,50 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "Enter a temporary password before creating the account.")
 		return
 	}
+	if !Enabled(h.API) || (h.Available != nil && !h.Available(saved.Input.Action)) {
+		fail(http.StatusServiceUnavailable, "This feature is disabled.")
+		return
+	}
+	if !h.API.HasPermissionTo(userID, model.PermissionManageSystem) {
+		fail(http.StatusForbidden, "Only system admins can access the admin dashboard.")
+		return
+	}
+	if time.Now().UnixMilli() >= saved.ExpiresAt {
+		fail(http.StatusConflict, "This preview expired or belongs to another user. Generate a new preview.")
+		return
+	}
 	consumed, consumeErr := h.API.KVSetWithOptions(key, nil, model.PluginKVSetOptions{Atomic: true, OldValue: data})
-	if consumeErr != nil || !consumed {
+	if consumeErr != nil {
+		fail(http.StatusInternalServerError, "Could not consume the preview. Nothing was changed.")
+		return
+	}
+	if !consumed {
 		fail(http.StatusConflict, "This preview was already used. Generate a new preview before retrying.")
 		return
 	}
-	result := h.Apply(r.Context(), userID, saved.Input, request.Password, preview)
+	ctx := context.WithValue(r.Context(), availabilityKey{}, func() bool {
+		return Enabled(h.API) && h.API.HasPermissionTo(userID, model.PermissionManageSystem) &&
+			(h.Available == nil || h.Available(saved.Input.Action))
+	})
+	result := h.Apply(ctx, userID, saved.Input, request.Password, preview)
+	if h.Audit != nil {
+		details, err := json.Marshal(struct {
+			Actor   string         `json:"actor"`
+			Action  string         `json:"action"`
+			Team    string         `json:"team_id,omitempty"`
+			Changes []Change       `json:"changes"`
+			Result  map[string]any `json:"result"`
+		}{userID, saved.Input.Action, saved.Input.TeamID, preview.Changes, result})
+		if err != nil {
+			if h.Report != nil {
+				h.Report("Could not encode dashboard audit")
+			}
+		} else if len(details) > 12000 {
+			h.Audit(fmt.Sprintf("Dashboard action %s by %s: %d reviewed changes; result: %v", saved.Input.Action, userID, len(preview.Changes), result))
+		} else {
+			h.Audit("Dashboard action:\n```json\n" + string(details) + "\n```")
+		}
+	}
 	h.API.LogInfo("Admin dashboard action applied", "action", saved.Input.Action, "requester_id", userID, "team_id", saved.Input.TeamID, "result", result)
 	_ = json.NewEncoder(w).Encode(result)
 }

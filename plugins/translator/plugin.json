@@ -21,6 +21,11 @@
         "footer": "",
         "settings": null,
         "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "TranslatorBot_ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for translation error reports."},
+            {"key": "TranslatorBot_AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel receiving successful translation audit messages."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            ]},
             {
                 "key": "translator",
                 "title": "Translator Module",
@@ -66,18 +71,6 @@
                         "display_name": "Translator: Dictionary",
                         "type": "longtext",
                         "help_text": "Required Swedish-English dictionary appended to the system prompt. Paste the contents of the dictionary post here and save. Translation requests fail if this is empty."
-                    },
-                    {
-                        "key": "TranslatorBot_ErrorChannelID",
-                        "display_name": "Translator: Error channel",
-                        "type": "custom",
-                        "help_text": "Optional channel for translation error reports."
-                    },
-                    {
-                        "key": "TranslatorBot_AuditChannelID",
-                        "display_name": "Translator: Audit channel",
-                        "type": "custom",
-                        "help_text": "Optional channel receiving successful translation audit messages."
                     }
                 ]
             },

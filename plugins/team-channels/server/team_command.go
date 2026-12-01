@@ -66,6 +66,7 @@ func (p *Plugin) joinTeamCommand(args *model.CommandArgs, teamName string) (*mod
 	if _, err := p.API.CreateTeamMember(team.Id, args.UserId); err != nil {
 		return nil, err
 	}
+	p.audit(fmt.Sprintf("User `%s` joined team `%s`.", args.UserId, team.Id))
 	return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: fmt.Sprintf("Joined %s (`%s`).", team.DisplayName, team.Name)}, nil
 }
 
@@ -94,6 +95,7 @@ func (p *Plugin) leaveTeamCommand(args *model.CommandArgs, teamName string) (*mo
 	if err := p.API.DeleteTeamMember(team.Id, args.UserId, args.UserId); err != nil {
 		return nil, err
 	}
+	p.audit(fmt.Sprintf("User `%s` left team `%s`.", args.UserId, team.Id))
 	return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: fmt.Sprintf("Left %s (`%s`).", team.DisplayName, team.Name)}, nil
 }
 

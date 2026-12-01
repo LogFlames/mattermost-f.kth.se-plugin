@@ -39,7 +39,10 @@ func (p *Plugin) MassAdd_ExecuteCommand(c *plugin.Context, args *model.CommandAr
 			Message:   "You do not have permission to add users to this channel.",
 			Type:      model.PostTypeEphemeral,
 		}
-		_ = p.API.SendEphemeralPost(args.UserId, post)
+		if p.API.SendEphemeralPost(args.UserId, post) == nil {
+			p.reportError("Could not send mass add result", "user_id", args.UserId, "channel_id", args.ChannelId)
+			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: post.Message}, nil
+		}
 		p.debug(fmt.Sprintf("User %s tried to use /mass_add in channel %s, but is lacking permission.", args.UserId, args.ChannelId))
 		return &model.CommandResponse{}, nil
 	}
@@ -50,20 +53,44 @@ func (p *Plugin) MassAdd_ExecuteCommand(c *plugin.Context, args *model.CommandAr
 	}
 
 	p.debug(fmt.Sprintf("User %s used /mass_add. Adding %d users to channel %s", args.UserId, len(users), args.ChannelId))
+	added, failed, skipped := 0, 0, 0
+	stopped := false
 	for _, user := range users {
+		if config := p.getConfiguration(); !config.Enabled || !config.MassAddEnabled {
+			stopped = true
+			break
+		}
 		if user.Id == args.UserId {
+			skipped++
 			continue // skip the command issuer
 		}
-		p.API.AddUserToChannel(args.ChannelId, user.Id, args.UserId)
+		member, addErr := p.API.AddUserToChannel(args.ChannelId, user.Id, args.UserId)
+		if addErr != nil {
+			failed++
+			p.reportError("Mass add could not add a user", "user_id", user.Id, "channel_id", args.ChannelId, "error", addErr.Error())
+		} else if member == nil {
+			failed++
+			p.reportError("Mass add returned no membership", "user_id", user.Id, "channel_id", args.ChannelId)
+		} else {
+			added++
+		}
 	}
 
+	message := fmt.Sprintf("Mass add: %d additions, %d failures, %d skipped.", added, failed, skipped)
+	if stopped {
+		message += " Stopped because the feature was disabled."
+	}
+	p.audit(fmt.Sprintf("User `%s` ran mass add in team `%s`, channel `%s`. %s", args.UserId, args.TeamId, args.ChannelId, message))
 	post := &model.Post{
 		UserId:    p.pluginBot.UserId,
 		ChannelId: args.ChannelId,
-		Message:   "All users of team added to channel.",
+		Message:   message,
 		Type:      model.PostTypeEphemeral,
 	}
-	_ = p.API.SendEphemeralPost(args.UserId, post)
+	if p.API.SendEphemeralPost(args.UserId, post) == nil {
+		p.reportError("Could not send mass add result", "user_id", args.UserId, "channel_id", args.ChannelId)
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: message}, nil
+	}
 
 	return &model.CommandResponse{}, nil
 }

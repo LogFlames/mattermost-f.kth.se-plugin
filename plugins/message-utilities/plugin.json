@@ -21,6 +21,11 @@
         "footer": "",
         "settings": null,
         "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for moderation audits."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            ]},
             {
                 "key": "debugging",
                 "title": "Debugging",
@@ -29,6 +34,7 @@
                         "key": "DebugLogging",
                         "display_name": "Global: Log Debug Messages to Admin team",
                         "type": "bool",
+                        "default": false,
                         "help_text": "Log all debug messages to the Admin team."
                     },
                     {
@@ -50,6 +56,7 @@
                         "key": "ConvertToTextEmojies",
                         "display_name": "Global: Prevent Text to Emoji Conversion",
                         "type": "bool",
+                        "default": false,
                         "help_text": "Insert a zero-width space between : and )Dp( to create normal emojies."
                     }
                 ]
@@ -65,6 +72,7 @@
                         "key": "JoinLeaveFree_OnOffBool",
                         "display_name": "Join/Leave-free: Module enabled?",
                         "type": "bool",
+                        "default": false,
                         "help_text": "This module is active in channels where @join-leave-free-bot is a member."
                     },
                     {
@@ -86,6 +94,7 @@
                         "key": "ModeratorBot_OnOffBool",
                         "display_name": "Moderator: Module enabled?",
                         "type": "bool",
+                        "default": false,
                         "help_text": "This module complains at posts that are not in the correct format (uses @moderator-bot as a front man)."
                     },
                     {
@@ -107,6 +116,7 @@
                         "key": "Reactions_OnOffBool",
                         "display_name": "Reactions: Module enabled?",
                         "type": "bool",
+                        "default": false,
                         "help_text": "When enabled, typing @reactions in a thread reply will be expanded to mention all users who reacted to the root post."
                     }
                 ]

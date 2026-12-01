@@ -6,12 +6,20 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 type configuration struct {
+	Enabled                      bool
+	ErrorChannelID               string
+	AuditChannelID               string
+	TeamCommandsEnabled          bool
+	MassAddEnabled               bool
+	CategoriesEnabled            bool
+	TeamLeaveCleanupEnabled      bool
 	DebugLogging                 bool
 	LoggingChannelID             string
 	TeamJoinCategories_OnOffBool bool
@@ -31,6 +39,7 @@ type Plugin struct {
 	configuration     *configuration
 	pluginBot         model.Bot
 	workers           *worker.Group
+	reporter          reporting.Reporter
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -52,7 +61,7 @@ func (p *Plugin) setConfiguration(config *configuration) {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
-	config := &configuration{TeamJoinCategories_OnOffBool: true}
+	config := &configuration{}
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
 		return fmt.Errorf("load team and channels configuration: %w", err)
 	}
@@ -83,7 +92,23 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	if len(fields) == 0 {
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "Missing command."}, nil
 	}
-	switch strings.TrimPrefix(fields[0], "/") {
+	config := p.getConfiguration()
+	command := strings.TrimPrefix(fields[0], "/")
+	enabled := config.Enabled
+	switch command {
+	case "mass_add":
+		enabled = enabled && config.MassAddEnabled
+	case "force_sync_categories":
+		enabled = enabled && config.CategoriesEnabled
+	case "default_channel":
+		enabled = enabled && config.DefaultChannels_OnOffBool
+	case "team", "member":
+		enabled = enabled && config.TeamCommandsEnabled
+	}
+	if !enabled {
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This team and channels feature is disabled."}, nil
+	}
+	switch command {
 	case "mass_add":
 		return p.MassAdd_ExecuteCommand(c, args)
 	case "force_sync_categories":
@@ -100,7 +125,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 }
 
 func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if member != nil {
+	if config := p.getConfiguration(); member != nil && config.Enabled && config.CategoriesEnabled {
 		p.queueLeftChannelCategory(member)
 	}
 }

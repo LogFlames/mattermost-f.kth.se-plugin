@@ -7,11 +7,15 @@ import (
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 type configuration struct {
+	Enabled                 bool
+	ErrorChannelID          string
+	AuditChannelID          string
 	ConvertToTextEmojies    bool
 	DebugLogging            bool
 	LoggingChannelID        string
@@ -32,6 +36,7 @@ type Plugin struct {
 	joinLeaveFreeSelector       string
 	pluginBot                   model.Bot
 	emoji_regexes               []*regexp.Regexp
+	reporter                    reporting.Reporter
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -51,7 +56,7 @@ func (p *Plugin) OnConfigurationChange() error {
 		return fmt.Errorf("load message utilities configuration: %w", err)
 	}
 	config.ModeratorBot_Channels = slices.Clone(config.ModeratorBot_Channels)
-	if config.JoinLeaveFree_OnOffBool {
+	if config.Enabled && config.JoinLeaveFree_OnOffBool {
 		if err := p.JoinLeaveFree_SetupChannelIds(config); err != nil {
 			return err
 		}
@@ -72,7 +77,7 @@ func (p *Plugin) OnActivate() error {
 	defer p.configurationUpdateLock.Unlock()
 	p.emoji_regexes = p.compileEmojiRegexes()
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f-message-utilities", DisplayName: "Message utilities",
+		Username: "f.kth.se-messages-bot", DisplayName: "Message utilities",
 		Description: "Moderates messages and reports message utility diagnostics.",
 	})
 	if err != nil {
@@ -86,7 +91,7 @@ func (p *Plugin) OnActivate() error {
 	if err != nil {
 		return err
 	}
-	if config := p.getConfiguration(); config.JoinLeaveFree_OnOffBool {
+	if config := p.getConfiguration(); config.Enabled && config.JoinLeaveFree_OnOffBool {
 		return p.JoinLeaveFree_SetupChannelIds(config)
 	}
 	return nil
@@ -94,7 +99,10 @@ func (p *Plugin) OnActivate() error {
 
 func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {
 	config := p.getConfiguration()
-	if post.ChannelId == config.LoggingChannelID {
+	if !config.Enabled {
+		return post, ""
+	}
+	if post.ChannelId == config.LoggingChannelID || post.ChannelId == config.ErrorChannelID || post.ChannelId == config.AuditChannelID {
 		return post, ""
 	}
 	if config.ConvertToTextEmojies {
@@ -126,19 +134,19 @@ func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, _ *model.Post) (*
 }
 
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
-	if config := p.getConfiguration(); config.ModeratorBot_OnOffBool {
+	if config := p.getConfiguration(); config.Enabled && config.ModeratorBot_OnOffBool {
 		p.Moderator_MessageHasBeenPosted(post, config)
 	}
 }
 
 func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if member != nil {
+	if config := p.getConfiguration(); member != nil && config.Enabled && config.JoinLeaveFree_OnOffBool {
 		p.JoinLeaveFree_UserJoinedChannel(member)
 	}
 }
 
 func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if member != nil {
+	if config := p.getConfiguration(); member != nil && config.Enabled && config.JoinLeaveFree_OnOffBool {
 		p.JoinLeaveFree_UserLeftChannel(member)
 	}
 }
