@@ -1,0 +1,13 @@
+const path = require('path');
+
+const base = require('./webpack.config');
+
+// Copy to webapp/webpack.<name>.config.js and replace "starter" with the plugin directory name.
+module.exports = {
+    ...base,
+    entry: ['../plugins/starter/webapp/src/index.js'],
+    output: {
+        ...base.output,
+        path: path.resolve(__dirname, '../plugins/starter/dist/webapp/dist'),
+    },
+};

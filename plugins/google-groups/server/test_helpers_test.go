@@ -105,7 +105,7 @@ func newDefaultChannelTestPlugin(t *testing.T) (*Plugin, *defaultChannelTestAPI)
 	t.Helper()
 	api := &defaultChannelTestAPI{
 		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}, adminTeam: "team", channels: map[string]model.Channel{}},
-		settings: map[string]any{"enabled": true, "groupmanagementenabled": true, "channelsyncenabled": true, "usergroupsyncenabled": true},
+		settings:        map[string]any{"enabled": true, "groupmanagementenabled": true, "channelsyncenabled": true, "usergroupsyncenabled": true},
 	}
 	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}}
 	p.SetAPI(api)

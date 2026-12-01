@@ -49,10 +49,13 @@ type configuration struct {
 	GoogleGroupsSyncAlternateDomain          string
 	GoogleGroupsSyncAdminUsers               []string
 	GoogleGroupsUsergroupSyncs               []googleUsergroupSync
+	GoogleGroupsAliases                      []googleGroupAlias
 	GoogleGroupsUsergroupSyncReportOnly      bool
 	GoogleGroupsUsergroupSyncReportChannelID string
 	GoogleGroupsSyncMode                     string
 	GoogleGroupsSyncDelaySeconds             int
+	GoogleGroupsSyncAddedDMText              string
+	GoogleGroupsTeamSyncAddedDMText          string
 	GoogleGroupChannelTeamAdminThreshold     int
 	GoogleGroupChannelSystemAdminThreshold   int
 }
@@ -60,6 +63,7 @@ type configuration struct {
 func (c *configuration) Clone() *configuration {
 	clone := *c
 	clone.GoogleGroupsSyncAdminUsers = slices.Clone(c.GoogleGroupsSyncAdminUsers)
+	clone.GoogleGroupsAliases = slices.Clone(c.GoogleGroupsAliases)
 	clone.GoogleGroupsUsergroupSyncs = slices.Clone(c.GoogleGroupsUsergroupSyncs)
 	for i := range clone.GoogleGroupsUsergroupSyncs {
 		clone.GoogleGroupsUsergroupSyncs[i].ExcludedUsers = slices.Clone(c.GoogleGroupsUsergroupSyncs[i].ExcludedUsers)
@@ -156,6 +160,9 @@ func (p *Plugin) OnConfigurationChange() error {
 		config.GoogleGroupChannelSystemAdminThreshold < config.GoogleGroupChannelTeamAdminThreshold {
 		return fmt.Errorf("Google Groups Sync thresholds must be non-negative and the system admin threshold must not be less than the team admin threshold")
 	}
+	if err := validateGoogleGroupAliases(config.GoogleGroupsAliases); err != nil {
+		return fmt.Errorf("invalid Google group alias configuration: %w", err)
+	}
 	if err := validateGoogleUsergroupSyncs(config.GoogleGroupsUsergroupSyncs); err != nil {
 		return fmt.Errorf("invalid Google usergroup sync configuration: %w", err)
 	}
@@ -168,6 +175,14 @@ func (p *Plugin) OnConfigurationChange() error {
 	if config.GoogleGroupsSyncDelaySeconds <= 0 ||
 		int64(config.GoogleGroupsSyncDelaySeconds) > math.MaxInt64/int64(time.Second) {
 		return fmt.Errorf("Google Groups Sync delay must be a positive number of seconds")
+	}
+	if text := strings.TrimSpace(config.GoogleGroupsSyncAddedDMText); text != "" &&
+		(!strings.Contains(text, "{{channel}}") || !strings.Contains(text, "{{creator}}")) {
+		return fmt.Errorf("Google Groups sync added DM text must contain {{channel}} and {{creator}}")
+	}
+	if text := strings.TrimSpace(config.GoogleGroupsTeamSyncAddedDMText); text != "" &&
+		(!strings.Contains(text, "{{team}}") || !strings.Contains(text, "{{creator}}")) {
+		return fmt.Errorf("Google Groups team sync added DM text must contain {{team}} and {{creator}}")
 	}
 	if !validAuditLevel(config.AuditLevel) {
 		return fmt.Errorf("Google Groups audit level must be large, syncs, users, or all")
@@ -184,7 +199,7 @@ func (p *Plugin) OnConfigurationChange() error {
 
 func (p *Plugin) OnActivate() error {
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f.kth.se-groups-bot", DisplayName: "Google Groups",
+		Username: "f.kth.se-groups-bot", DisplayName: "Google Groups Plugin",
 		Description: "Reports and manages Google Groups synchronization.",
 	})
 	if err != nil {

@@ -38,6 +38,7 @@ type googleDirectoryGroup struct {
 	ResourceName       string `json:"resourceName,omitempty"`
 	Email              string `json:"email"`
 	Name               string `json:"name"`
+	Description        string `json:"description,omitempty"`
 	DirectMembersCount string `json:"directMembersCount"`
 }
 
@@ -955,7 +956,7 @@ func (p *Plugin) applyGoogleGroupSyncNow(plan googleGroupConfirmation, actingEma
 			failures = append(failures, fmt.Sprintf("%s expired before it could be synced", item.job.GroupEmail))
 			continue
 		}
-		added, syncErr := p.syncGoogleGroupMembers(item.snapshot, item.job)
+		added, syncErr := p.syncGoogleGroupMembers(item.snapshot, item.job, true)
 		total += added
 		if syncErr != nil {
 			p.reportError("Manual Google Group sync failed", "group", item.job.GroupEmail, "channel_id", channel.Id, "error", syncErr.Error())
@@ -1167,6 +1168,69 @@ func (p *Plugin) normalizeGoogleGroupEmail(value string) (string, error) {
 	if err != nil || parsed.Address != value || !strings.Contains(value, "@") || strings.ContainsAny(value, " \t\r\n") {
 		return "", fmt.Errorf("specify a valid Google Group e-mail address or name")
 	}
+	return p.resolveGoogleGroupAlias(strings.ToLower(value)), nil
+}
+
+// resolveGoogleGroupAlias replaces a group address with its configured alias target, even if the group exists.
+func (p *Plugin) resolveGoogleGroupAlias(email string) string {
+	for _, alias := range p.getConfiguration().GoogleGroupsAliases {
+		source, err := p.googleAliasEmail(alias.Alias)
+		if err != nil || source != email {
+			continue
+		}
+		if target, err := p.googleAliasEmail(alias.Group); err == nil {
+			return target
+		}
+	}
+	return email
+}
+
+type googleGroupAlias struct {
+	Alias string `json:"alias"`
+	Group string `json:"group"`
+}
+
+func validateGoogleGroupAliases(aliases []googleGroupAlias) error {
+	p := &Plugin{}
+	seen := make(map[string]bool)
+	for i, alias := range aliases {
+		// Names are validated without the domain so they can be checked before the plugin is configured.
+		for _, value := range []string{alias.Alias, alias.Group} {
+			value = strings.TrimSpace(value)
+			if value == "" || strings.ContainsAny(value, " \t\r\n<>") {
+				return fmt.Errorf("entry %d: specify an alias and a group", i+1)
+			}
+			if strings.Contains(value, "@") {
+				if _, err := p.googleAliasEmail(value); err != nil {
+					return fmt.Errorf("entry %d: %w", i+1, err)
+				}
+			}
+		}
+		key := strings.ToLower(strings.TrimSpace(alias.Alias))
+		if seen[key] {
+			return fmt.Errorf("entry %d: duplicate alias %s", i+1, alias.Alias)
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+func (p *Plugin) googleAliasEmail(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.ContainsAny(value, " \t\r\n<>") {
+		return "", fmt.Errorf("specify a group name or address")
+	}
+	if !strings.Contains(value, "@") {
+		domain := strings.TrimSpace(p.getConfiguration().GoogleGroupsSyncDomain)
+		if domain == "" {
+			return "", fmt.Errorf("configure the organization domain to use a group name without a domain")
+		}
+		value += "@" + domain
+	}
+	parsed, err := mail.ParseAddress(value)
+	if err != nil || parsed.Address != value {
+		return "", fmt.Errorf("specify a valid group name or address")
+	}
 	return strings.ToLower(value), nil
 }
 
@@ -1335,6 +1399,7 @@ func (p *Plugin) googleCloudIdentityGroupSnapshot(groupEmail, actingEmail string
 	var identityGroup struct {
 		Name     string `json:"name"`
 		Display  string `json:"displayName"`
+		Desc     string `json:"description"`
 		GroupKey struct {
 			ID string `json:"id"`
 		} `json:"groupKey"`
@@ -1351,6 +1416,7 @@ func (p *Plugin) googleCloudIdentityGroupSnapshot(groupEmail, actingEmail string
 		ResourceName: identityGroup.Name,
 		Email:        strings.ToLower(identityGroup.GroupKey.ID),
 		Name:         identityGroup.Display,
+		Description:  identityGroup.Desc,
 	}
 
 	members := make([]googleDirectoryGroupMember, 0)
@@ -1534,6 +1600,9 @@ func formatGoogleGroupConfirmationIntroduction(snapshot *googleDirectoryGroupSna
 	introduction := "> **Google Group details**"
 	if name := googleGroupName(snapshot.Group); !strings.EqualFold(name, snapshot.Group.Email) {
 		introduction += "\n>\n> **Group:** `" + strings.ReplaceAll(name, "`", "'") + "`"
+	}
+	if description := strings.TrimSpace(snapshot.Group.Description); description != "" {
+		introduction += "\n>\n> **Description:** " + strings.Join(strings.Fields(strings.ReplaceAll(description, "`", "'")), " ")
 	}
 	introduction += fmt.Sprintf(
 		"\n>\n> **Address:** `%s`\n>\n> **Members:** %d\n>\n> **First five alphabetically:**\n> %s",
@@ -1817,7 +1886,7 @@ func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (str
 			return "", fmt.Errorf("%s", message)
 		}
 		if plan.Action == "channel_add" {
-			added, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: plan.TeamID, ChannelID: channel.Id})
+			added, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: plan.TeamID, ChannelID: channel.Id}, false)
 			if err != nil {
 				return fmt.Sprintf("Added %d channel members, but some could not be added: %v", added, err), nil
 			}
@@ -2120,9 +2189,9 @@ func (p *Plugin) applyGoogleGroupSyncAdd(plan googleGroupConfirmation, snapshot 
 	for index := range newSyncs {
 		target := &newSyncs[index]
 		if target.job.ChannelID == "" {
-			teamAdded, err = p.syncGoogleGroupTeamMembersUntil(snapshot, target.job.TeamID, target.job.DeadlineAt)
+			teamAdded, err = p.syncGoogleGroupTeamMembersUntil(snapshot, target.job, false)
 		} else {
-			channelAdded, err = p.syncGoogleGroupMembers(snapshot, target.job)
+			channelAdded, err = p.syncGoogleGroupMembers(snapshot, target.job, false)
 		}
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s sync: %v", syncTargetLabel(target.job), err))
@@ -2187,7 +2256,7 @@ func (p *Plugin) requireGoogleSyncChannelMember(channelID, userID string) error 
 	return nil
 }
 
-func (p *Plugin) syncGoogleGroupMembers(snapshot *googleDirectoryGroupSnapshot, job googleGroupSync) (int, error) {
+func (p *Plugin) syncGoogleGroupMembers(snapshot *googleDirectoryGroupSnapshot, job googleGroupSync, notify bool) (int, error) {
 	added := 0
 	var firstErr error
 	for _, member := range snapshot.Members {
@@ -2245,22 +2314,27 @@ func (p *Plugin) syncGoogleGroupMembers(snapshot *googleDirectoryGroupSnapshot, 
 			continue
 		}
 		added++
+		if notify {
+			if err := p.notifyGoogleGroupSyncAddition(job, user.Id); err != nil {
+				p.reportError("Could not send Google Group sync addition notification", "user_id", user.Id, "channel_id", job.ChannelID, "error", err.Error())
+			}
+		}
 	}
 	return added, firstErr
 }
 
 func (p *Plugin) syncGoogleGroupTeamMembers(snapshot *googleDirectoryGroupSnapshot, teamID string) (int, error) {
-	return p.syncGoogleGroupTeamMembersUntil(snapshot, teamID, 0)
+	return p.syncGoogleGroupTeamMembersUntil(snapshot, googleGroupSync{TeamID: teamID}, false)
 }
 
-func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *googleDirectoryGroupSnapshot, teamID string, deadline int64) (int, error) {
+func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *googleDirectoryGroupSnapshot, job googleGroupSync, notify bool) (int, error) {
 	added := 0
 	var firstErr error
 	for _, member := range snapshot.Members {
 		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
 			return added, firstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
-		if deadline != 0 && time.Now().UnixMilli() >= deadline {
+		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
 			return added, firstError(firstErr, fmt.Errorf("Google Group sync expired"))
 		}
 		if member.Email == "" || !strings.EqualFold(member.Type, "USER") || p.isGoogleFallbackEmail(member.Email) {
@@ -2276,7 +2350,7 @@ func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *googleDirectoryGroupS
 		if user == nil || user.DeleteAt != 0 || user.IsBot {
 			continue
 		}
-		teamMember, appErr := p.API.GetTeamMember(teamID, user.Id)
+		teamMember, appErr := p.API.GetTeamMember(job.TeamID, user.Id)
 		if appErr == nil && teamMember != nil && teamMember.DeleteAt == 0 {
 			continue
 		}
@@ -2284,14 +2358,14 @@ func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *googleDirectoryGroupS
 			firstErr = firstError(firstErr, fmt.Errorf("check team membership for %q: %s", member.Email, appErr.Error()))
 			continue
 		}
-		if deadline != 0 && time.Now().UnixMilli() >= deadline {
+		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
 			return added, firstError(firstErr, fmt.Errorf("Google Group sync expired"))
 		}
 		if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
 			return added, firstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
-		if _, appErr := p.API.CreateTeamMember(teamID, user.Id); appErr != nil {
-			memberNow, checkErr := p.API.GetTeamMember(teamID, user.Id)
+		if _, appErr := p.API.CreateTeamMember(job.TeamID, user.Id); appErr != nil {
+			memberNow, checkErr := p.API.GetTeamMember(job.TeamID, user.Id)
 			if checkErr == nil && memberNow != nil && memberNow.DeleteAt == 0 {
 				continue
 			}
@@ -2299,6 +2373,11 @@ func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *googleDirectoryGroupS
 			continue
 		}
 		added++
+		if notify {
+			if err := p.notifyGoogleGroupSyncAddition(job, user.Id); err != nil {
+				p.reportError("Could not send Google Group team sync addition notification", "user_id", user.Id, "team_id", job.TeamID, "error", err.Error())
+			}
+		}
 	}
 	return added, firstErr
 }
@@ -2663,7 +2742,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 			continue
 		}
 		if job.ChannelID == "" {
-			added, syncErr := p.syncGoogleGroupTeamMembersUntil(snapshot, job.TeamID, job.DeadlineAt)
+			added, syncErr := p.syncGoogleGroupTeamMembersUntil(snapshot, job, true)
 			if syncErr != nil {
 				p.reportError("Scheduled Google Group team sync completed with errors", "group", job.GroupEmail, "team_id", job.TeamID, "added", added, "error", syncErr.Error())
 				if added > 0 {
@@ -2675,7 +2754,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 				p.auditAt(auditAll, fmt.Sprintf("Scheduled Google Group sync added %d members: group `%s`, team `%s`.", added, job.GroupEmail, job.TeamID))
 			}
 		} else {
-			added, syncErr := p.syncGoogleGroupMembers(snapshot, job)
+			added, syncErr := p.syncGoogleGroupMembers(snapshot, job, true)
 			if syncErr != nil {
 				p.reportError("Scheduled Google Group sync completed with errors", "group", job.GroupEmail, "channel_id", job.ChannelID, "added", added, "error", syncErr.Error())
 				if added > 0 {

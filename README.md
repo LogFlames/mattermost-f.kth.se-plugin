@@ -10,6 +10,9 @@ Independent customizations for Mattermost 11.11 or later:
 - [Teams and channels](plugins/team-channels/README.md)
 - [Admin dashboard](plugins/admin-dashboard/README.md)
 
+To start a new plugin, copy the [starter template](templates/starter-plugin/README.md).
+It is not built, deployed, or checked by CI.
+
 Install only the plugins you need. Identity requires teams and channels for
 international default-channel muting and category placement; other identity
 features work independently. The admin dashboard uses the corresponding
@@ -253,6 +256,18 @@ target channel (channel sync) or an active channel in the team (team sync).
   also run immediately when started, then on the configured schedule.
   Both channel and team syncs stop at the deadline and never remove members
   automatically.
+
+After the initial channel sync, each user added by a scheduled or manual sync
+receives a bot DM identifying the Google Group and naming the sync creator. This includes
+first-time additions as well as users added back after leaving; the plugin does
+not track departures. Team syncs similarly notify users added by later scheduled
+syncs. Configure the separate messages under **Teams and channels**: channel
+messages require `{{channel}}` and `{{creator}}`, and team messages require
+`{{team}}` and `{{creator}}`. The optional `{{group}}` placeholder gives the
+Google Group address; if omitted, the address is appended. An empty message
+uses the default. Initial syncs and one-off additions do not send these DMs.
+Notification failures are reported as operational errors; membership remains
+in place and the DM is not retried.
 
 Channel sync includes users with direct or indirect (nested-group) memberships;
 only user members are added, never groups. Manual syncs use the requesting

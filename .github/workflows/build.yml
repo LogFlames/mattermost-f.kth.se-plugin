@@ -4,11 +4,9 @@ on:
   push:
     branches:
       - master
-      - separate-plugins
   pull_request:
     branches:
       - master
-      - separate-plugins
 
 jobs:
   build:

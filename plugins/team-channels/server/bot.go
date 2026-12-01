@@ -20,7 +20,7 @@ func (p *Plugin) EnsureBot() error {
 
 	desired := model.Bot{
 		Username:    "f.kth.se-channels-bot",
-		DisplayName: "Team and channels",
+		DisplayName: "f.kth.se-plugin",
 		Description: "Maintains team and channel membership and sidebar categories.",
 		OwnerId:     p.API.GetPluginID(),
 	}

@@ -22,6 +22,11 @@ const MessageSettings = createMatrixSetting({
 Supported field types are `string`, `number`, `int`, `boolean`, `bool`, `channels`, `teams`, and `users`.
 Select fields are hydrated for display through Mattermost Redux actions and are emitted as IDs. The generated component calls the Admin Console `onChange(settingID, entries)` callback with the configured field names instead of positional names such as `String1` or `String2`.
 
+Options:
+
+- `sort`: `true` sorts entries by field order, an array of field names sorts by those fields, and a comparator function is used as-is. Entries are sorted on load and when an entry is added, not while editing existing rows.
+- `maxHeight`: maximum height of the matrix before it scrolls vertically (default `70vh`). Any CSS length can be passed per instance.
+
 Use `createValidatedMatrixSetting` with the same options and a `validate(entries)`
 function returning an error string or an empty string. It displays the error and
 only marks valid changes as needing a save.

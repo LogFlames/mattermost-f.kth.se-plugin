@@ -99,6 +99,35 @@ const serializeValue = (field, value) => {
     return value ? getId(value) : null;
 };
 
+const compareValues = (a, b) => {
+    const normalize = (value) => (Array.isArray(value) ? value.join(',') : value);
+    return String(normalize(a) ?? '').localeCompare(String(normalize(b) ?? ''), 'en', {numeric: true, sensitivity: 'base'});
+};
+
+// sort is true (field order), an array of field names, or a comparator.
+const createSorter = (sort, fields) => {
+    if (!sort) {
+        return (entries) => entries;
+    }
+
+    if (typeof sort === 'function') {
+        return (entries) => [...entries].sort(sort);
+    }
+
+    const names = Array.isArray(sort) ? sort : fields.map((field) => field.name);
+    return (entries) => [...entries].sort((a, b) => {
+        for (const name of names) {
+            const result = compareValues(a[name], b[name]);
+            if (result !== 0) {
+                return result;
+            }
+        }
+        return 0;
+    });
+};
+
+const DEFAULT_MAX_HEIGHT = '70vh';
+
 const getInitialRecord = (record, fields) => fields.reduce((result, field) => {
     result[field.name] = getRecordValue(record, field);
     return result;
@@ -303,8 +332,9 @@ const createConnectedEntry = (fields) => connect(
     );
 });
 
-export default function createMatrixSetting({fields, title}) {
+export default function createMatrixSetting({fields, title, sort = false, maxHeight = DEFAULT_MAX_HEIGHT}) {
     const normalizedFields = normalizeFields(fields);
+    const sortEntries = createSorter(sort, normalizedFields);
     const Entry = createConnectedEntry(normalizedFields);
 
     class MatrixSetting extends React.Component {
@@ -316,7 +346,7 @@ export default function createMatrixSetting({fields, title}) {
         };
 
         state = {
-            entries: this.props.value || [],
+            entries: sortEntries(this.props.value || []),
             draft: {},
             showAddEntry: false,
         };
@@ -342,7 +372,7 @@ export default function createMatrixSetting({fields, title}) {
         };
 
         addDraft = () => {
-            this.emit([...this.state.entries, this.state.draft]);
+            this.emit(sortEntries([...this.state.entries, this.state.draft]));
             this.setState({draft: {}, showAddEntry: false});
         };
 
@@ -356,7 +386,7 @@ export default function createMatrixSetting({fields, title}) {
                     <strong>{title}</strong>
                     {this.state.entries.length === 0 && <div style={styles.emptyState}>{'You have no entries for this setting yet.'}</div>}
 
-                    <div style={{overflowX: 'auto'}}>
+                    <div style={{overflow: 'auto', maxHeight, paddingBottom: '16px'}}>
                         <div style={{minWidth: 'max-content'}}>
                             {this.state.entries.map(this.renderEntry)}
                             {this.state.showAddEntry ?

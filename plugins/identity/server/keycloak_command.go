@@ -105,10 +105,14 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 			response.Text = keycloakNewUserUsage
 			return response, nil
 		}
+		international := false
 		switch strings.ToLower(fields[7]) {
 		case "yes":
-			response.Text = "International Keycloak accounts should not be created with this command. International students should create their accounts themselves."
-			return response, nil
+			if !p.getConfiguration().KeycloakAllowInternationalCreation {
+				response.Text = "International Keycloak accounts should not be created with this command. International students should create their accounts themselves."
+				return response, nil
+			}
+			international = true
 		case "no":
 		default:
 			response.Text = keycloakNewUserUsage
@@ -118,7 +122,7 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 			response.Text = err.Error()
 			return response, nil
 		}
-		if err := p.createKeycloakUser(fields[2], fields[3], fields[4], fields[5], fields[6]); err != nil {
+		if err := p.createKeycloakUser(fields[2], fields[3], fields[4], fields[5], fields[6], international); err != nil {
 			p.reportError("Keycloak user creation failed", "email", fields[2], "error", err.Error())
 			if strings.HasSuffix(strings.SplitN(err.Error(), ":", 2)[0], "account conflict") {
 				response.Text = err.Error()
@@ -161,7 +165,7 @@ var keycloakSubcommandDescriptions map[string]string = map[string]string{
 	"ban":                               "Ban a user's Keycloak account, record the reason, and deactivate their Mattermost account.",
 	"unban":                             "Unban a user's Keycloak account and clear the ban reason. This does not reactivate their Mattermost account.",
 	"delete-user":                       "Permanently delete a Keycloak account matched by its mattermostEmail attribute or a Mattermost user's auth data; optionally deactivate the Mattermost user.",
-	"new-user":                          "Create a domestic Keycloak account for a Mattermost username, with a temporary password.",
+	"new-user":                          "Create a Keycloak account for a Mattermost username, with a temporary password. International accounts must be enabled in settings.",
 	"reset-password":                    "Generate a new temporary password for the user's linked Keycloak account. The password must be changed on first login.",
 	"set-login-method":                  "Set Google/OpenID or Keycloak/SAML authentication when both accounts have the same authentication ID, and update Keycloak's Mattermost login permission.",
 	"migrate-to-google":                 "Migrate a Keycloak account to Google, including its username and migration metadata. Login defaults to Google/OpenID for create-kth and bind, and Keycloak/SAML for create-external.",
@@ -1380,9 +1384,13 @@ func validateFysiksektionenEmail(email string) error {
 	return mattermostutil.ValidateFysiksektionenEmail(email)
 }
 
-func (p *Plugin) createKeycloakUser(email, password, firstName, lastName, mattermostUsername string) error {
+func (p *Plugin) createKeycloakUser(email, password, firstName, lastName, mattermostUsername string, international bool) error {
 	if err := validateKeycloakEmail(email); err != nil {
 		return err
+	}
+	isInternational := "No"
+	if international {
+		isInternational = "Yes"
 	}
 	if err := p.checkMattermostUserConflicts(email, mattermostUsername); err != nil {
 		return err
@@ -1403,7 +1411,7 @@ func (p *Plugin) createKeycloakUser(email, password, firstName, lastName, matter
 		Attributes: map[string][]string{
 			"mattermostUsername":      {mattermostUsername},
 			"confirmsIsInternational": {"Yes"},
-			"isActuallyInternational": {"No"}, // international students should create their own accounts
+			"isActuallyInternational": {isInternational},
 			"creationMethod":          {"MattermostPluginCommand"},
 			"accountType":             {"Unknown (created by Mattermost plugin)"},
 			"kthProgram":              {"None"},

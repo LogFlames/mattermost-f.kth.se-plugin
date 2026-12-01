@@ -451,7 +451,7 @@ func TestGoogleGroupSyncOnlyAddsEligibleUsers(t *testing.T) {
 		{Email: "lonely-mattermost-utility-account@fysiksektionen.se", Type: "USER"},
 	}}
 
-	added, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: "team", ChannelID: "channel"})
+	added, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: "team", ChannelID: "channel"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -660,11 +660,12 @@ func TestGoogleGroupTeamSyncStartAndPairedChannelSync(t *testing.T) {
 		teamMembers:    map[string]*model.TeamMember{},
 		channelMembers: map[string]*model.ChannelMember{"requester": {ChannelId: "channel", UserId: "requester"}},
 	}
-	p := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
+	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 	}}
-	p.SetAPI(api)
+	notifications := &syncNotificationTestAPI{googleGroupSyncTestAPI: api}
+	p.SetAPI(notifications)
 	deadline := time.Now().UTC().AddDate(0, 0, 1).Format("2006-01-02")
 	args := &model.CommandArgs{
 		Command: "/google group team sync start group@example.org " + deadline,
@@ -710,6 +711,9 @@ func TestGoogleGroupTeamSyncStartAndPairedChannelSync(t *testing.T) {
 	if len(api.teamAdded) != 1 || !reflect.DeepEqual(api.added, []string{"member"}) {
 		t.Fatalf("initial team sync must precede channel sync: teamAdded=%v channelAdded=%v", api.teamAdded, api.added)
 	}
+	if len(notifications.posts) != 0 {
+		t.Fatal("initial sync sent a DM")
+	}
 	if len(api.kv[googleGroupSyncKey("team", "", "paired@example.org")]) == 0 ||
 		len(api.kv[googleGroupSyncKey("team", "channel", "paired@example.org")]) == 0 {
 		t.Fatal("paired start did not persist both sync targets")
@@ -743,6 +747,24 @@ func TestGoogleGroupTeamSyncStartAndPairedChannelSync(t *testing.T) {
 	if len(api.teamAdded) == 0 || !reflect.DeepEqual(api.added, []string{"member"}) {
 		t.Fatalf("scheduled team invites must precede channel syncs: teamAdded=%v channelAdded=%v", api.teamAdded, api.added)
 	}
+	if len(notifications.posts) != 2 {
+		t.Fatalf("scheduled team and channel syncs should each notify the added user: %+v", notifications.posts)
+	}
+	var teamNotification, channelNotification string
+	for _, post := range notifications.posts {
+		if strings.Contains(post.Message, "[Physics](/physics)") {
+			teamNotification = post.Message
+		}
+		if strings.Contains(post.Message, "[~general](/physics/channels/general)") {
+			channelNotification = post.Message
+		}
+	}
+	if !strings.Contains(teamNotification, "@requester") || !strings.Contains(teamNotification, "@example.org") ||
+		!strings.Contains(teamNotification, "If you leave") ||
+		!strings.Contains(channelNotification, "@requester") || !strings.Contains(channelNotification, "Google Group paired@example.org") ||
+		!strings.Contains(channelNotification, "If you leave") {
+		t.Fatalf("scheduled sync notifications missing details: %+v", notifications.posts)
+	}
 }
 
 func TestGoogleGroupSyncFindsAlternateMattermostAddress(t *testing.T) {
@@ -762,7 +784,7 @@ func TestGoogleGroupSyncFindsAlternateMattermostAddress(t *testing.T) {
 		{Email: "member@example.org", Type: "USER"},
 	}}
 
-	added, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: "team", ChannelID: "channel"})
+	added, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: "team", ChannelID: "channel"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +801,7 @@ func TestGoogleGroupSyncFindsAlternateMattermostAddress(t *testing.T) {
 	}
 	delete(api.users, "member@example.org")
 	p.configuration.GoogleGroupsSyncAlternateDomain = ""
-	added, err = p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: "team", ChannelID: "channel"})
+	added, err = p.syncGoogleGroupMembers(snapshot, googleGroupSync{TeamID: "team", ChannelID: "channel"}, false)
 	if err != nil || added != 0 {
 		t.Fatalf("cleared alternate domain matched a user: added=%d err=%v", added, err)
 	}
@@ -1599,7 +1621,7 @@ func TestGoogleSyncNowPreviewAndConfirmation(t *testing.T) {
 	}
 	api := &googleGroupSyncTestAPI{
 		categoryTestAPI: base,
-		usersByID:       map[string]*model.User{"creator": {Id: "creator", Email: "creator@fysiksektionen.se"}},
+		usersByID:       map[string]*model.User{"creator": {Id: "creator", Username: "creator", Email: "creator@fysiksektionen.se"}},
 		teamAdmins:      map[string]bool{"requester": true},
 		users: map[string]*model.User{
 			"indirect@fysiksektionen.se": {Id: "indirect", Email: "indirect@fysiksektionen.se"},
@@ -1614,7 +1636,8 @@ func TestGoogleSyncNowPreviewAndConfirmation(t *testing.T) {
 		GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncServiceAccountKey: key,
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 	}}
-	p.SetAPI(api)
+	notifications := &syncNotificationTestAPI{googleGroupSyncTestAPI: api}
+	p.SetAPI(notifications)
 	job := googleGroupSync{
 		GroupEmail: "team@fysiksektionen.se", ChannelID: "target", TeamID: "team",
 		CreatedBy: "creator", ActingEmail: "creator@fysiksektionen.se", RequesterEmail: "creator@fysiksektionen.se",
@@ -1722,6 +1745,11 @@ func TestGoogleSyncNowPreviewAndConfirmation(t *testing.T) {
 	}
 	if !reflect.DeepEqual(api.added, []string{"indirect"}) {
 		t.Fatalf("only the indirect user should be added, got %v", api.added)
+	}
+	if len(notifications.posts) != 1 || !strings.Contains(notifications.posts[0].Message, "@creator") ||
+		!strings.Contains(notifications.posts[0].Message, "[~target](/physics/channels/target)") ||
+		!strings.Contains(notifications.posts[0].Message, "Google Group team@fysiksektionen.se") {
+		t.Fatalf("manual channel sync did not notify the added user: %+v", notifications.posts)
 	}
 	if !bytes.Equal(api.kv[recordKey], recordData) || !bytes.Equal(api.kv[otherKey], otherData) {
 		t.Fatal("manual sync changed the stored schedule")
@@ -2927,5 +2955,40 @@ func TestGoogleGroupAddUsesVerifiedUser(t *testing.T) {
 	})
 	if err != nil || addedEmail != "person@fysiksektionen.se" {
 		t.Fatalf("verified user was not added: err=%v email=%q", err, addedEmail)
+	}
+}
+
+func TestGoogleGroupAliasesSupersedeLookup(t *testing.T) {
+	p := &Plugin{configuration: &configuration{GoogleGroupsSyncDomain: "fysiksektionen.se",
+		GoogleGroupsAliases: []googleGroupAlias{{Alias: "FN", Group: "generalsekreterare"}}}}
+	for input, want := range map[string]string{
+		"fn":                   "generalsekreterare@fysiksektionen.se",
+		"fn@fysiksektionen.se": "generalsekreterare@fysiksektionen.se",
+		"other":                "other@fysiksektionen.se",
+		"fn@other.example":     "fn@other.example",
+		"generalsekreterare":   "generalsekreterare@fysiksektionen.se",
+	} {
+		if got, err := p.normalizeGoogleGroupEmail(input); err != nil || got != want {
+			t.Errorf("normalizeGoogleGroupEmail(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	if err := validateGoogleGroupAliases([]googleGroupAlias{{Alias: "a", Group: "b"}, {Alias: "A", Group: "c"}}); err == nil {
+		t.Error("duplicate aliases were accepted")
+	}
+	if err := validateGoogleGroupAliases([]googleGroupAlias{{Alias: "a", Group: ""}}); err == nil {
+		t.Error("empty alias target was accepted")
+	}
+}
+
+func TestGoogleGroupConfirmationShowsDescription(t *testing.T) {
+	snapshot := &googleDirectoryGroupSnapshot{Group: googleDirectoryGroup{Email: "a@b.se", Name: "Group A", Description: "About `A`"}}
+	got := formatGoogleGroupConfirmationIntroduction(snapshot, "", "", nil, 0)
+	name, desc := strings.Index(got, "Group A"), strings.Index(got, "About 'A'")
+	if name < 0 || desc < name {
+		t.Fatalf("description should follow the display name: %s", got)
+	}
+	snapshot.Group.Description = " "
+	if strings.Contains(formatGoogleGroupConfirmationIntroduction(snapshot, "", "", nil, 0), "Description") {
+		t.Fatal("empty description was shown")
 	}
 }

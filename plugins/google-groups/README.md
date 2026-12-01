@@ -11,6 +11,11 @@ domains, administrator and sync options in the System Console. The
 channel. Group management uses Cloud Identity and the caller's delegated
 account; channel sync also reads derived membership through the Directory API.
 
+Group aliases in the System Console supersede the actual lookup: with the
+alias `fn` for `generalsekreterare`, commands naming `fn` use
+`generalsekreterare` even if a group `fn` exists. Group details confirmations
+also show the group description when it is not empty.
+
 The optional audit channel has four cumulative audit levels:
 
 - **Large actions only** records confirmed team or channel operations on a
@@ -35,5 +40,7 @@ disable audit posts entirely; ensure the bot can post to the configured channel.
 
 Do not run this plugin alongside the old monolith: commands and scheduled jobs
 overlap. Fresh installs only; configuration and sync state are not migrated.
+
+For channel leave and re-addition policy options, see [readded.md](readded.md).
 
 See the [Google Groups configuration and operations guide](../../README.md#google-groups).

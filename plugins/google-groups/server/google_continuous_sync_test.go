@@ -82,10 +82,10 @@ func TestGoogleSyncStopsAtDeadline(t *testing.T) {
 	p := &Plugin{configuration: &configuration{Enabled: true, ChannelSyncEnabled: true}}
 	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{{Email: "user@example.org", Type: "USER"}}}
 	deadline := time.Now().Add(-time.Second).UnixMilli()
-	if n, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{DeadlineAt: deadline}); n != 0 || err == nil {
+	if n, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{DeadlineAt: deadline}, false); n != 0 || err == nil {
 		t.Fatalf("expired channel sync: count=%d error=%v", n, err)
 	}
-	if n, err := p.syncGoogleGroupTeamMembersUntil(snapshot, "team", deadline); n != 0 || err == nil {
+	if n, err := p.syncGoogleGroupTeamMembersUntil(snapshot, googleGroupSync{TeamID: "team", DeadlineAt: deadline}, false); n != 0 || err == nil {
 		t.Fatalf("expired team sync: count=%d error=%v", n, err)
 	}
 }

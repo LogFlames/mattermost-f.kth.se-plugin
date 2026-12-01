@@ -1,0 +1,78 @@
+package main
+
+import (
+	"fmt"
+	"sync"
+
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/plugin"
+)
+
+// Setting names must match the keys in plugin.json.
+type configuration struct {
+	Enabled        bool
+	ErrorChannelID string
+	AuditChannelID string
+}
+
+type Plugin struct {
+	plugin.MattermostPlugin
+	configurationLock sync.RWMutex
+	configuration     configuration
+	pluginBot         model.Bot
+	reporter          reporting.Reporter
+}
+
+func (p *Plugin) getConfiguration() configuration {
+	p.configurationLock.RLock()
+	defer p.configurationLock.RUnlock()
+	return p.configuration
+}
+
+func (p *Plugin) OnConfigurationChange() error {
+	var config configuration
+	if err := p.API.LoadPluginConfiguration(&config); err != nil {
+		return fmt.Errorf("load starter configuration: %w", err)
+	}
+	p.configurationLock.Lock()
+	p.configuration = config
+	p.configurationLock.Unlock()
+	return nil
+}
+
+func (p *Plugin) OnActivate() error {
+	account, err := bot.Ensure(p.API, model.Bot{
+		Username: "f.kth.se-starter-bot", DisplayName: "f.kth.se-plugin",
+		Description: "Reports starter plugin errors and audits.",
+	})
+	if err != nil {
+		return err
+	}
+	p.pluginBot = *account
+	return nil
+}
+
+// reportError logs full details and posts only the operation name to the error channel.
+func (p *Plugin) reportError(message string, fields ...any) {
+	p.reporter.Error(p.API, p.pluginBot.UserId, p.getConfiguration().ErrorChannelID, message, fields...)
+}
+
+func (p *Plugin) audit(message string) {
+	if err := reporting.Audit(p.API, p.pluginBot.UserId, p.getConfiguration().AuditChannelID, message); err != nil {
+		p.reportError("Could not write starter audit", "error", err.Error())
+	}
+}
+
+// Example hook. Features must do nothing unless the plugin and the feature are enabled.
+func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
+	if config := p.getConfiguration(); !config.Enabled {
+		return
+	}
+	// Implement the feature here.
+}
+
+func main() {
+	plugin.ClientMain(&Plugin{})
+}

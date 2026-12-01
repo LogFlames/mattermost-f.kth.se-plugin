@@ -19,4 +19,8 @@ For category placement, enable both the teams and channels plugin and its
 category synchronization feature. Disabled dependencies leave onboarding
 retry jobs pending until they become available.
 
+`/keycloak new-user` creates domestic accounts only, unless **Allow
+international account creation** is enabled in the Keycloak settings. The
+admin dashboard always creates domestic accounts.
+
 See the [Keycloak configuration and migration guide](../../README.md#keycloak-integration).

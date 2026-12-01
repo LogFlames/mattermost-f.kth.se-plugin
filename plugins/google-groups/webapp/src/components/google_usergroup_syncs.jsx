@@ -34,6 +34,7 @@ const UsergroupSyncMatrix = createValidatedMatrixSetting({
         {name: 'group_email', type: 'string', placeholder: 'group@fysiksektionen.se'},
         {name: 'excluded_users', type: 'users', placeholder: 'Excluded users'},
     ],
+    sort: ['usergroup'],
     validate,
 });
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -150,7 +151,7 @@ func TestKeycloakSubcommandHelp(t *testing.T) {
 	p, _ := newAdminTestPlugin(t)
 
 	tests := map[string]string{
-		"/keycloak new-user":                          "Create a domestic Keycloak account",
+		"/keycloak new-user":                          "Create a Keycloak account",
 		"/keycloak get":                               "Show a user's Mattermost authentication",
 		"/keycloak reset-password":                    "Generate a new temporary password",
 		"/keycloak delete-user":                       "Permanently delete a Keycloak account",
@@ -1192,5 +1193,43 @@ func TestResolveGoogleOrgUnitKey(t *testing.T) {
 	}
 	if _, err := resolveGoogleOrgUnitKey(units, "kth", "/Teknologer/Teknologer i F-24"); err == nil {
 		t.Fatal("full KTH org unit path was accepted")
+	}
+}
+
+func TestKeycloakNewUserInternational(t *testing.T) {
+	var created []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/realms/mattermost/protocol/openid-connect/token":
+			_, _ = w.Write([]byte(`{"access_token":"test-token"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/mattermost/users":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/mattermost/users":
+			created, _ = io.ReadAll(r.Body)
+			w.WriteHeader(http.StatusCreated)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	oldURL := keycloakURL
+	keycloakURL = server.URL
+	t.Cleanup(func() { keycloakURL = oldURL })
+
+	for _, allowed := range []bool{false, true} {
+		created = nil
+		p, _ := newAdminTestPlugin(t)
+		p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, KeycloakAllowInternationalCreation: allowed, AuditChannelID: "audit", KeycloakClientID: "test", KeycloakClientSecret: "test"})
+		response, appErr := p.keycloakCommand(&model.CommandArgs{UserId: "admin", Command: "/keycloak new-user intl@example.org temp-pass Intl User intluser yes"})
+		if appErr != nil {
+			t.Fatal(appErr)
+		}
+		if allowed != (len(created) > 0) {
+			t.Fatalf("allowed=%t, created=%q, response=%s", allowed, created, response.Text)
+		}
+		if allowed && !strings.Contains(string(created), `"isActuallyInternational":["Yes"]`) {
+			t.Fatalf("international attribute missing: %s", created)
+		}
 	}
 }

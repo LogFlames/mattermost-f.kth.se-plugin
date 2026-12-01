@@ -46,7 +46,7 @@ func (p *Plugin) getConfiguration() configuration {
 
 func (p *Plugin) OnActivate() error {
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f.kth.se-statistics-bot", DisplayName: "Statistics",
+		Username: "f.kth.se-statistics-bot", DisplayName: "f.kth.se-plugin",
 		Description: "Reports statistics plugin errors.",
 	})
 	if err != nil {

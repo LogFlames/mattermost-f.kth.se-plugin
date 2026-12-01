@@ -75,7 +75,7 @@ func (p *Plugin) OnActivate() error {
 	defer p.configurationUpdateLock.Unlock()
 	p.emojiRegexes = p.compileEmojiRegexes()
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f.kth.se-messages-bot", DisplayName: "Message utilities",
+		Username: "f.kth.se-messages-bot", DisplayName: "f.kth.se-plugin",
 		Description: "Moderates messages and reports message utility diagnostics.",
 	})
 	if err != nil {

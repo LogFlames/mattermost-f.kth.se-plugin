@@ -1,0 +1,31 @@
+{
+    "id": "se.fysiksektionen.mattermost.starter",
+    "name": "Fysiksektionen Starter",
+    "description": "Starter plugin template",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {
+        "bundle_path": "webapp/dist/main.js"
+    },
+    "settings_schema": {
+        "header": "Starter plugin settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {"key": "general", "title": "General", "settings": [
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for audit messages."},
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
+            ]}
+        ]
+    }
+}

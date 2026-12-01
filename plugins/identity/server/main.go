@@ -20,6 +20,7 @@ type configuration struct {
 	ErrorChannelID                            string
 	AuditChannelID                            string
 	KeycloakEnabled                           bool
+	KeycloakAllowInternationalCreation        bool
 	MigrationEnabled                          bool
 	InternationalStudents_Users               []string
 	InternationalStudents_EnglishChannels     []string
@@ -91,7 +92,7 @@ func (p *Plugin) OnConfigurationChange() error {
 
 func (p *Plugin) OnActivate() error {
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f.kth.se-identity-bot", DisplayName: "Identity and onboarding",
+		Username: "f.kth.se-identity-bot", DisplayName: "f.kth.se-plugin",
 		Description: "Reports identity and onboarding actions.",
 	})
 	if err != nil {

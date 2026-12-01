@@ -237,7 +237,7 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input das
 		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) {
 			return map[string]any{"completed": 0, "failed": 1, "queued": 0, "message": "Account creation stopped because the dashboard or feature was disabled."}
 		}
-		if err := p.createKeycloakUser(input.Email, password, input.FirstName, input.LastName, input.Username); err != nil {
+		if err := p.createKeycloakUser(input.Email, password, input.FirstName, input.LastName, input.Username, false); err != nil {
 			p.reportError("Dashboard Keycloak account creation failed", "error", err.Error())
 			return map[string]any{"completed": 0, "failed": 1, "queued": 0, "message": "Account creation failed or its outcome is unknown. Generate a new preview to check for an existing account before retrying."}
 		}

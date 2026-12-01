@@ -13,6 +13,7 @@ test('registers Google Groups settings under the Google Groups plugin', async ()
             'AuditChannelID',
             'GoogleGroupsSyncAdminUsers',
             'GoogleGroupsSyncOverview',
+            'GoogleGroupsAliases',
             'GoogleGroupsUsergroupSyncs',
         ]);
     } finally {
