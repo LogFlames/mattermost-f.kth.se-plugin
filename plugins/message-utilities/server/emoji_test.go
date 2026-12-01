@@ -8,7 +8,7 @@ import (
 
 func TestInsertZeroWidthSpacesAngryFace(t *testing.T) {
 	p := &Plugin{}
-	p.emoji_regexes = p.compileEmojiRegexes()
+	p.emojiRegexes = p.compileEmojiRegexes()
 	for _, tc := range []struct {
 		name    string
 		message string
@@ -29,7 +29,7 @@ func TestInsertZeroWidthSpacesAngryFace(t *testing.T) {
 			}
 		})
 	}
-	post, reason := p.InsertZeroWidthSpaces(&model.Post{Message: ">:("}, &configuration{Enabled: true, })
+	post, reason := p.InsertZeroWidthSpaces(&model.Post{Message: ">:("}, &configuration{Enabled: true})
 	if reason != "" || post.Message != ">:(" {
 		t.Fatalf("disabled conversion changed message: %q, reason = %q", post.Message, reason)
 	}

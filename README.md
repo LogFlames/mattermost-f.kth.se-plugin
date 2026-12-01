@@ -27,6 +27,13 @@ Run `npm ci --prefix webapp` once, then `make dist` to build every bundle or
 plugin's `dist/` directory in the Mattermost System Console. Run `make test-ci`
 and `make check-style` for tests, race checks, lint, and type checking.
 
+Each plugin's frontend lives in `plugins/<name>/webapp/src` alongside its
+server. The root `webapp/` workspace provides a single dependency lockfile,
+build and test tooling, and shared admin controls and factories; each plugin
+still builds its own independent webapp bundle. `plugins/package.json` defines
+the frontend package boundary used by the shared lint tooling; dependencies
+are installed only in `webapp/`.
+
 Plugin and feature switches default to off. Enable the plugin and the desired
 features in their System Console settings. The server plugins provide an
 optional error-reporting channel and, where applicable, an audit channel;

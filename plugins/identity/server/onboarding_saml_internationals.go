@@ -25,7 +25,7 @@ func (p *Plugin) internationalOnboardingEnabled() bool {
 	return config.Enabled && config.InternationalStudents_OnOffBool
 }
 
-func (p *Plugin) InternationalStudents_UserCreated(user *model.User) error {
+func (p *Plugin) onboardInternationalStudent(user *model.User) error {
 	if user == nil || !user.IsSAMLUser() {
 		return nil
 	}
@@ -277,7 +277,7 @@ func (p *Plugin) getTeamsFromTeamIDs(teamIDs []string) ([]*model.Team, error) {
 	return teams, nil
 }
 
-func (p *Plugin) InternationalStudents_UserJoinedChannel(channelMember *model.ChannelMember, configuration *configuration) {
+func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.ChannelMember, configuration *configuration) {
 	if channelMember == nil || !slices.Contains(configuration.InternationalStudents_Users, channelMember.UserId) {
 		return
 	}

@@ -28,8 +28,8 @@ func TestMessageFilterOrder(t *testing.T) {
 		ConvertToTextEmojies: true, JoinLeaveFree_OnOffBool: true, Reactions_OnOffBool: true,
 	}}
 	p.SetAPI(api)
-	p.emoji_regexes = p.compileEmojiRegexes()
-	p.join_leave_free_channel_ids = map[string]bool{"channel": true}
+	p.emojiRegexes = p.compileEmojiRegexes()
+	p.joinLeaveFreeChannelIDs = map[string]bool{"channel": true}
 
 	post := &model.Post{ChannelId: "channel", RootId: "root", Type: "system_join_channel", Message: "@reactions :)"}
 	if result, reason := p.MessageWillBePosted(nil, post); result != nil || reason == "" || api.reactionCalls != 0 {
@@ -96,7 +96,7 @@ func TestJoinLeaveMembershipDuringReload(t *testing.T) {
 	p.SetAPI(api)
 	done := make(chan error, 1)
 	go func() {
-		done <- p.JoinLeaveFree_SetupChannelIds(&configuration{Enabled: true, JoinLeaveFree_BotUserId: "selector"})
+		done <- p.setupJoinLeaveFreeChannelIDs(&configuration{Enabled: true, JoinLeaveFree_BotUserId: "selector"})
 	}()
 	<-api.loading
 	hookDone := make(chan struct{})

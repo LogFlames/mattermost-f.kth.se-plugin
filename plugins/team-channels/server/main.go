@@ -74,7 +74,7 @@ func (p *Plugin) OnActivate() error {
 		return err
 	}
 	for _, command := range []*model.Command{
-		p.MassAdd_GetCommand(),
+		p.massAddCommand(),
 		{Trigger: "force_sync_categories", AutoComplete: true, AutoCompleteDesc: "Sync default categories for all public and private channels in this team (team admins only)"},
 		{Trigger: "default_channel", AutoComplete: true, AutoCompleteHint: "set|unset|list", AutoCompleteDesc: "Manage this team's default channels (team admins only)"},
 		{Trigger: "team", AutoComplete: true, AutoCompleteHint: "join|leave|list", AutoCompleteDesc: "Join, leave, or list teams"},
@@ -110,7 +110,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	}
 	switch command {
 	case "mass_add":
-		return p.MassAdd_ExecuteCommand(c, args)
+		return p.executeMassAddCommand(c, args)
 	case "force_sync_categories":
 		return p.forceSyncCategories(args)
 	case "default_channel":

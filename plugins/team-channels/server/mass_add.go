@@ -7,7 +7,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
-func (p *Plugin) MassAdd_GetCommand() *model.Command {
+func (p *Plugin) massAddCommand() *model.Command {
 	return &model.Command{
 		Trigger:          "mass_add",
 		AutoComplete:     true,
@@ -16,7 +16,7 @@ func (p *Plugin) MassAdd_GetCommand() *model.Command {
 	}
 }
 
-func (p *Plugin) MassAdd_ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
+func (p *Plugin) executeMassAddCommand(c *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	channel, err := p.API.GetChannel(args.ChannelId)
 	if err != nil {
 		return nil, err

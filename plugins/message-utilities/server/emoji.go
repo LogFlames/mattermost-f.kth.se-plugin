@@ -55,7 +55,7 @@ func (p *Plugin) compileEmojiRegexes() []*regexp.Regexp {
 func (p *Plugin) InsertZeroWidthSpaces(post *model.Post, configuration *configuration) (*model.Post, string) {
 	if configuration.ConvertToTextEmojies {
 		newMessage := post.Message
-		for _, regex := range p.emoji_regexes {
+		for _, regex := range p.emojiRegexes {
 			matches := regex.FindAllStringIndex(newMessage, -1)
 			offset := 0
 			l := len(newMessage)

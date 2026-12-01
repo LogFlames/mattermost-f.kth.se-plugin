@@ -8,7 +8,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
-func (p *Plugin) Moderator_MessageHasBeenPosted(post *model.Post, configuration *configuration) {
+func (p *Plugin) moderatePostedMessage(post *model.Post, configuration *configuration) {
 	if post == nil {
 		return
 	}

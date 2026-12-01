@@ -28,15 +28,15 @@ type configuration struct {
 
 type Plugin struct {
 	plugin.MattermostPlugin
-	configurationUpdateLock     sync.Mutex
-	configurationLock           sync.RWMutex
-	configuration               *configuration
-	channelsLock                sync.RWMutex
-	join_leave_free_channel_ids map[string]bool
-	joinLeaveFreeSelector       string
-	pluginBot                   model.Bot
-	emoji_regexes               []*regexp.Regexp
-	reporter                    reporting.Reporter
+	configurationUpdateLock sync.Mutex
+	configurationLock       sync.RWMutex
+	configuration           *configuration
+	channelsLock            sync.RWMutex
+	joinLeaveFreeChannelIDs map[string]bool
+	joinLeaveFreeSelector   string
+	pluginBot               model.Bot
+	emojiRegexes            []*regexp.Regexp
+	reporter                reporting.Reporter
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -57,13 +57,13 @@ func (p *Plugin) OnConfigurationChange() error {
 	}
 	config.ModeratorBot_Channels = slices.Clone(config.ModeratorBot_Channels)
 	if config.Enabled && config.JoinLeaveFree_OnOffBool {
-		if err := p.JoinLeaveFree_SetupChannelIds(config); err != nil {
+		if err := p.setupJoinLeaveFreeChannelIDs(config); err != nil {
 			return err
 		}
 	} else {
 		p.channelsLock.Lock()
 		p.joinLeaveFreeSelector = ""
-		p.join_leave_free_channel_ids = nil
+		p.joinLeaveFreeChannelIDs = nil
 		p.channelsLock.Unlock()
 	}
 	p.configurationLock.Lock()
@@ -75,7 +75,7 @@ func (p *Plugin) OnConfigurationChange() error {
 func (p *Plugin) OnActivate() error {
 	p.configurationUpdateLock.Lock()
 	defer p.configurationUpdateLock.Unlock()
-	p.emoji_regexes = p.compileEmojiRegexes()
+	p.emojiRegexes = p.compileEmojiRegexes()
 	account, err := bot.Ensure(p.API, model.Bot{
 		Username: "f.kth.se-messages-bot", DisplayName: "Message utilities",
 		Description: "Moderates messages and reports message utility diagnostics.",
@@ -92,7 +92,7 @@ func (p *Plugin) OnActivate() error {
 		return err
 	}
 	if config := p.getConfiguration(); config.Enabled && config.JoinLeaveFree_OnOffBool {
-		return p.JoinLeaveFree_SetupChannelIds(config)
+		return p.setupJoinLeaveFreeChannelIDs(config)
 	}
 	return nil
 }
@@ -114,13 +114,13 @@ func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {
 	}
 	if config.JoinLeaveFree_OnOffBool {
 		var reason string
-		post, reason = p.JoinLeaveFree_Filter(post, config)
+		post, reason = p.filterJoinLeaveMessages(post, config)
 		if reason != "" {
 			return post, reason
 		}
 	}
 	if config.Reactions_OnOffBool {
-		return p.Reactions_Filter(post, config)
+		return p.filterReactions(post, config)
 	}
 	return post, ""
 }
@@ -135,19 +135,19 @@ func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, _ *model.Post) (*
 
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 	if config := p.getConfiguration(); config.Enabled && config.ModeratorBot_OnOffBool {
-		p.Moderator_MessageHasBeenPosted(post, config)
+		p.moderatePostedMessage(post, config)
 	}
 }
 
 func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
 	if config := p.getConfiguration(); member != nil && config.Enabled && config.JoinLeaveFree_OnOffBool {
-		p.JoinLeaveFree_UserJoinedChannel(member)
+		p.handleJoinLeaveFreeUserJoinedChannel(member)
 	}
 }
 
 func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
 	if config := p.getConfiguration(); member != nil && config.Enabled && config.JoinLeaveFree_OnOffBool {
-		p.JoinLeaveFree_UserLeftChannel(member)
+		p.handleJoinLeaveFreeUserLeftChannel(member)
 	}
 }
 

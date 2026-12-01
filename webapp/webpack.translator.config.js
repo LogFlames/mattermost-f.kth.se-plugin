@@ -4,7 +4,7 @@ const base = require('./webpack.config');
 
 module.exports = {
     ...base,
-    entry: ['./src/translator_index.js'],
+    entry: ['../plugins/translator/webapp/src/index.js'],
     output: {
         ...base.output,
         path: path.resolve(__dirname, '../plugins/translator/dist/webapp/dist'),

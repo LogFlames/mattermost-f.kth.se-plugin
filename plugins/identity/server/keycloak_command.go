@@ -928,7 +928,7 @@ func (p *Plugin) prepMattermostUserFromGoogle(googleEmail string) (*model.Comman
 		response.Text = "Mattermost did not return the newly created user."
 		return response, nil
 	}
-	if err = p.OIDCOnboarding_UserCreated(created); err != nil {
+	if err = p.onboardOIDCUser(created); err != nil {
 		response.Text = fmt.Sprintf("Created Mattermost user @%s for Google account %s, but default-team onboarding failed: %v", created.Username, googleUser.PrimaryEmail, err)
 		return response, nil
 	}

@@ -2,7 +2,7 @@ package main
 
 import "github.com/mattermost/mattermost/server/public/model"
 
-func (p *Plugin) OIDCOnboarding_UserCreated(user *model.User) error {
+func (p *Plugin) onboardOIDCUser(user *model.User) error {
 	if user == nil || user.AuthService != model.ServiceOpenid {
 		return nil
 	}

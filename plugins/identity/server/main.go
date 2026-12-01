@@ -154,12 +154,12 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 	}
 	config := p.getConfiguration()
 	if config.Enabled && config.InternationalStudents_OnOffBool {
-		if err := p.InternationalStudents_UserCreated(user); err != nil {
+		if err := p.onboardInternationalStudent(user); err != nil {
 			p.reportError("International student setup failed", "user_id", user.Id, "error", err.Error())
 		}
 	}
 	if config.Enabled && config.OIDCOnboarding_OnOffBool {
-		if err := p.OIDCOnboarding_UserCreated(user); err != nil {
+		if err := p.onboardOIDCUser(user); err != nil {
 			p.reportError("OIDC onboarding failed", "user_id", user.Id, "error", err.Error())
 		}
 	}
@@ -168,7 +168,7 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
 	config := p.getConfiguration()
 	if config.Enabled && config.InternationalStudents_OnOffBool {
-		p.InternationalStudents_UserJoinedChannel(member, config)
+		p.handleInternationalStudentJoinedChannel(member, config)
 	}
 }
 

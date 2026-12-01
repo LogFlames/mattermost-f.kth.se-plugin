@@ -7,7 +7,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
-func (p *Plugin) Reactions_Filter(post *model.Post, configuration *configuration) (*model.Post, string) {
+func (p *Plugin) filterReactions(post *model.Post, configuration *configuration) (*model.Post, string) {
 	p.debug("Reactions: Filter called for post: " + post.Id)
 
 	// Only works in threads

@@ -71,7 +71,7 @@ jobs:
         run: go test -race ./plugins/${{ matrix.plugin }}/server
 
       - name: Test plugin frontend
-        run: npm test --prefix webapp -- --runInBand src/${{ matrix.plugin }}_index.test.js
+        run: npm test --prefix webapp -- --runInBand ../plugins/${{ matrix.plugin }}/webapp/src/index.test.js
 
       - name: Build plugin
         run: make -C plugins/${{ matrix.plugin }} dist
