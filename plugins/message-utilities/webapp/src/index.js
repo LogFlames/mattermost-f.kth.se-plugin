@@ -1,7 +1,7 @@
 import manifest from '../../plugin.json';
 
 import createSelectSetting from '../../../../webapp/src/shared/components/admin_settings/select_setting_factory';
-import {LoggingChannel, SelectChannel, SelectChannels} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import {SelectChannel, SelectChannels} from '../../../../webapp/src/shared/components/admin_settings/selectors';
 
 const JoinLeaveFreeBotUser = createSelectSetting({
     type: 'users',
@@ -14,7 +14,6 @@ class Plugin {
         registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('ModeratorBot_Channels', SelectChannels, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('JoinLeaveFree_BotUserId', JoinLeaveFreeBotUser, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('LoggingChannelID', LoggingChannel, {showTitle: true});
     }
 }
 

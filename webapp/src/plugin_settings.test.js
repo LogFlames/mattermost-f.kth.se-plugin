@@ -31,3 +31,28 @@ test('translator keeps its existing reporting selectors at the top', () => {
         'TranslatorBot_ErrorChannelID', 'TranslatorBot_AuditChannelID',
     ]);
 });
+
+test.each([dashboard, google, identity, messages, statistics, teams, translator])(
+    '$name has unique setting and section keys',
+    (manifest) => {
+        const keys = settings(manifest).map(({key}) => key);
+        const sectionKeys = (manifest.settings_schema.sections || []).map(({key}) => key);
+        expect(new Set(keys).size).toBe(keys.length);
+        expect(new Set(sectionKeys).size).toBe(sectionKeys.length);
+    },
+);
+
+test.each([
+    {manifest: google, sectionKey: 'google-workspace', expectedKeys: ['GoogleGroupsSyncServiceAccountKey', 'GoogleGroupsSyncAdminEmail', 'GoogleGroupsSyncDomain']},
+    {manifest: google, sectionKey: 'group-management', expectedKeys: ['GroupManagementEnabled']},
+    {manifest: google, sectionKey: 'team-channel-sync', expectedKeys: ['ChannelSyncEnabled', 'GoogleGroupsSyncMode', 'GoogleGroupsSyncOverview']},
+    {manifest: google, sectionKey: 'usergroup-sync', expectedKeys: ['UsergroupSyncEnabled', 'GoogleGroupsUsergroupSyncs', 'GoogleGroupsUsergroupSyncReportOnly']},
+    {manifest: identity, sectionKey: 'keycloak', expectedKeys: ['KeycloakEnabled', 'KeycloakClientID', 'KeycloakClientSecret']},
+    {manifest: identity, sectionKey: 'keycloak-account-migration', expectedKeys: ['MigrationEnabled', 'KeycloakMigrationGoogleServiceAccountKey']},
+    {manifest: teams, sectionKey: 'team-join-categories', expectedKeys: ['CategoriesEnabled', 'TeamJoinCategories_OnOffBool']},
+    {manifest: teams, sectionKey: 'team-membership', expectedKeys: ['TeamCommandsEnabled', 'TeamLeaveCleanupEnabled']},
+    {manifest: teams, sectionKey: 'channel-membership', expectedKeys: ['MassAddEnabled']},
+])('$manifest.name groups related controls in $sectionKey', ({manifest, sectionKey, expectedKeys}) => {
+    const section = manifest.settings_schema.sections.find(({key}) => key === sectionKey);
+    expect(section.settings.map(({key}) => key)).toEqual(expect.arrayContaining(expectedKeys));
+});

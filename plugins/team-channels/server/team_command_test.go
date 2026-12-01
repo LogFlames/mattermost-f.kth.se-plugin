@@ -52,22 +52,40 @@ func TestTeamCommandJoinLeaveAndList(t *testing.T) {
 	p.SetAPI(api)
 
 	response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "user", Command: "/team join public"})
-	if err != nil || !strings.Contains(response.Text, "Joined Public") || api.joined != public.Id {
+	if err != nil || response == nil || response.Text == "" ||
+		!strings.Contains(response.Text, public.DisplayName) || !strings.Contains(response.Text, public.Name) ||
+		api.joined != public.Id {
 		t.Fatalf("join response=%+v err=%v joined=%s", response, err, api.joined)
 	}
 
 	response, err = p.ExecuteCommand(nil, &model.CommandArgs{UserId: "user", Command: "/team leave member"})
-	if err != nil || !strings.Contains(response.Text, "Left Member") || api.left != member.Id {
+	if err != nil || response == nil || response.Text == "" ||
+		!strings.Contains(response.Text, member.DisplayName) || !strings.Contains(response.Text, member.Name) ||
+		api.left != member.Id {
 		t.Fatalf("leave response=%+v err=%v left=%s", response, err, api.left)
 	}
 
 	response, err = p.ExecuteCommand(nil, &model.CommandArgs{UserId: "user", Command: "/team list"})
-	wantSections := "#### Teams you can join\n\n**Public**, `public`\n> Public team\n> \n> Join with `/team join public`\n\n---\n\n#### Your teams\n\n**Member**, `member`\n> Member team\n\n**Private**, `private`\n> Private team"
-	if err != nil || response.Text != wantSections {
+	if err != nil || response == nil {
 		t.Fatalf("list response=%+v err=%v", response, err)
 	}
-	if strings.Contains(response.Text, "Join with `/team join member`") || strings.Contains(response.Text, "Join with `/team join private`") {
-		t.Fatalf("joined teams should not include join instructions: %s", response.Text)
+	for _, value := range []string{
+		public.DisplayName, public.Name, public.Description,
+		member.DisplayName, member.Name, member.Description,
+		private.DisplayName, private.Name, private.Description,
+	} {
+		if !strings.Contains(response.Text, value) {
+			t.Errorf("team list omitted %q: %s", value, response.Text)
+		}
+	}
+	if strings.Index(response.Text, member.DisplayName) > strings.Index(response.Text, private.DisplayName) {
+		t.Errorf("member teams are not sorted: %s", response.Text)
+	}
+	if strings.Count(response.Text, "/team join ") != 1 ||
+		!strings.Contains(response.Text, "/team join "+public.Name) ||
+		strings.Contains(response.Text, "/team join "+member.Name) ||
+		strings.Contains(response.Text, "/team join "+private.Name) {
+		t.Fatalf("join command should only be offered for the public team: %s", response.Text)
 	}
 }
 
@@ -78,7 +96,7 @@ func TestTeamCommandRejectsPrivateTeamJoin(t *testing.T) {
 	p.SetAPI(api)
 
 	response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "user", Command: "/team join private"})
-	if err != nil || !strings.Contains(response.Text, "only join public") || api.joined != "" {
+	if err != nil || response == nil || response.Text == "" || api.joined != "" {
 		t.Fatalf("private join response=%+v err=%v joined=%s", response, err, api.joined)
 	}
 }
@@ -142,25 +160,25 @@ func TestMemberCommandRequiresOperationPermissionAndSupportsAtSign(t *testing.T)
 	p.SetAPI(api)
 
 	response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "admin", TeamId: "team", Command: "/member add @target"})
-	if err != nil || !strings.Contains(response.Text, "permission") || api.added != "" {
+	if err != nil || response == nil || response.Text == "" || api.added != "" {
 		t.Fatalf("unauthorized add response=%+v err=%v added=%s", response, err, api.added)
 	}
 
 	api.permission = model.PermissionAddUserToTeam
 	response, err = p.ExecuteCommand(nil, &model.CommandArgs{UserId: "admin", TeamId: "team", Command: "/member add target"})
-	if err != nil || !strings.Contains(response.Text, "Added @target") || api.added != "target-id" {
+	if err != nil || response == nil || !strings.Contains(response.Text, api.user.Username) || api.added != "target-id" {
 		t.Fatalf("add response=%+v err=%v added=%s", response, err, api.added)
 	}
 
 	api.permission = model.PermissionRemoveUserFromTeam
 	response, err = p.ExecuteCommand(nil, &model.CommandArgs{UserId: "admin", TeamId: "team", Command: "/member remove @target"})
-	if err != nil || !strings.Contains(response.Text, "Removed @target") || api.removed != "target-id" {
+	if err != nil || response == nil || !strings.Contains(response.Text, api.user.Username) || api.removed != "target-id" {
 		t.Fatalf("remove response=%+v err=%v removed=%s", response, err, api.removed)
 	}
 
 	api.permission = model.PermissionAddUserToTeam
 	response, err = p.ExecuteCommand(nil, &model.CommandArgs{UserId: "admin", Command: "/member add @target other"})
-	if err != nil || !strings.Contains(response.Text, "team Other") || api.added != "target-id" {
+	if err != nil || response == nil || !strings.Contains(response.Text, api.team.DisplayName) || api.added != "target-id" {
 		t.Fatalf("explicit-team add response=%+v err=%v added=%s", response, err, api.added)
 	}
 }

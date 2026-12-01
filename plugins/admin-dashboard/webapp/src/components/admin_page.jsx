@@ -16,6 +16,7 @@ const actions = [
     {id: 'default_unset', label: 'Unset default channel', command: '/default_channel unset', description: 'Stop automatic additions without removing existing members.'},
     {id: 'mass_add', label: 'Add team members', command: '/mass_add', description: 'Add current team members to one channel.'},
     {id: 'keycloak_new_user', label: 'Create Keycloak account', command: '/keycloak new-user', description: 'Create a non-international account with a temporary password.'},
+    {id: 'keycloak_inspect', label: 'Inspect Keycloak account', command: '/keycloak get', description: 'View a user’s Mattermost authentication and linked Keycloak profile.'},
 ];
 const pageSize = 25;
 
@@ -26,7 +27,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         return instance;
     }, [siteURL]);
     const [input, setInput] = useState({action: 'categories', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: ''});
-    const identityAction = input.action === 'internationals' || input.action === 'keycloak_new_user';
+    const identityAction = input.action === 'internationals' || input.action.startsWith('keycloak_');
     const owner = identityAction ? identityManifest : teamManifest;
     const baseURL = `${client.getUrl()}/plugins/${owner.id}/admin`;
     const [options, setOptions] = useState({teams: [], channels: [], system_admin: false});
@@ -36,6 +37,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const [error, setError] = useState('');
     const [preview, setPreview] = useState(null);
     const [result, setResult] = useState(null);
+    const [accountDetails, setAccountDetails] = useState(null);
     const [confirmed, setConfirmed] = useState(false);
     const [password, setPassword] = useState('');
     const [search, setSearch] = useState('');
@@ -51,6 +53,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setPassword('');
         setConfirmed(false);
         setResult(null);
+        setAccountDetails(null);
         setBusy('');
         return () => {
             generation.current += 1;
@@ -124,6 +127,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setInput((value) => ({...value, ...values}));
         setPreview(null);
         setResult(null);
+        setAccountDetails(null);
         setConfirmed(false);
         setPassword('');
         setError('');
@@ -133,22 +137,28 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const requestPreview = async (event) => {
         event.preventDefault();
         const version = ++generation.current;
-        setBusy('previewing');
+        const inspect = input.action === 'keycloak_inspect';
+        setBusy(inspect ? 'inspecting' : 'previewing');
         setError('');
         setPreview(null);
         setConfirmed(false);
         setResult(null);
+        setAccountDetails(null);
         setPage(0);
         setSearch('');
         try {
-            const data = await client.doFetch(`${baseURL}/preview`, {method: 'post', body: JSON.stringify(input)});
+            const data = await client.doFetch(`${baseURL}/${inspect ? 'keycloak-account' : 'preview'}`, {method: 'post', body: JSON.stringify(inspect ? {username: input.username} : input)});
             if (version === generation.current) {
-                setPreview(data);
+                if (inspect) {
+                    setAccountDetails(data);
+                } else {
+                    setPreview(data);
+                }
                 setNow(Date.now());
             }
         } catch (err) {
             if (version === generation.current) {
-                setError(err.message || 'Could not generate a preview. Nothing was applied.');
+                setError(err.message || (inspect ? 'Could not inspect the account.' : 'Could not generate a preview. Nothing was applied.'));
             }
         } finally {
             if (version === generation.current) {
@@ -185,9 +195,10 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
 
     const action = actions.find((entry) => entry.id === input.action);
     const account = input.action === 'keycloak_new_user';
+    const inspect = input.action === 'keycloak_inspect';
     const team = options.teams.find((entry) => entry.id === input.team_id);
-    const permitted = account ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
-    const needsChannel = !account && input.action !== 'internationals';
+    const permitted = account || inspect ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
+    const needsChannel = !account && !inspect && input.action !== 'internationals';
     const channels = options.channels.filter((entry) => {
         if (input.action === 'categories') {
             return Boolean(entry.category);
@@ -198,6 +209,10 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         return !entry.built_in && entry.is_default === (input.action === 'default_unset');
     });
     const expired = preview && now >= preview.expires_at;
+    let submitLabel = busy === 'previewing' ? 'Generating preview…' : 'Generate preview';
+    if (inspect) {
+        submitLabel = busy === 'inspecting' ? 'Loading account…' : 'Inspect account';
+    }
     const changes = preview ? preview.changes.filter((entry) => Object.values(entry).join(' ').toLowerCase().includes(search.toLowerCase())) : [];
     const pages = Math.max(1, Math.ceil(changes.length / pageSize));
 
@@ -239,7 +254,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                 <p className='admin-muted'>{action.description}</p>
                                 <fieldset disabled={Boolean(busy) || loading || !available}>
                                     <div className='admin-fields'>
-                                        {!account && (
+                                        {!account && !inspect && (
                                             <label htmlFor='admin-team'>{'Team'}
                                                 <select
                                                     id='admin-team'
@@ -294,6 +309,17 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                                 />
                                             </label>
                                         ))}
+                                        {inspect && (
+                                            <label htmlFor='admin-username'>{'Mattermost username'}
+                                                <input
+                                                    id='admin-username'
+                                                    required={true}
+                                                    autoComplete='off'
+                                                    value={input.username}
+                                                    onChange={(event) => changeInput({username: event.target.value})}
+                                                />
+                                            </label>
+                                        )}
                                     </div>
                                     {input.action.startsWith('default_') && (
                                         <details className='admin-defaults'>
@@ -305,12 +331,12 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     )}
                                     {!permitted && !loading && <p className='admin-notice'>{account ? 'Only system admins can create Keycloak accounts.' : 'Only team admins can run this action for the selected team.'}</p>}
                                     <div className='admin-footer'>
-                                        <span className='admin-muted'>{'Generating a preview does not apply changes.'}</span>
+                                        <span className='admin-muted'>{inspect ? 'This lookup does not change the account.' : 'Generating a preview does not apply changes.'}</span>
                                         <button
                                             className='admin-primary'
                                             type='submit'
                                             disabled={!permitted || loading || Boolean(busy)}
-                                        >{busy === 'previewing' ? 'Generating preview…' : 'Generate preview'}</button>
+                                        >{submitLabel}</button>
                                     </div>
                                 </fieldset>
                             </form>
@@ -337,6 +363,15 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     >{result.failed ? 'Completed with errors' : 'Request accepted'}</h2>
                                     <p role='status'>{result.message}</p>
                                     <p className='admin-muted'>{`${result.completed} completed · ${result.queued} queued · ${result.failed} failed`}</p>
+                                </section>
+                            )}
+                            {accountDetails && (
+                                <section
+                                    className='admin-panel'
+                                    aria-label='Keycloak account details'
+                                >
+                                    <h2>{'Account details'}</h2>
+                                    <pre>{JSON.stringify(accountDetails, null, 2)}</pre>
                                 </section>
                             )}
                             {preview && (
@@ -432,7 +467,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     )}
                                 </section>
                             )}
-                            {!preview && !result && !busy && <p className='admin-empty'>{'Choose a team and action, then generate a preview to see the affected users and channels.'}</p>}
+                            {!preview && !result && !accountDetails && !busy && <p className='admin-empty'>{inspect ? 'Enter a Mattermost username to inspect its linked account.' : 'Choose a team and action, then generate a preview to see the affected users and channels.'}</p>}
                         </div>
                     </div>
                 )}

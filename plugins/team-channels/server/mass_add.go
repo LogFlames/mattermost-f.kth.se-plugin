@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -43,7 +44,7 @@ func (p *Plugin) executeMassAddCommand(c *plugin.Context, args *model.CommandArg
 			p.reportError("Could not send mass add result", "user_id", args.UserId, "channel_id", args.ChannelId)
 			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: post.Message}, nil
 		}
-		p.debug(fmt.Sprintf("User %s tried to use /mass_add in channel %s, but is lacking permission.", args.UserId, args.ChannelId))
+		reporting.Debug(p.API, "Mass add denied", "user_id", args.UserId, "channel_id", args.ChannelId)
 		return &model.CommandResponse{}, nil
 	}
 
@@ -52,7 +53,7 @@ func (p *Plugin) executeMassAddCommand(c *plugin.Context, args *model.CommandArg
 		return nil, err
 	}
 
-	p.debug(fmt.Sprintf("User %s used /mass_add. Adding %d users to channel %s", args.UserId, len(users), args.ChannelId))
+	reporting.Debug(p.API, "Starting mass add", "user_id", args.UserId, "channel_id", args.ChannelId, "user_count", len(users))
 	added, failed, skipped := 0, 0, 0
 	stopped := false
 	for _, user := range users {

@@ -22,8 +22,3 @@ export const SelectUsers = createSelectSetting({
     placeholder: 'Select users',
     isMulti: true,
 });
-
-export const LoggingChannel = createSelectSetting({
-    type: 'channels',
-    placeholder: 'Select logging channel',
-});

@@ -12,7 +12,6 @@ test('registers team and channel settings and cleanup under its plugin', async (
             'ErrorChannelID',
             'AuditChannelID',
             'DefaultChannels_Custom',
-            'LoggingChannelID',
         ]);
         const setting = registry.registerAdminConsoleCustomSetting.mock.calls[2][1]({
             id: 'defaults', config: {}, onChange: jest.fn(), registerSaveAction: jest.fn(), unRegisterSaveAction: jest.fn(),

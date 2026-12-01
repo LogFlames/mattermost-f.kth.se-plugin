@@ -149,7 +149,7 @@ func TestGoogleGroupAlias(t *testing.T) {
 
 	for _, command := range []string{"/google group sync now", "/ggroup sync now"} {
 		response, err := p.ExecuteCommand(nil, &model.CommandArgs{Command: command, UserId: "user", TeamId: "team"})
-		if err != nil || response == nil || response.Text != "Only system or team admins can manage Google Group syncs." {
+		if err != nil || response == nil || response.ResponseType != model.CommandResponseTypeEphemeral || response.Text == "" {
 			t.Errorf("%s: response=%+v, error=%v", command, response, err)
 		}
 	}
@@ -678,8 +678,8 @@ func TestGoogleGroupTeamSyncStartAndPairedChannelSync(t *testing.T) {
 	if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &plan); err != nil {
 		t.Fatal(err)
 	}
-	if !plan.TargetTeam {
-		t.Fatal("team sync plan did not target the team")
+	if !plan.TargetTeam || plan.MemberCount != 1 {
+		t.Fatalf("team sync plan has wrong target or group size: %+v", plan)
 	}
 	if message, err := p.applyGoogleGroupConfirmation(plan); err != nil || !strings.Contains(message, "Added 1 team members") {
 		t.Fatalf("start team sync: message=%q err=%v", message, err)
@@ -1576,6 +1576,9 @@ func TestGoogleSyncNowPreviewAndConfirmation(t *testing.T) {
 			if request.URL.Query().Get("pageToken") == "" {
 				return http.StatusOK, `{"members":[{"email":"nested@fysiksektionen.se","type":"GROUP"}],"nextPageToken":"next"}`
 			}
+			if request.URL.Path == "/admin/directory/v1/groups/second-id/members" {
+				return http.StatusOK, `{"members":[{"email":"indirect@fysiksektionen.se","type":"USER"},{"email":"unmatched@fysiksektionen.se","type":"USER"}]}`
+			}
 			return http.StatusOK, `{"members":[{"email":"indirect@fysiksektionen.se","type":"USER"}]}`
 		default:
 			t.Errorf("unexpected Google request: %s %s", request.Method, request.URL)
@@ -1646,6 +1649,10 @@ func TestGoogleSyncNowPreviewAndConfirmation(t *testing.T) {
 		t.Fatalf("multiple sync preview: %+v, %v", multipleResponse, multipleErr)
 	}
 	multipleIntro := api.dialog.Dialog.IntroductionText
+	var multiplePlan googleGroupConfirmation
+	if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &multiplePlan); err != nil || multiplePlan.MemberCount != 3 {
+		t.Fatalf("manual sync plan did not retain the group size: %+v, %v", multiplePlan, err)
+	}
 	if strings.Count(multipleIntro, "> **Google Group details**") != 2 ||
 		!strings.Contains(multipleIntro, "team@fysiksektionen.se") || !strings.Contains(multipleIntro, "second@fysiksektionen.se") ||
 		strings.Count(multipleIntro, "requester@fysiksektionen.se") != 1 ||

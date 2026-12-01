@@ -5,6 +5,26 @@ server/manifest.go
 set_secret.sh
 .keycloak-admin-token
 
+# Local configuration and private keys
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Dependency and package manager output
+node_modules/
+npm-debug.log*
+
+# Local Go tool builds
+/build/manifest/manifest
+/build/manifest/manifest.exe
+/build/pluginctl/pluginctl
+/build/pluginctl/pluginctl.exe
+
 # Mac
 .DS_Store
 

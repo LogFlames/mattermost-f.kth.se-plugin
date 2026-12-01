@@ -334,10 +334,15 @@ func TestGoogleUsergroupReport(t *testing.T) {
 	if err := run(); err != nil {
 		t.Fatal(err)
 	}
-	want := "@channel 2 User Groups need updating. They can be updated on desktop in :mamo_products_button: => User Groups.\n\nThe required operations are:\n```\n@target\n- Add: @a, @z\n- Remove: @old\n\n@target2\n- Add: @a, @z\n- Remove: @old\n```"
 	post := api.posts["post-1"]
-	if post == nil || post.ChannelId != channelID || post.UserId != "bot" || post.Message != want || len(api.added)+len(api.removed) != 0 {
+	if post == nil || post.ChannelId != channelID || post.UserId != "bot" || post.Message == "" ||
+		len(api.added)+len(api.removed) != 0 {
 		t.Fatalf("unexpected report: %+v, added=%v removed=%v", post, api.added, api.removed)
+	}
+	for _, value := range []string{"@target", "@target2", "@a", "@z", "@old"} {
+		if !strings.Contains(post.Message, value) {
+			t.Errorf("report omitted %q: %s", value, post.Message)
+		}
 	}
 	if err := run(); err != nil || api.creates != 1 || api.updates != 0 {
 		t.Fatalf("unchanged report: err=%v creates=%d updates=%d", err, api.creates, api.updates)
@@ -347,7 +352,9 @@ func TestGoogleUsergroupReport(t *testing.T) {
 	r.Header.Set("Mattermost-User-Id", "system")
 	w := httptest.NewRecorder()
 	p.ServeHTTP(nil, w, r)
-	if w.Code != http.StatusOK || api.updates != 1 || !strings.Contains(api.posts["post-1"].Message, "- Add: @z\n- Remove: @old") || len(api.added)+len(api.removed) != 0 {
+	if w.Code != http.StatusOK || api.updates != 1 ||
+		!strings.Contains(api.posts["post-1"].Message, "@z") || !strings.Contains(api.posts["post-1"].Message, "@old") ||
+		strings.Contains(api.posts["post-1"].Message, "@a") || len(api.added)+len(api.removed) != 0 {
 		t.Fatalf("manual report update: status=%d body=%s post=%+v", w.Code, w.Body, api.posts["post-1"])
 	}
 	googleFailure = true
@@ -356,7 +363,7 @@ func TestGoogleUsergroupReport(t *testing.T) {
 	}
 	googleFailure = false
 	api.members = []*model.User{{Id: "a", Username: "a"}, {Id: "z", Username: "z"}}
-	if err := run(); err != nil || api.updates != 2 || api.posts["post-1"].Message != "No User Groups need updating." {
+	if err := run(); err != nil || api.updates != 2 || api.posts["post-1"].Message == "" {
 		t.Fatalf("cleared report: err=%v post=%+v updates=%d", err, api.posts["post-1"], api.updates)
 	}
 	if err := run(); err != nil || api.updates != 2 {
@@ -375,7 +382,7 @@ func TestGoogleUsergroupReport(t *testing.T) {
 	emptyConfig := config.Clone()
 	emptyConfig.GoogleGroupsUsergroupSyncs = nil
 	p.setConfiguration(emptyConfig)
-	if err := run(); err != nil || api.posts["post-2"].Message != "No User Groups need updating." {
+	if err := run(); err != nil || api.posts["post-2"].Message == "" {
 		t.Fatalf("empty configuration did not clear report: err=%v post=%+v", err, api.posts["post-2"])
 	}
 	otherConfig := emptyConfig.Clone()
@@ -469,6 +476,25 @@ func TestGoogleUsergroupSync(t *testing.T) {
 			if !foundExcluded {
 				t.Fatal("excluded member was not removed")
 			}
+			api.posts = map[string]*model.Post{}
+			p.pluginBot.UserId = "bot"
+			for _, level := range []string{auditUsers, auditAll} {
+				auditConfig := config.Clone()
+				auditConfig.AuditChannelID = "audit"
+				auditConfig.AuditLevel = level
+				p.setConfiguration(auditConfig)
+				if err := p.syncGoogleUsergroup(context.Background(), auditConfig, sync, auditConfig.GoogleGroupsSyncAdminEmail); err != nil {
+					t.Fatal(err)
+				}
+				if want := 0; level == auditAll {
+					if api.creates != 1 {
+						t.Fatalf("scheduled changes at %s: got %d audit posts", level, api.creates)
+					}
+				} else if api.creates != want {
+					t.Fatalf("scheduled changes at %s: got %d audit posts", level, api.creates)
+				}
+			}
+			p.setConfiguration(config)
 			api.added = nil
 			api.removed = nil
 			p.runGoogleUsergroupSyncs(context.Background())

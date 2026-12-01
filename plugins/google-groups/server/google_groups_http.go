@@ -54,6 +54,7 @@ func (p *Plugin) serveGoogleGroupSyncOverview(w http.ResponseWriter, r *http.Req
 		fail(http.StatusInternalServerError, "Could not load Google Group syncs. Check server logs and try again.")
 		return
 	}
+	p.auditAt(auditUsers, fmt.Sprintf("User `%s` viewed the Google Group sync overview.", userID))
 	_ = json.NewEncoder(w).Encode(overview)
 }
 
@@ -110,7 +111,9 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if r.URL.Path == "/google-groups/usergroup-syncs/run" {
-		if err := p.runGoogleUsergroupSyncs(r.Context()); err != nil {
+		err := p.runGoogleUsergroupSyncs(r.Context())
+		p.auditAt(auditUsers, fmt.Sprintf("User `%s` ran Google usergroup syncs: incomplete=%t.", userID, err != nil))
+		if err != nil {
 			p.reportError("Manual Google usergroup sync failed", "error", err.Error())
 			fail(http.StatusInternalServerError, "One or more usergroup syncs failed. Check server logs.")
 			return
@@ -139,7 +142,7 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 		fail(http.StatusInternalServerError, "Could not stop the sync. Please retry.")
 		return
 	}
-	p.audit(fmt.Sprintf("User `%s` stopped Google Group sync for group `%s`, team `%s`, channel `%s`.", userID, job.GroupEmail, job.TeamID, job.ChannelID))
+	p.auditAt(auditSyncs, fmt.Sprintf("User `%s` stopped Google Group sync for group `%s`, team `%s`, channel `%s`.", userID, job.GroupEmail, job.TeamID, job.ChannelID))
 	_ = json.NewEncoder(w).Encode(map[string]string{"message": "Sync stopped. Existing members were not removed."})
 }
 

@@ -221,7 +221,7 @@ func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config *configuration,
 	added, removed := 0, 0
 	defer func() {
 		if added > 0 || removed > 0 {
-			p.audit(fmt.Sprintf("Google usergroup `%s` synchronized from `%s`: %d additions, %d removals, incomplete=%t.", sync.Usergroup, sync.GroupEmail, added, removed, result != nil))
+			p.auditAt(auditAll, fmt.Sprintf("Google usergroup `%s` synchronized from `%s`: %d additions, %d removals, incomplete=%t.", sync.Usergroup, sync.GroupEmail, added, removed, result != nil))
 		}
 	}()
 	checkActive := func() error {

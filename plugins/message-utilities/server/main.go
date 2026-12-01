@@ -17,8 +17,6 @@ type configuration struct {
 	ErrorChannelID          string
 	AuditChannelID          string
 	ConvertToTextEmojies    bool
-	DebugLogging            bool
-	LoggingChannelID        string
 	JoinLeaveFree_OnOffBool bool
 	JoinLeaveFree_BotUserId string
 	ModeratorBot_OnOffBool  bool
@@ -102,7 +100,7 @@ func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {
 	if !config.Enabled {
 		return post, ""
 	}
-	if post.ChannelId == config.LoggingChannelID || post.ChannelId == config.ErrorChannelID || post.ChannelId == config.AuditChannelID {
+	if post.ChannelId == config.ErrorChannelID || post.ChannelId == config.AuditChannelID {
 		return post, ""
 	}
 	if config.ConvertToTextEmojies {

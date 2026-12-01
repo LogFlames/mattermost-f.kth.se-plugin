@@ -11,9 +11,15 @@
   and durable, idempotent retries.
 - Plugin and feature switches default to off. Disabled durable work must not
   execute; respect feature-specific expiry and authorization rules on resume.
+- For user-facing output, prefer testing required data and behavior over exact
+  prose or formatting. Keep assertions for authorization, side effects, and
+  safety; do not reduce meaningful output checks to merely non-empty strings.
 - Provide error reporting and, where applicable, audit logging through the
   owning plugin. Never include credentials in channel posts; distinguish
   partial or unknown outcomes from success.
+- Use `internal/reporting.Debug` for structured server debug logs; configure
+  Mattermost's server log level to see them. Report failures with
+  `reporting.Reporter.Error` instead, and never log credentials or post contents.
 - Target fresh installations unless asked otherwise. Do not add legacy bot
   adoption, state migration, or URL compatibility by default.
 - If work reveals a durable, non-obvious convention or outdated guidance,

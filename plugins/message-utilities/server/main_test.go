@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -12,14 +13,97 @@ import (
 type messageTestAPI struct {
 	plugin.API
 	reactionCalls int
+	reactionErr   *model.AppError
+	reactions     []*model.Reaction
+	userErr       *model.AppError
+	failedUserID  string
+	missingUser   bool
+	errors        []string
+	posts         []*model.Post
 }
 
 func (a *messageTestAPI) GetReactions(string) ([]*model.Reaction, *model.AppError) {
 	a.reactionCalls++
+	if a.reactionErr != nil {
+		return nil, a.reactionErr
+	}
+	if a.reactions != nil {
+		return a.reactions, nil
+	}
 	return []*model.Reaction{{UserId: "user"}}, nil
 }
-func (a *messageTestAPI) GetUser(string) (*model.User, *model.AppError) {
+func (a *messageTestAPI) GetUser(id string) (*model.User, *model.AppError) {
+	if a.userErr != nil && (a.failedUserID == "" || a.failedUserID == id) {
+		return nil, a.userErr
+	}
+	if a.missingUser {
+		return nil, nil
+	}
 	return &model.User{Username: "alice"}, nil
+}
+func (a *messageTestAPI) LogDebug(string, ...any) {}
+func (a *messageTestAPI) LogError(message string, fields ...any) {
+	a.errors = append(a.errors, fmt.Sprint(message, fields))
+}
+func (a *messageTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
+	a.posts = append(a.posts, post)
+	return post, nil
+}
+
+func TestReactionFailuresAreReported(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		reactionErr *model.AppError
+		userErr     *model.AppError
+		missingUser bool
+		want        string
+	}{
+		{name: "reaction lookup", reactionErr: model.NewAppError("reactions", "failed", nil, "sensitive detail", 500), want: "Could not load reactions"},
+		{name: "user lookup", userErr: model.NewAppError("user", "failed", nil, "sensitive detail", 500), want: "Could not resolve reactor"},
+		{name: "missing user", missingUser: true, want: "Could not resolve reactor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &messageTestAPI{reactionErr: tc.reactionErr, userErr: tc.userErr, missingUser: tc.missingUser}
+			p := &Plugin{configuration: &configuration{Enabled: true, Reactions_OnOffBool: true, ErrorChannelID: "errors"}, pluginBot: model.Bot{UserId: "bot"}}
+			p.SetAPI(api)
+			post := &model.Post{Id: "post", ChannelId: "channel", RootId: "root", Message: "@reactions hello"}
+			result, reason := p.FilterPost(post)
+			if result != post || result.Message != "@reactions hello" || reason != "" {
+				t.Fatalf("unexpected result=%+v reason=%q", result, reason)
+			}
+			if len(api.errors) != 1 || !strings.Contains(api.errors[0], tc.want) || len(api.posts) != 1 || !strings.Contains(api.posts[0].Message, tc.want) || strings.Contains(api.posts[0].Message, "sensitive detail") {
+				t.Fatalf("errors=%v posts=%v", api.errors, api.posts)
+			}
+		})
+	}
+}
+
+func TestReactionUserLookupFailureKeepsOtherMentions(t *testing.T) {
+	api := &messageTestAPI{
+		reactions:    []*model.Reaction{{UserId: "good"}, {UserId: "bad"}},
+		userErr:      model.NewAppError("user", "failed", nil, "lookup failed", 500),
+		failedUserID: "bad",
+	}
+	p := &Plugin{configuration: &configuration{Enabled: true, Reactions_OnOffBool: true}}
+	p.SetAPI(api)
+	post := &model.Post{ChannelId: "channel", RootId: "root", Message: "@reactions hello"}
+	result, reason := p.FilterPost(post)
+	if reason != "" || !strings.Contains(result.Message, "@alice") || !strings.HasSuffix(result.Message, " hello") || len(api.errors) != 1 {
+		t.Fatalf("result=%+v reason=%q errors=%v", result, reason, api.errors)
+	}
+}
+
+func TestReportingChannelsRemainExcludedFromMessageFilters(t *testing.T) {
+	api := &messageTestAPI{}
+	p := &Plugin{configuration: &configuration{Enabled: true, Reactions_OnOffBool: true, ErrorChannelID: "errors", AuditChannelID: "audit"}}
+	p.SetAPI(api)
+	for _, channel := range []string{"errors", "audit", "ordinary"} {
+		post := &model.Post{ChannelId: channel, RootId: "root", Message: "@reactions"}
+		result, _ := p.FilterPost(post)
+		if got := strings.Contains(result.Message, "@alice"); got != (channel == "ordinary") {
+			t.Fatalf("channel %s: message=%q", channel, result.Message)
+		}
+	}
 }
 
 func TestMessageFilterOrder(t *testing.T) {
@@ -79,6 +163,8 @@ type loadingChannelsAPI struct {
 	loading chan struct{}
 	release chan struct{}
 }
+
+func (a *loadingChannelsAPI) LogDebug(string, ...any) {}
 
 func (a *loadingChannelsAPI) GetTeamsForUser(string) ([]*model.Team, *model.AppError) {
 	return []*model.Team{{Id: "team"}}, nil

@@ -39,6 +39,8 @@ features in their System Console settings. The server plugins provide an
 optional error-reporting channel and, where applicable, an audit channel;
 their bots must be able to post there. The webapp-only dashboard reports
 through its feature owners instead.
+Diagnostic debug messages use the Mattermost server log rather than a plugin
+channel; set the relevant Mattermost log level to Debug to see them.
 Queued work pauses while its feature is disabled and resumes when enabled.
 Google Group sync deadlines remain absolute: a sync that expires while
 disabled is not run after re-enabling, and disabling does not extend its authorization.
@@ -48,7 +50,7 @@ disabled is not run after re-enabling, and disabling does not extend its authori
 The `/keycloak` command requires system management permission. Its desktop
 autocomplete suggestion is restricted to system admins; command lists and some
 clients may still display it to other users. Execution remains permission-checked.
-Configure **Keycloak: Moderation log channel** to record successful Keycloak
+Configure **Moderation log channel** under **Keycloak** in the identity plugin to record successful Keycloak
 ban and unban decisions, including the ban reason. Ensure the plugin bot can post
 in that channel; clear the selection to disable the log. A ban deactivates the Mattermost
 account, while an unban does not reactivate it. Log delivery failures are reported
@@ -122,7 +124,7 @@ Large 4 defaults to `low`; it cannot disable thinking. Save to apply changes.
 The default model is `ministral-14b-2512`. Requests allow 120 seconds; translations
 include final-answer text only.
 System prompt, user prompt, and dictionary are required when a translation is
-requested. Copy the current dictionary post into **Translator: Dictionary** and
+requested. Copy the current dictionary post into **Dictionary** under **Translation** and
 save; the bot no longer reads that post. Errors are written to the Mattermost
 log, posted to the test/error channel when configured, and reported to the
 requesting user in the configured reply or direct-message context.
@@ -132,18 +134,21 @@ post and channel ID without copying the translated text.
 ## Google Groups
 
 Install the separate [Google Groups plugin](plugins/google-groups/README.md).
+Its audit level controls whether the optional audit channel receives only large
+actions, sync lifecycle events, all user actions, or automatic sync changes.
+See the [audit level details](plugins/google-groups/README.md).
 
-Configure **Google Groups Sync: Service account JSON key** with a service
+Under **Google Workspace access**, configure **Service account JSON key** with a service
 account authorized for domain-wide delegation and the Google Directory API
 `admin.directory.group.readonly` and `admin.directory.user.readonly`, and Cloud
 Identity API `cloud-identity.groups.readonly` and `cloud-identity.groups`
 scopes. Enable the Cloud Identity API for the service account's Google Cloud
 project.
 Group reads are delegated to the invoking user's account in the configured
-**Google Groups Sync: organization domain**. Mattermost users without an
-organization address use **Google Groups Sync: fallback account email** for
-group reads. Select Mattermost users in **Google Groups Sync: admin delegation
-users** and configure **Google Groups Sync: admin email** to automatically use
+**Organization domain**. Mattermost users without an
+organization address use **Fallback account email** for
+group reads. Select Mattermost users in **Administrator delegation users**
+and configure **Delegated administrator email** to automatically use
 that admin account for their channel operations instead. Other users still use
 their own or the fallback account. Google Group management always uses the
 caller's own organization account, never switching to admin or fallback
@@ -156,7 +161,7 @@ denies that read, the plugin checks direct-member access with Cloud Identity
 using the same account, then retries the Directory read using the configured
 admin email. Other errors are not retried this way.
 
-In **Google Groups Sync: usergroups**, configure an existing Mattermost
+Under **Usergroup sync**, in **Google usergroup syncs**, configure an existing Mattermost
 `@usergroup`, a full Google group address ending in `@fysiksektionen.se`, and
 any excluded Mattermost users. Each usergroup may appear only once. These
 syncs use the configured admin email directly, include indirect Google group
@@ -170,9 +175,9 @@ usergroup membership changes.
 Use **Sync now** next to the usergroup matrix to run the saved configuration
 immediately; save any edits first.
 
-To report changes for manual application instead, enable **Google Groups Sync:
-report usergroup changes instead** and set **Google Groups Sync: usergroup
-report channel ID** to the destination channel ID. The plugin bot posts one
+To report changes for manual application instead, enable **Report usergroup
+changes instead** and set **Usergroup report channel ID** to the destination
+channel ID. The plugin bot posts one
 report per channel and updates it only when its contents change. When no
 changes remain, an existing report is updated without an `@channel` mention;
 no new report is created. If a sync fails, the previous report is left intact
@@ -180,9 +185,9 @@ and the error is logged. Changing the destination leaves the previous report
 in its old channel.
 
 Team and channel syncs default to the hourly schedule. To cycle continuously
-through them instead, set **Google Groups Sync: team and channel sync mode**
-to Continuous and configure **Google Groups Sync: continuous delay in
-seconds** (default 10, minimum 1). The delay starts after each scheduled
+through them instead, under **Teams and channels**, set **Sync mode**
+to Continuous and configure **Continuous sync delay in seconds** (default 10,
+minimum 1). The delay starts after each scheduled
 operation finishes, including failed attempts. Syncs are attempted in rotation,
 with team syncs ordered before channel syncs in each cycle. Configuration
 changes take effect without restarting the plugin. Initial and manual syncs
@@ -204,7 +209,7 @@ not add users to Mattermost through Cloud Identity.
 In these commands, group names may omit the domain; the configured
 organization domain is appended (for example, `team` becomes
 `team@fysiksektionen.se` with the default domain). Full group addresses remain
-supported. **Google Groups Sync: alternate Mattermost email domain** defaults to
+supported. **Alternate Mattermost email domain** under **Google Workspace access** defaults to
 `f.kth.se`. User addresses in that domain are treated as the same local part in
 the configured organization domain for `/google` delegation, group management,
 and channel membership matching. Clear the setting to disable the mapping.
@@ -306,7 +311,7 @@ access to verify both accounts.
 
 ## Default channels
 
-Enable **Default Channels: Module enabled?** in the plugin settings. Team admins
+Enable **Enable default channels** under **Default channels** in the plugin settings. Team admins
 (including system admins) can run:
 
 - `/default_channel set`: make the current public or private channel a default
@@ -341,8 +346,9 @@ since the server's configuration API does not support compare-and-swap updates.
 
 Requires Mattermost 11.11.0+, a reachable `ServiceSettings.SiteURL`, and the Go version in `go.mod`.
 
-**Team Join Category Fix: Enabled?** is disabled by default. When a user joins a
-team, their joined channels with a default category are queued for placement in
+**Enable category placement on team join** under **Category synchronization** is disabled by default
+and requires **Enable category synchronization**. When a user joins a team, their
+joined channels with a default category are queued for placement in
 that category, including Mattermost's built-in default channels. This setting is
 independent of the Default Channels module and does not cancel already queued
 jobs when disabled; those jobs pause until the fix is enabled again. Failures

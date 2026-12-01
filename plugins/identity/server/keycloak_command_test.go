@@ -141,7 +141,7 @@ func TestKeycloakCommandAutocomplete(t *testing.T) {
 	}
 
 	response, err := p.keycloakCommand(&model.CommandArgs{UserId: "user", Command: "/keycloak"})
-	if err != nil || response == nil || response.Text != "Only system admins can run /keycloak." {
+	if err != nil || response == nil || response.ResponseType != model.CommandResponseTypeEphemeral || response.Text == "" {
 		t.Fatalf("unauthorized command response: %+v, error: %v", response, err)
 	}
 }

@@ -27,57 +27,38 @@
             {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
             ]},
             {
-                "key": "debugging",
-                "title": "Debugging",
-                "settings": [
-                    {
-                        "key": "DebugLogging",
-                        "display_name": "Global: Log Debug Messages to Admin team",
-                        "type": "bool",
-                        "default": false,
-                        "help_text": "Log all debug messages to the Admin team."
-                    },
-                    {
-                        "key": "LoggingChannelID",
-                        "display_name": "Global: Channel ID To Send Debug Messages In",
-                        "type": "custom",
-                        "help_text": "Log all debug messages to the specified channel."
-                    }
-                ]
-            },
-            {
                 "key": "text-emojis",
-                "title": "Text Emojis Module",
+                "title": "Text emoticons",
                 "subtitle": "",
                 "header": null,
                 "footer": null,
                 "settings": [
                     {
                         "key": "ConvertToTextEmojies",
-                        "display_name": "Global: Prevent Text to Emoji Conversion",
+                        "display_name": "Prevent text-to-emoji conversion",
                         "type": "bool",
                         "default": false,
-                        "help_text": "Insert a zero-width space between : and )Dp( to create normal emojies."
+                        "help_text": "Insert a zero-width space in supported text emoticons to prevent emoji conversion."
                     }
                 ]
             },
             {
                 "key": "join-leave-free",
-                "title": "Join/Leave-free Module",
+                "title": "Join and leave message filtering",
                 "subtitle": "Prevents join/leave messages in configured channels.",
                 "header": null,
                 "footer": null,
                 "settings": [
                     {
                         "key": "JoinLeaveFree_OnOffBool",
-                        "display_name": "Join/Leave-free: Module enabled?",
+                        "display_name": "Enable join and leave message filtering",
                         "type": "bool",
                         "default": false,
                         "help_text": "This module is active in channels where @join-leave-free-bot is a member."
                     },
                     {
                         "key": "JoinLeaveFree_BotUserId",
-                        "display_name": "Join/Leave-free: Bot User ID",
+                        "display_name": "Filtering bot",
                         "type": "custom",
                         "help_text": "The ID of the bot that will decide which channels should be join/leave-free."
                     }
@@ -85,21 +66,21 @@
             },
             {
                 "key": "moderator",
-                "title": "Moderator Module",
+                "title": "Moderator reminders",
                 "subtitle": "Moderates channels by reminding users to add titles to their messages.",
                 "header": null,
                 "footer": null,
                 "settings": [
                     {
                         "key": "ModeratorBot_OnOffBool",
-                        "display_name": "Moderator: Module enabled?",
+                        "display_name": "Enable moderator reminders",
                         "type": "bool",
                         "default": false,
                         "help_text": "This module complains at posts that are not in the correct format (uses @moderator-bot as a front man)."
                     },
                     {
                         "key": "ModeratorBot_Channels",
-                        "display_name": "Moderator: Channels to Moderate (complain at messages without titles)",
+                        "display_name": "Channels to moderate",
                         "type": "custom",
                         "help_text": "A list of channels to complain at posts without titles."
                     }
@@ -107,14 +88,14 @@
             },
             {
                 "key": "reactions",
-                "title": "Reactions Mention Module",
+                "title": "Reactions mentions",
                 "subtitle": "Expands @reactions in thread replies to mention all reactors on the root post.",
                 "header": null,
                 "footer": null,
                 "settings": [
                     {
                         "key": "Reactions_OnOffBool",
-                        "display_name": "Reactions: Module enabled?",
+                        "display_name": "Enable reactions mentions",
                         "type": "bool",
                         "default": false,
                         "help_text": "When enabled, typing @reactions in a thread reply will be expanded to mention all users who reacted to the root post."

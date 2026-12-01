@@ -20,8 +20,12 @@ func adminError(status int, message string) *model.AppError {
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/admin/keycloak-account" {
+		p.serveAdminKeycloakAccount(w, r)
+		return
+	}
 	dashboard.Handler{
-		API: p.API, Actions: []string{"internationals", "keycloak_new_user"},
+		API: p.API, Actions: []string{"internationals", "keycloak_new_user", "keycloak_inspect"},
 		Options: p.adminOptions, Build: p.buildAdminPreview, Apply: p.applyAdminPreview,
 		Report:   func(message string) { p.reportError("Dashboard operation failed", "detail", message) },
 		Audit:    p.audit,
@@ -29,9 +33,70 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		Available: func(action string) bool {
 			config := p.getConfiguration()
 			return config.Enabled && ((action == "internationals" && config.InternationalStudents_OnOffBool) ||
-				(action == "keycloak_new_user" && config.KeycloakEnabled))
+				((action == "keycloak_new_user" || action == "keycloak_inspect") && config.KeycloakEnabled))
 		},
 	}.ServeHTTP(w, r)
+}
+
+func (p *Plugin) serveAdminKeycloakAccount(w http.ResponseWriter, r *http.Request) {
+	fail := func(status int, message string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
+	}
+	userID := r.Header.Get("Mattermost-User-Id")
+	if userID == "" {
+		fail(http.StatusUnauthorized, "Sign in to use the admin dashboard.")
+		return
+	}
+	if !p.API.HasPermissionTo(userID, model.PermissionManageSystem) {
+		fail(http.StatusForbidden, "Only system admins can access the admin dashboard.")
+		return
+	}
+	config := p.getConfiguration()
+	if !dashboard.Enabled(p.API) || !config.Enabled || !config.KeycloakEnabled {
+		fail(http.StatusServiceUnavailable, "The dashboard or Keycloak feature is disabled.")
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		fail(http.StatusMethodNotAllowed, "Method not allowed.")
+		return
+	}
+	var input struct {
+		Username string `json:"username"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&input) != nil || strings.TrimSpace(input.Username) == "" {
+		fail(http.StatusBadRequest, "Enter a Mattermost username.")
+		return
+	}
+	username := strings.TrimSpace(input.Username)
+	if !strings.HasPrefix(username, "@") {
+		username = "@" + username
+	}
+	user, err := p.migrationMattermostUser(username)
+	if err != nil {
+		fail(http.StatusBadRequest, "Could not look up the Mattermost user. Check the username and try again.")
+		return
+	}
+	if user.AuthData == nil || *user.AuthData == "" {
+		fail(http.StatusConflict, "The Mattermost user has no authentication data.")
+		return
+	}
+	match, err := p.getKeycloakUserByQueryWithUniqueness("q", "mattermostID:"+*user.AuthData, false, true)
+	if err != nil || match == nil || match.ID == "" {
+		fail(http.StatusBadGateway, "Could not find a unique linked Keycloak account.")
+		return
+	}
+	profile, err := p.getKeycloakUserDetails(match.ID)
+	if err != nil || profile == nil || profile.ID != match.ID || !slices.Contains(profile.Attributes["mattermostID"], *user.AuthData) {
+		fail(http.StatusBadGateway, "Could not verify the linked Keycloak account.")
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"username": user.Username, "auth_service": user.AuthService, "auth_data": user.AuthData, "keycloak": profile,
+	})
 }
 
 func (p *Plugin) adminOptions(_ context.Context, userID, teamID string) (map[string]any, *model.AppError) {

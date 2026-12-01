@@ -133,3 +133,52 @@ func TestIdentityDashboardPreviewIsUserBoundAndNeverStoresPassword(t *testing.T)
 		t.Fatalf("preview replay was accepted: %d", w.Code)
 	}
 }
+
+func TestIdentityDashboardKeycloakInspection(t *testing.T) {
+	p, base := newAdminTestPlugin(t)
+	base.users[1].AuthData = model.NewPointer("linked-id")
+	api := &dashboardIdentityAPI{adminTestAPI: base, kv: map[string][]byte{}}
+	p.SetAPI(api)
+	p.setConfiguration(&configuration{Enabled: true, KeycloakEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
+	mismatch := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/token"):
+			_, _ = w.Write([]byte(`{"access_token":"test"}`))
+		case strings.HasSuffix(r.URL.Path, "/users"):
+			_, _ = w.Write([]byte(`[{"id":"keycloak-id"}]`))
+		case strings.HasSuffix(r.URL.Path, "/users/keycloak-id"):
+			authData := "linked-id"
+			if mismatch {
+				authData = "other-id"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "keycloak-id", "attributes": map[string][]string{"mattermostID": {authData}}})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+		}
+	}))
+	t.Cleanup(server.Close)
+	oldURL := keycloakURL
+	keycloakURL = server.URL
+	t.Cleanup(func() { keycloakURL = oldURL })
+	call := func(actor string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/admin/keycloak-account", strings.NewReader(`{"username":"existing"}`))
+		r.Header.Set("Mattermost-User-Id", actor)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(nil, w, r)
+		return w
+	}
+	if w := call("other"); w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin inspection: %d", w.Code)
+	}
+	if w := call("admin"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "linked-id") || !strings.Contains(w.Body.String(), "keycloak-id") || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("inspection failed: %d %s", w.Code, w.Body.String())
+	}
+	if len(api.kv) != 0 {
+		t.Fatal("account details were stored")
+	}
+	mismatch = true
+	if w := call("admin"); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "other-id") {
+		t.Fatalf("unverified account exposed: %d %s", w.Code, w.Body.String())
+	}
+}

@@ -31,8 +31,8 @@ For a setting containing one selector, use `select_setting_factory.jsx`:
 ```jsx
 import createSelectSetting from '../select_setting_factory.jsx';
 
-const LoggingChannel = createSelectSetting({
+const ReportChannel = createSelectSetting({
     type: 'channels',
-    placeholder: 'Select logging channel',
+    placeholder: 'Select report channel',
 });
 ```

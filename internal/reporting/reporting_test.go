@@ -13,11 +13,16 @@ type testAPI struct {
 	plugin.API
 	posts []*model.Post
 	logs  []string
+	debug []string
 	fail  bool
 }
 
 func (a *testAPI) LogError(message string, fields ...any) {
 	a.logs = append(a.logs, fmt.Sprint(message, fields))
+}
+
+func (a *testAPI) LogDebug(message string, fields ...any) {
+	a.debug = append(a.debug, fmt.Sprint(message, fields))
 }
 
 func (a *testAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
@@ -48,7 +53,16 @@ func TestReportingDeliveryFailureIsLogged(t *testing.T) {
 	if len(api.logs) != 2 {
 		t.Fatalf("expected operation and delivery failure logs, got %v", api.logs)
 	}
+
 	if err := Audit(api, "bot", "channel", "audit"); err == nil {
 		t.Fatal("audit delivery failure was not returned")
+	}
+}
+
+func TestDebugWritesToServerLogNotChannel(t *testing.T) {
+	api := &testAPI{}
+	Debug(api, "Diagnostic", "count", 2)
+	if len(api.debug) != 1 || !strings.Contains(api.debug[0], "count 2") || len(api.logs) != 0 || len(api.posts) != 0 {
+		t.Fatalf("debug=%v errors=%v posts=%v", api.debug, api.logs, api.posts)
 	}
 }

@@ -22,37 +22,41 @@
             {"key": "general", "title": "General", "settings": [
             {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for administrative action audits."},
-            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false},
-            {"key": "TeamCommandsEnabled", "display_name": "Enable team and member commands", "type": "bool", "default": false},
-            {"key": "MassAddEnabled", "display_name": "Enable mass add", "type": "bool", "default": false},
-            {"key": "CategoriesEnabled", "display_name": "Enable category synchronization", "type": "bool", "default": false},
-            {"key": "TeamLeaveCleanupEnabled", "display_name": "Enable team leave cleanup", "type": "bool", "default": false}
+            {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
             ]},
             {
-                "key": "debugging",
-                "title": "Debugging",
+                "key": "team-membership",
+                "title": "Team membership",
                 "settings": [
-                    {"key": "DebugLogging", "display_name": "Log debug messages", "type": "bool", "default": false, "help_text": "Log debug messages to the configured channel."},
-                    {"key": "LoggingChannelID", "display_name": "Debug channel", "type": "custom", "help_text": "Channel for debug messages."}
+                    {"key": "TeamCommandsEnabled", "display_name": "Enable team and member commands", "type": "bool", "default": false},
+                    {"key": "TeamLeaveCleanupEnabled", "display_name": "Enable team leave cleanup", "type": "bool", "default": false}
+                ]
+            },
+            {
+                "key": "channel-membership",
+                "title": "Channel membership",
+                "settings": [
+                    {"key": "MassAddEnabled", "display_name": "Enable mass add", "type": "bool", "default": false}
                 ]
             },
             {
                 "key": "team-join-categories",
-                "title": "Team Join Category Fix",
-                "subtitle": "Places newly joined team channels in their default categories.",
+                "title": "Category synchronization",
+                "subtitle": "Synchronize default channel categories and place newly joined team channels in their default categories.",
                 "settings": [
-                    {"key": "TeamJoinCategories_OnOffBool", "display_name": "Team Join Category Fix: Enabled?", "type": "bool", "default": false, "help_text": "Queue category placement for a user's joined channels when they join a team, including Town Square and Off-Topic. Queued work pauses when disabled."}
+                    {"key": "CategoriesEnabled", "display_name": "Enable category synchronization", "type": "bool", "default": false},
+                    {"key": "TeamJoinCategories_OnOffBool", "display_name": "Enable category placement on team join", "type": "bool", "default": false, "help_text": "Requires category synchronization. Queue category placement for a user's joined channels when they join a team, including Town Square and Off-Topic. Queued work pauses when disabled."}
                 ]
             },
             {
                 "key": "default-channels",
-                "title": "Default Channels Module",
+                "title": "Default channels",
                 "subtitle": "Sort users into standard channels for teams",
                 "header": null,
                 "footer": null,
                 "settings": [
-                    {"key": "DefaultChannels_OnOffBool", "display_name": "Default Channels: Module enabled?", "type": "bool", "default": false, "help_text": "Automatically add new team members to configured channels. Team admins can use /default_channel set, unset, and list."},
-                    {"key": "DefaultChannels_Custom", "display_name": "Default Channels: Configuration", "type": "custom", "help_text": "Manage default channels by team and native category. Press Save to apply additions and removals. Newly added defaults add current team members in the background."}
+                    {"key": "DefaultChannels_OnOffBool", "display_name": "Enable default channels", "type": "bool", "default": false, "help_text": "Automatically add new team members to configured channels. Team admins can use /default_channel set, unset, and list."},
+                    {"key": "DefaultChannels_Custom", "display_name": "Default channel configuration", "type": "custom", "help_text": "Manage default channels by team and native category. Press Save to apply additions and removals. Newly added defaults add current team members in the background."}
                 ]
             }
         ]

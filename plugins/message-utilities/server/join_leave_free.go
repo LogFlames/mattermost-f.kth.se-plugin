@@ -3,11 +3,12 @@ package main
 import (
 	"errors"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
 func (p *Plugin) setupJoinLeaveFreeChannelIDs(configuration *configuration) error {
-	p.debug("JoinLeaveFree: Setting up channels")
+	reporting.Debug(p.API, "Setting up join and leave message filtering")
 	channelsByID := make(map[string]bool)
 
 	if configuration.JoinLeaveFree_BotUserId == "" {

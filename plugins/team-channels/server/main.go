@@ -20,8 +20,6 @@ type configuration struct {
 	MassAddEnabled               bool
 	CategoriesEnabled            bool
 	TeamLeaveCleanupEnabled      bool
-	DebugLogging                 bool
-	LoggingChannelID             string
 	TeamJoinCategories_OnOffBool bool
 	DefaultChannels_OnOffBool    bool
 	DefaultChannels_Custom       defaultChannelList

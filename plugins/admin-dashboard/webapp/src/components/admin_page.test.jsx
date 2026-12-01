@@ -39,7 +39,7 @@ beforeEach(async () => {
     };
     request = jest.fn(async (url) => {
         if (url.endsWith('/capabilities')) {
-            return {version: 1, actions: ['categories', 'internationals', 'default_set', 'default_unset', 'mass_add', 'keycloak_new_user']};
+            return {version: 1, actions: ['categories', 'internationals', 'default_set', 'default_unset', 'mass_add', 'keycloak_new_user', 'keycloak_inspect']};
         }
         if (url.includes('/options')) {
             return {system_admin: true, teams: [{id: 'team', name: 'Fysiksektionen', can_manage: true}], channels: [{id: 'news', name: 'News', category: 'Reception', can_add: true, is_default: false}]};
@@ -165,4 +165,24 @@ it('disables actions when their owner is unavailable or incompatible', async () 
     expect(container.querySelector('[role=alert]').textContent).toContain('unavailable or incompatible');
     expect(container.querySelector('fieldset').disabled).toBe(true);
     expect(request.mock.calls.some(([url]) => url.includes('/plugins/se.fysiksektionen.mattermost.identity/admin/capabilities'))).toBe(true);
+});
+
+it('inspects an account without creating a preview and clears details on edits', async () => {
+    request.mockImplementation(async (url) => {
+        if (url.endsWith('/capabilities')) {
+            return {version: 1, actions: ['keycloak_inspect']};
+        }
+        if (url.includes('/options')) {
+            return {system_admin: true, teams: [], channels: []};
+        }
+        return {username: 'example', keycloak: {email: 'example@example.org'}};
+    });
+    await act(async () => button('Inspect Keycloak account').click());
+    change('#admin-username', 'example');
+    await generate();
+    expect(request.mock.calls.find(([url]) => url.endsWith('/keycloak-account'))[1].body).toBe(JSON.stringify({username: 'example'}));
+    expect(container.querySelector('[aria-label="Keycloak account details"]').textContent).toContain('example@example.org');
+    expect(container.querySelector('[aria-label="Change preview"]')).toBe(null);
+    change('#admin-username', 'another');
+    expect(container.querySelector('[aria-label="Keycloak account details"]')).toBe(null);
 });

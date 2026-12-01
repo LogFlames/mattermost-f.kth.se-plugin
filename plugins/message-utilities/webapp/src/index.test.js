@@ -13,7 +13,6 @@ test('registers message utility settings under their plugin', async () => {
             'AuditChannelID',
             'ModeratorBot_Channels',
             'JoinLeaveFree_BotUserId',
-            'LoggingChannelID',
         ]);
     } finally {
         delete window.registerPlugin;

@@ -1,7 +1,7 @@
 import React from 'react';
 
 import manifest from '../../plugin.json';
-import {LoggingChannel, SelectChannel} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import {SelectChannel} from '../../../../webapp/src/shared/components/admin_settings/selectors';
 
 import DefaultChannelsSettings from './components/default_channels_settings';
 import {registerTeamLeaveCleanup} from './team_leave_cleanup';
@@ -19,7 +19,6 @@ class Plugin {
         registry.registerAdminConsoleCustomSetting('ErrorChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('DefaultChannels_Custom', TeamDefaultChannels);
-        registry.registerAdminConsoleCustomSetting('LoggingChannelID', LoggingChannel, {showTitle: true});
     }
 }
 

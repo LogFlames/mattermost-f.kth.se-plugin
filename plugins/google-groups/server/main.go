@@ -38,6 +38,7 @@ type configuration struct {
 	Enabled                                  bool
 	ErrorChannelID                           string
 	AuditChannelID                           string
+	AuditLevel                               string
 	GroupManagementEnabled                   bool
 	ChannelSyncEnabled                       bool
 	UsergroupSyncEnabled                     bool
@@ -146,7 +147,7 @@ func (p *Plugin) wakeGoogleGroupSync() {
 func (p *Plugin) OnConfigurationChange() error {
 	config := &configuration{
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
-		GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 10,
+		GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 10, AuditLevel: auditAll,
 	}
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
 		return fmt.Errorf("load Google Groups configuration: %w", err)
@@ -168,7 +169,16 @@ func (p *Plugin) OnConfigurationChange() error {
 		int64(config.GoogleGroupsSyncDelaySeconds) > math.MaxInt64/int64(time.Second) {
 		return fmt.Errorf("Google Groups Sync delay must be a positive number of seconds")
 	}
+	if !validAuditLevel(config.AuditLevel) {
+		return fmt.Errorf("Google Groups audit level must be large, syncs, users, or all")
+	}
+	p.configurationLock.RLock()
+	old := p.configuration
+	p.configurationLock.RUnlock()
 	p.setConfiguration(config.Clone())
+	if old != nil && p.pluginBot.UserId != "" {
+		p.auditUsergroupSyncConfigurationChanges(old.GoogleGroupsUsergroupSyncs, config.GoogleGroupsUsergroupSyncs)
+	}
 	return nil
 }
 

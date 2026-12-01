@@ -22,6 +22,11 @@ type Reporter struct {
 	last map[string]time.Time
 }
 
+// Debug writes structured diagnostic information to the Mattermost server log.
+func Debug(api plugin.API, message string, fields ...any) {
+	api.LogDebug(message, fields...)
+}
+
 // Error writes full diagnostic details to the server log and only the
 // operation name to the channel, where API errors might expose credentials.
 func (r *Reporter) Error(api plugin.API, botID, channelID, operation string, fields ...any) {

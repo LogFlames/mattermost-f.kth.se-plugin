@@ -80,6 +80,7 @@ type googleGroupSyncRecord struct {
 
 type googleGroupSyncPreview struct {
 	Key          string `json:"key"`
+	GroupEmail   string `json:"group_email"`
 	RecordHash   string `json:"record_hash"`
 	SnapshotHash string `json:"snapshot_hash"`
 	ActingEmail  string `json:"acting_email,omitempty"`
@@ -104,6 +105,7 @@ type googleGroupConfirmation struct {
 	ExpiresAt        int64                    `json:"expires_at"`
 	TargetChannelID  string                   `json:"target_channel_id,omitempty"`
 	SyncPreviews     []googleGroupSyncPreview `json:"sync_previews,omitempty"`
+	MemberCount      int                      `json:"member_count,omitempty"`
 }
 
 func googleUserFacingError(err error) string {
@@ -584,6 +586,7 @@ func (p *Plugin) googleGroupMemberCommand(args *model.CommandArgs) (*model.Comma
 			lines = append(lines, "_No direct members_")
 		}
 		response.Text = fmt.Sprintf("#### Direct members of `%s`\n\n%s", strings.ReplaceAll(snapshot.Group.Email, "`", "'"), strings.Join(lines, "\n"))
+		p.auditAt(auditUsers, fmt.Sprintf("User `%s` viewed direct members of Google Group `%s`.", args.UserId, snapshot.Group.Email))
 		return response, nil
 	}
 	user, err := p.migrationMattermostUser(fields[5])
@@ -733,6 +736,7 @@ func (p *Plugin) listGoogleGroupSyncs(args *model.CommandArgs) (*model.CommandRe
 	} else {
 		response.Text = "#### Google Group syncs for `~" + strings.ReplaceAll(channel.Name, "`", "'") + "` and this team\n\n" + cycle + "\n\n" + strings.Join(lines, "\n\n")
 	}
+	p.auditAt(auditUsers, fmt.Sprintf("User `%s` listed Google Group syncs in team `%s`, channel `%s`.", args.UserId, args.TeamId, channel.Id))
 	return response, nil
 }
 
@@ -841,8 +845,9 @@ func (p *Plugin) googleGroupSyncNow(args *model.CommandArgs) (*model.CommandResp
 			response.Text = message
 			return response, nil
 		}
+		plan.MemberCount = max(plan.MemberCount, len(snapshot.Members))
 		plan.SyncPreviews = append(plan.SyncPreviews, googleGroupSyncPreview{
-			Key: record.Key, RecordHash: googleGroupRecordHash(record.Data),
+			Key: record.Key, GroupEmail: job.GroupEmail, RecordHash: googleGroupRecordHash(record.Data),
 			SnapshotHash: googleGroupSnapshotHash(snapshot), ActingEmail: snapshotEmail,
 		})
 		introduction, err := p.googleGroupConfirmationIntroduction(snapshot, "", "")
@@ -1549,6 +1554,9 @@ func googleGroupSyncKey(teamID, channelID, groupEmail string) string {
 }
 
 func (p *Plugin) openGoogleGroupConfirmation(args *model.CommandArgs, plan googleGroupConfirmation, snapshot *googleDirectoryGroupSnapshot, channelName, action string) (*model.CommandResponse, *model.AppError) {
+	if plan.Action != "manage_add" && plan.Action != "manage_remove" {
+		plan.MemberCount = len(snapshot.Members)
+	}
 	introduction, err := p.googleGroupConfirmationIntroduction(snapshot, channelName, action)
 	if err != nil {
 		p.reportError("Filter Google Group members for confirmation failed", "group", snapshot.Group.Email, "error", err.Error())
@@ -1700,6 +1708,7 @@ func (p *Plugin) serveGoogleGroupConfirmation(w http.ResponseWriter, r *http.Req
 	}
 	message, err := p.applyGoogleGroupConfirmation(plan)
 	if err != nil {
+		p.auditConfirmation(plan, "failed or was incomplete")
 		fail(http.StatusOK, err.Error())
 		return
 	}
@@ -1707,7 +1716,7 @@ func (p *Plugin) serveGoogleGroupConfirmation(w http.ResponseWriter, r *http.Req
 	if strings.Contains(strings.ToLower(message), "but some") || strings.Contains(strings.ToLower(message), "some members could not") || strings.Contains(strings.ToLower(message), "failed") {
 		outcome = "completed with errors"
 	}
-	p.audit(fmt.Sprintf("Google Groups action `%s` %s by user `%s`: group `%s`, team `%s`, channel `%s`, member `%s`.", plan.Action, outcome, plan.UserID, plan.GroupEmail, plan.TeamID, plan.ChannelID, plan.MemberUserID))
+	p.auditConfirmation(plan, outcome)
 	if post := p.API.SendEphemeralPost(submission.UserId, &model.Post{
 		UserId: p.pluginBot.UserId, ChannelId: submission.ChannelId, Message: message,
 	}); post == nil {
@@ -2552,6 +2561,7 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 				p.reportError("Expire Google Group sync failed", "group", job.GroupEmail, "error", appErr.Error())
 			} else {
 				p.API.LogInfo("Google Group sync expired", "group", job.GroupEmail, "channel_id", job.ChannelID)
+				p.auditAt(auditSyncs, fmt.Sprintf("Google Group sync expired: group `%s`, team `%s`, channel `%s`.", job.GroupEmail, job.TeamID, job.ChannelID))
 			}
 			continue
 		}
@@ -2599,6 +2609,8 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 			if team == nil || team.DeleteAt != 0 {
 				if deleteErr := p.API.KVDelete(key); deleteErr != nil {
 					p.reportError("Delete Google Group sync for inactive team failed", "group", job.GroupEmail, "team_id", job.TeamID, "error", deleteErr.Error())
+				} else {
+					p.auditAt(auditSyncs, fmt.Sprintf("Google Group sync stopped for inactive team: group `%s`, team `%s`.", job.GroupEmail, job.TeamID))
 				}
 				continue
 			}
@@ -2613,6 +2625,8 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 				(channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate) {
 				if deleteErr := p.API.KVDelete(key); deleteErr != nil {
 					p.reportError("Delete Google Group sync for inactive channel failed", "group", job.GroupEmail, "error", deleteErr.Error())
+				} else {
+					p.auditAt(auditSyncs, fmt.Sprintf("Google Group sync stopped for inactive channel: group `%s`, team `%s`, channel `%s`.", job.GroupEmail, job.TeamID, job.ChannelID))
 				}
 				continue
 			}
@@ -2635,24 +2649,24 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 			if syncErr != nil {
 				p.reportError("Scheduled Google Group team sync completed with errors", "group", job.GroupEmail, "team_id", job.TeamID, "added", added, "error", syncErr.Error())
 				if added > 0 {
-					p.audit(fmt.Sprintf("Scheduled Google Group sync partially added %d members: group `%s`, team `%s`.", added, job.GroupEmail, job.TeamID))
+					p.auditAt(auditAll, fmt.Sprintf("Scheduled Google Group sync partially added %d members: group `%s`, team `%s`.", added, job.GroupEmail, job.TeamID))
 				}
 				continue
 			}
 			if added > 0 {
-				p.audit(fmt.Sprintf("Scheduled Google Group sync added %d members: group `%s`, team `%s`.", added, job.GroupEmail, job.TeamID))
+				p.auditAt(auditAll, fmt.Sprintf("Scheduled Google Group sync added %d members: group `%s`, team `%s`.", added, job.GroupEmail, job.TeamID))
 			}
 		} else {
 			added, syncErr := p.syncGoogleGroupMembers(snapshot, job)
 			if syncErr != nil {
 				p.reportError("Scheduled Google Group sync completed with errors", "group", job.GroupEmail, "channel_id", job.ChannelID, "added", added, "error", syncErr.Error())
 				if added > 0 {
-					p.audit(fmt.Sprintf("Scheduled Google Group sync partially added %d members: group `%s`, channel `%s`.", added, job.GroupEmail, job.ChannelID))
+					p.auditAt(auditAll, fmt.Sprintf("Scheduled Google Group sync partially added %d members: group `%s`, channel `%s`.", added, job.GroupEmail, job.ChannelID))
 				}
 				continue
 			}
 			if added > 0 {
-				p.audit(fmt.Sprintf("Scheduled Google Group sync added %d members: group `%s`, channel `%s`.", added, job.GroupEmail, job.ChannelID))
+				p.auditAt(auditAll, fmt.Sprintf("Scheduled Google Group sync added %d members: group `%s`, channel `%s`.", added, job.GroupEmail, job.ChannelID))
 			}
 		}
 		job.GroupName = googleGroupName(snapshot.Group)
