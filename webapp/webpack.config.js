@@ -1,7 +1,7 @@
 var path = require('path');
 
 module.exports = {
-    entry: ['./src/index.js'],
+    entry: ['./src/admin-dashboard_index.js'],
     resolve: {
         modules: ['src', 'node_modules', path.resolve(__dirname)],
         extensions: ['*', '.js', '.jsx', '.ts', '.tsx'],

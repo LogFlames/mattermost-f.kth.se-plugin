@@ -38,6 +38,9 @@ beforeEach(async () => {
         changes: Array.from({length: 26}, (_, index) => ({kind: 'category', user_id: `user-${index}`, username: `member-${index}`, channel_id: 'news', channel: 'News', before: 'Favorites', after: 'Reception'})),
     };
     request = jest.fn(async (url) => {
+        if (url.endsWith('/capabilities')) {
+            return {version: 1, actions: ['categories', 'internationals', 'default_set', 'default_unset', 'mass_add', 'keycloak_new_user']};
+        }
         if (url.includes('/options')) {
             return {system_admin: true, teams: [{id: 'team', name: 'Fysiksektionen', can_manage: true}], channels: [{id: 'news', name: 'News', category: 'Reception', can_add: true, is_default: false}]};
         }
@@ -67,6 +70,7 @@ afterEach(() => {
 
 it('hides the dashboard and discards reviewed changes when system admin access is removed', async () => {
     await generate();
+    expect(request.mock.calls.find(([url]) => url.endsWith('/preview'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.team-channels/admin/');
     expect(container.querySelector('[aria-label="Change preview"]')).not.toBe(null);
     request.mockClear();
     await act(async () => {
@@ -134,7 +138,7 @@ it('does not allow expired previews or hide a stale-state rejection', async () =
 });
 
 it('asks for a temporary password only after previewing a Keycloak account', async () => {
-    act(() => button('Create Keycloak account').click());
+    await act(async () => button('Create Keycloak account').click());
     for (const [field, value] of Object.entries({email: 'test@example.org', username: 'test-user', first_name: 'Test', last_name: 'User'})) {
         change(`#admin-${field}`, value);
     }
@@ -150,5 +154,15 @@ it('asks for a temporary password only after previewing a Keycloak account', asy
     await act(async () => button('Create account').click());
     const executeRequest = JSON.parse(request.mock.calls.find(([url]) => url.endsWith('/execute'))[1].body);
     expect(executeRequest).toEqual({preview_id: 'preview-id', password: 'temporary-test-password'});
+    expect(request.mock.calls.find(([url]) => url.endsWith('/preview'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.identity/admin/');
+    expect(request.mock.calls.find(([url]) => url.endsWith('/execute'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.identity/admin/');
     expect(container.textContent).not.toContain('temporary-test-password');
+});
+
+it('disables actions when their owner is unavailable or incompatible', async () => {
+    request.mockImplementationOnce(async () => ({version: 2, actions: []}));
+    await act(async () => button('Sync internationals').click());
+    expect(container.querySelector('[role=alert]').textContent).toContain('unavailable or incompatible');
+    expect(container.querySelector('fieldset').disabled).toBe(true);
+    expect(request.mock.calls.some(([url]) => url.includes('/plugins/se.fysiksektionen.mattermost.identity/admin/capabilities'))).toBe(true);
 });

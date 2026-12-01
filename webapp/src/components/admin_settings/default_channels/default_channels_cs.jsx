@@ -5,11 +5,12 @@ import Client4 from 'mattermost-redux/client/client4';
 import {generateId} from 'mattermost-redux/utils/helpers';
 import AsyncSelect from 'react-select/async';
 
-import manifest from '../../../manifest';
+import manifest from '../../../../../plugins/team-channels/plugin.json';
 
 export default class DefaultChannelsSettings extends React.PureComponent {
     static propTypes = {
         id: PropTypes.string.isRequired,
+        pluginId: PropTypes.string,
         config: PropTypes.object.isRequired,
         disabled: PropTypes.bool,
         setByEnv: PropTypes.bool,
@@ -24,7 +25,7 @@ export default class DefaultChannelsSettings extends React.PureComponent {
         this.container = React.createRef();
         this.client = new Client4();
         this.client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
-        this.url = `${this.client.getUrl()}/plugins/${manifest.id}/default-channels`;
+        this.url = `${this.client.getUrl()}/plugins/${props.pluginId || manifest.id}/default-channels`;
         this.state = {channels: [], ids: [], savedIDs: [], enabled: false, busy: true, error: '', message: '', selected: null};
     }
 

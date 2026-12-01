@@ -1,0 +1,116 @@
+{
+    "id": "se.fysiksektionen.mattermost.message-utilities",
+    "name": "Fysiksektionen Message Utilities",
+    "description": "Message formatting and moderation utilities",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {
+        "bundle_path": "webapp/dist/main.js"
+    },
+    "settings_schema": {
+        "header": "Message utilities settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {
+                "key": "debugging",
+                "title": "Debugging",
+                "settings": [
+                    {
+                        "key": "DebugLogging",
+                        "display_name": "Global: Log Debug Messages to Admin team",
+                        "type": "bool",
+                        "help_text": "Log all debug messages to the Admin team."
+                    },
+                    {
+                        "key": "LoggingChannelID",
+                        "display_name": "Global: Channel ID To Send Debug Messages In",
+                        "type": "custom",
+                        "help_text": "Log all debug messages to the specified channel."
+                    }
+                ]
+            },
+            {
+                "key": "text-emojis",
+                "title": "Text Emojis Module",
+                "subtitle": "",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "ConvertToTextEmojies",
+                        "display_name": "Global: Prevent Text to Emoji Conversion",
+                        "type": "bool",
+                        "help_text": "Insert a zero-width space between : and )Dp( to create normal emojies."
+                    }
+                ]
+            },
+            {
+                "key": "join-leave-free",
+                "title": "Join/Leave-free Module",
+                "subtitle": "Prevents join/leave messages in configured channels.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "JoinLeaveFree_OnOffBool",
+                        "display_name": "Join/Leave-free: Module enabled?",
+                        "type": "bool",
+                        "help_text": "This module is active in channels where @join-leave-free-bot is a member."
+                    },
+                    {
+                        "key": "JoinLeaveFree_BotUserId",
+                        "display_name": "Join/Leave-free: Bot User ID",
+                        "type": "custom",
+                        "help_text": "The ID of the bot that will decide which channels should be join/leave-free."
+                    }
+                ]
+            },
+            {
+                "key": "moderator",
+                "title": "Moderator Module",
+                "subtitle": "Moderates channels by reminding users to add titles to their messages.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "ModeratorBot_OnOffBool",
+                        "display_name": "Moderator: Module enabled?",
+                        "type": "bool",
+                        "help_text": "This module complains at posts that are not in the correct format (uses @moderator-bot as a front man)."
+                    },
+                    {
+                        "key": "ModeratorBot_Channels",
+                        "display_name": "Moderator: Channels to Moderate (complain at messages without titles)",
+                        "type": "custom",
+                        "help_text": "A list of channels to complain at posts without titles."
+                    }
+                ]
+            },
+            {
+                "key": "reactions",
+                "title": "Reactions Mention Module",
+                "subtitle": "Expands @reactions in thread replies to mention all reactors on the root post.",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {
+                        "key": "Reactions_OnOffBool",
+                        "display_name": "Reactions: Module enabled?",
+                        "type": "bool",
+                        "help_text": "When enabled, typing @reactions in a thread reply will be expanded to mention all users who reacted to the root post."
+                    }
+                ]
+            }
+        ]
+    }
+}

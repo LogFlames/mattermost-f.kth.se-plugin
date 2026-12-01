@@ -1,8 +1,31 @@
-# Fysiksektionen Mattermost Plugin
+# Fysiksektionen Mattermost plugins
 
-Customizes things in mattermost.fysiksektionen.se. Currently inserts zero-width spaces in emojies to keep text emojies for :) and :D.
+Independent customizations for Mattermost 11.11 or later:
 
-To easily deploy create `set_secret.sh` which exports MM\_ADMIN\_TOKEN as an environment variable. The script `deploy.sh` will then raise the file upload limit, build and upload, and lower the upload limit to the old value.
+- [Statistics](plugins/statistics/README.md)
+- [Translator](plugins/translator/README.md)
+- [Message utilities](plugins/message-utilities/README.md)
+- [Google Groups](plugins/google-groups/README.md)
+- [Identity and onboarding](plugins/identity/README.md)
+- [Teams and channels](plugins/team-channels/README.md)
+- [Admin dashboard](plugins/admin-dashboard/README.md)
+
+Install only the plugins you need. Identity requires teams and channels for
+international default-channel muting and category placement; other identity
+features work independently. The admin dashboard uses the corresponding
+feature plugin for each action.
+
+Fresh installations only: configuration, state, bots, and URLs are not
+migrated. Do not run these plugins alongside the older monolith, which has
+overlapping commands, hooks, and scheduled jobs.
+
+The old notification-free and website-publisher settings were not implemented
+and are not included in these plugins.
+
+Run `npm ci --prefix webapp` once, then `make dist` to build every bundle or
+`make -C plugins/<name> dist` for one plugin. Upload each tarball from that
+plugin's `dist/` directory in the Mattermost System Console. Run `make test-ci`
+and `make check-style` for tests, race checks, lint, and type checking.
 
 ## Keycloak Integration
 
@@ -51,7 +74,8 @@ Review existing customized templates for login instructions before sending them.
 
 ## Message statistics
 
-Signed-in users can open `/plug/se.fysiksektionen.mattermost.plugin/stats` to compare
+Install the separate [Message statistics plugin](plugins/statistics/README.md).
+Signed-in users can open `/plug/se.fysiksektionen.mattermost.statistics/stats` to compare
 message counts, character totals, and characters per message. Filter by team or public
 channel and select users individually, by channel membership, or by thread authors.
 Press **Show** to load results. The URL preserves the filters for sharing.
@@ -65,6 +89,8 @@ direct and group messages. Channel selectors only list active public channels ac
 all teams; thread selection requires read access. Reports return aggregates, not message text.
 
 ## Translator
+
+Install the separate [Translator plugin](plugins/translator/README.md).
 
 The Translator module uses a configurable Mistral model to translate configured
 Mattermost posts and posts marked with the `english` reaction. The
@@ -88,6 +114,8 @@ Successful translations are posted to the audit channel only when an audit
 channel is configured.
 
 ## Google Groups
+
+Install the separate [Google Groups plugin](plugins/google-groups/README.md).
 
 Configure **Google Groups Sync: Service account JSON key** with a service
 account authorized for domain-wide delegation and the Google Directory API
@@ -320,7 +348,7 @@ An ephemeral completion report shows channels moved (including member-sidebar mo
 and categories created/deleted. Counts track successful operations; a crash between a
 change and saving its count can undercount.
 
-Startup ensures `f.kth.se-plugin-bot` exists with `system_admin`. REST requests use
+Startup ensures `f-team-channels` exists with `system_admin`. REST requests use
 short-lived bot sessions; tokens stay in memory and existing access tokens are untouched.
 Concurrent manual sidebar edits can race with synchronization, including empty-category deletion.
 
@@ -334,195 +362,3 @@ plugin webapp is loaded; it does not make additional channel-leave API requests.
 * Issue related to this: https://github.com/mattermost/mattermost/issues/40273
 
 Verify with `go test -race ./...`, `go vet ./...`, and `make dist`.
-
-Se template readme below:
-
-# Plugin Starter Template [![CircleCI branch](https://img.shields.io/circleci/project/github/mattermost/mattermost-plugin-starter-template/master.svg)](https://circleci.com/gh/mattermost/mattermost-plugin-starter-template)
-
-This plugin serves as a starting point for writing a Mattermost plugin. Feel free to base your own plugin off this repository.
-
-To learn more about plugins, see [our plugin documentation](https://developers.mattermost.com/extend/plugins/).
-
-This template requires node v16 and npm v8. You can download and install nvm to manage your node versions by following the instructions [here](https://github.com/nvm-sh/nvm). Once you've setup the project simply run `nvm i` within the root folder to use the suggested version of node.
-
-## Getting Started
-Use GitHub's template feature to make a copy of this repository by clicking the "Use this template" button.
-
-Alternatively shallow clone the repository matching your plugin name:
-```
-git clone --depth 1 https://github.com/mattermost/mattermost-plugin-starter-template com.example.my-plugin
-```
-
-Note that this project uses [Go modules](https://github.com/golang/go/wiki/Modules). Be sure to locate the project outside of `$GOPATH`.
-
-Edit the following files:
-1. `plugin.json` with your `id`, `name`, and `description`:
-```json
-{
-    "id": "com.example.my-plugin",
-    "name": "My Plugin",
-    "description": "A plugin to enhance Mattermost."
-}
-```
-
-2. `go.mod` with your Go module path, following the `<hosting-site>/<repository>/<module>` convention:
-```
-module github.com/example/my-plugin
-```
-
-3. `.golangci.yml` with your Go module path:
-```yml
-linters-settings:
-  # [...]
-  goimports:
-    local-prefixes: github.com/example/my-plugin
-```
-
-Build your plugin:
-```
-make
-```
-
-This will produce a single plugin file (with support for multiple architectures) for upload to your Mattermost server:
-
-```
-dist/com.example.my-plugin.tar.gz
-```
-
-## Development
-
-To avoid having to manually install your plugin, build and deploy your plugin using one of the following options. In order for the below options to work, you must first enable plugin uploads via your config.json or API and restart Mattermost.
-
-```json
-    "PluginSettings" : {
-        ...
-        "EnableUploads" : true
-    }
-```
-
-### Deploying with Local Mode
-
-If your Mattermost server is running locally, you can enable [local mode](https://docs.mattermost.com/administration/mmctl-cli-tool.html#local-mode) to streamline deploying your plugin. Edit your server configuration as follows:
-
-```json
-{
-    "ServiceSettings": {
-        ...
-        "EnableLocalMode": true,
-        "LocalModeSocketLocation": "/var/tmp/mattermost_local.socket"
-    },
-}
-```
-
-and then deploy your plugin:
-```
-make deploy
-```
-
-You may also customize the Unix socket path:
-```bash
-export MM_LOCALSOCKETPATH=/var/tmp/alternate_local.socket
-make deploy
-```
-
-If developing a plugin with a webapp, watch for changes and deploy those automatically:
-```bash
-export MM_SERVICESETTINGS_SITEURL=http://localhost:8065
-export MM_ADMIN_TOKEN=j44acwd8obn78cdcx7koid4jkr
-make watch
-```
-
-### Deploying with credentials
-
-Alternatively, you can authenticate with the server's API with credentials:
-```bash
-export MM_SERVICESETTINGS_SITEURL=http://localhost:8065
-export MM_ADMIN_USERNAME=admin
-export MM_ADMIN_PASSWORD=password
-make deploy
-```
-
-or with a [personal access token](https://docs.mattermost.com/developer/personal-access-tokens.html):
-```bash
-export MM_SERVICESETTINGS_SITEURL=http://localhost:8065
-export MM_ADMIN_TOKEN=j44acwd8obn78cdcx7koid4jkr
-make deploy
-```
-
-### Releasing new versions
-
-The version of a plugin is determined at compile time, automatically populating a `version` field in the [plugin manifest](plugin.json):
-* If the current commit matches a tag, the version will match after stripping any leading `v`, e.g. `1.3.1`.
-* Otherwise, the version will combine the nearest tag with `git rev-parse --short HEAD`, e.g. `1.3.1+d06e53e1`.
-* If there is no version tag, an empty version will be combined with the short hash, e.g. `0.0.0+76081421`.
-
-To disable this behaviour, manually populate and maintain the `version` field.
-
-## How to Release
-
-To trigger a release, follow these steps:
-
-1. **For Patch Release:** Run the following command:
-    ```
-    make patch
-    ```
-   This will release a patch change.
-
-2. **For Minor Release:** Run the following command:
-    ```
-    make minor
-    ```
-   This will release a minor change.
-
-3. **For Major Release:** Run the following command:
-    ```
-    make major
-    ```
-   This will release a major change.
-
-4. **For Patch Release Candidate (RC):** Run the following command:
-    ```
-    make patch-rc
-    ```
-   This will release a patch release candidate.
-
-5. **For Minor Release Candidate (RC):** Run the following command:
-    ```
-    make minor-rc
-    ```
-   This will release a minor release candidate.
-
-6. **For Major Release Candidate (RC):** Run the following command:
-    ```
-    make major-rc
-    ```
-   This will release a major release candidate.
-
-## Q&A
-
-### How do I make a server-only or web app-only plugin?
-
-Simply delete the `server` or `webapp` folders and remove the corresponding sections from `plugin.json`. The build scripts will skip the missing portions automatically.
-
-### How do I include assets in the plugin bundle?
-
-Place them into the `assets` directory. To use an asset at runtime, build the path to your asset and open as a regular file:
-
-```go
-bundlePath, err := p.API.GetBundlePath()
-if err != nil {
-    return errors.Wrap(err, "failed to get bundle path")
-}
-
-profileImage, err := ioutil.ReadFile(filepath.Join(bundlePath, "assets", "profile_image.png"))
-if err != nil {
-    return errors.Wrap(err, "failed to read profile image")
-}
-
-if appErr := p.API.SetProfileImage(userID, profileImage); appErr != nil {
-    return errors.Wrap(err, "failed to set profile image")
-}
-```
-
-### How do I build the plugin with unminified JavaScript?
-Setting the `MM_DEBUG` environment variable will invoke the debug builds. The simplist way to do this is to simply include this variable in your calls to `make` (e.g. `make dist MM_DEBUG=1`).

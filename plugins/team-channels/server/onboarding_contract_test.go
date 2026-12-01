@@ -1,0 +1,69 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/teamchannels"
+	"github.com/mattermost/mattermost/server/public/model"
+)
+
+func TestOnboardingContract(t *testing.T) {
+	p, api := newDefaultChannelTestPlugin(t)
+	userID, channelID := model.NewId(), model.NewId()
+	api.channels[channelID] = model.Channel{Id: channelID, TeamId: model.NewId(), Type: model.ChannelTypeOpen, DefaultCategoryName: "Welcome"}
+	api.members = model.ChannelMembers{{ChannelId: channelID, UserId: userID}}
+	api.settings["defaultchannels_custom"] = []string{channelID}
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, caller, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if caller != "" {
+			r.Header.Set("Mattermost-Plugin-ID", caller)
+		}
+		w := httptest.NewRecorder()
+		p.ServeHTTP(nil, w, r)
+		return w
+	}
+	for _, caller := range []string{"", "some-other-plugin"} {
+		if got := request(http.MethodGet, teamchannels.Defaults, caller, "").Code; got != http.StatusForbidden {
+			t.Fatalf("caller %q got %d", caller, got)
+		}
+	}
+	w := request(http.MethodGet, teamchannels.Defaults, teamchannels.IdentityID, "")
+	var defaults teamchannels.DefaultChannels
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &defaults) != nil || defaults.Version != teamchannels.Version || len(defaults.ChannelIDs) != 1 || defaults.ChannelIDs[0] != channelID {
+		t.Fatalf("unexpected defaults: %d %s", w.Code, w.Body.String())
+	}
+	body := `{"user_id":"` + userID + `","channel_id":"` + channelID + `"}`
+	w = request(http.MethodPost, teamchannels.Placement, teamchannels.IdentityID, body)
+	if w.Code != http.StatusOK || len(api.kv) != 1 {
+		t.Fatalf("placement not queued: %d %s jobs=%d", w.Code, w.Body.String(), len(api.kv))
+	}
+	for _, data := range api.kv {
+		var job categoryJob
+		if err := json.Unmarshal(data, &job); err != nil || job.ChannelID != channelID || !job.FixedScope || len(job.Pending) != 1 {
+			t.Fatalf("invalid category job: %s", data)
+		}
+		if _, ok := job.Pending[userID]; !ok {
+			t.Fatalf("missing queued user: %s", data)
+		}
+	}
+	api.failSave = true
+	if got := request(http.MethodPost, teamchannels.Placement, teamchannels.IdentityID, body).Code; got != http.StatusServiceUnavailable {
+		t.Fatalf("queue failure returned %d", got)
+	}
+	api.failSave = false
+	api.members = nil
+	if got := request(http.MethodPost, teamchannels.Placement, teamchannels.IdentityID, body).Code; got != http.StatusConflict {
+		t.Fatalf("non-member placement returned %d", got)
+	}
+	if got := request(http.MethodPost, teamchannels.Placement, teamchannels.IdentityID, body+` {}`).Code; got != http.StatusBadRequest {
+		t.Fatalf("trailing data returned %d", got)
+	}
+}

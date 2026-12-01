@@ -2,7 +2,7 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import Client4 from 'mattermost-redux/client/client4';
 
-import manifest from '../../manifest';
+import manifest from '../../../../plugins/google-groups/plugin.json';
 import ConfirmModal from '../widgets/confirmation_modal';
 
 function formatUTC(value) {

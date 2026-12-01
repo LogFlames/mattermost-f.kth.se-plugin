@@ -85,7 +85,7 @@ test('runs the saved usergroup configuration and reports failures', async () => 
     });
     const button = Array.from(container.querySelectorAll('button')).find((item) => item.textContent === 'Sync now');
     await act(async () => button.click());
-    expect(client.doFetch).toHaveBeenCalledWith(expect.stringContaining('/google-groups/usergroup-syncs/run'), {method: 'post'});
+    expect(client.doFetch).toHaveBeenCalledWith('https://example.org/plugins/se.fysiksektionen.mattermost.google-groups/google-groups/usergroup-syncs/run', {method: 'post'});
     expect(container.textContent).toContain('Usergroup syncs completed using the saved configuration.');
     await act(async () => button.click());
     expect(container.querySelector('[role="alert"]').textContent).toBe('Sync failed');

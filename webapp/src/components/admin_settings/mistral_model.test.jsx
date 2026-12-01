@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom';
 import {act, Simulate} from 'react-dom/test-utils';
 import Client4 from 'mattermost-redux/client/client4';
 
-import MistralModelSetting from './mistral_model';
+import {createMistralModelSetting} from './mistral_model';
 
 jest.mock('mattermost-redux/client/client4');
 
@@ -17,7 +17,8 @@ let container;
 let fetchModels;
 let changes;
 
-async function mount(value = 'ministral-14b-2512', flags = {}) {
+async function mount(value = 'ministral-14b-2512', flags = {}, pluginId = 'se.fysiksektionen.mattermost.translator') {
+    const MistralModelSetting = createMistralModelSetting(pluginId);
     function Form() {
         const [draft, setDraft] = useState(value);
         return (
@@ -62,6 +63,7 @@ afterEach(() => {
 
 it('changes reasoning options and metadata with the draft model, retaining only compatible effort', async () => {
     await mount();
+    expect(fetchModels).toHaveBeenCalledWith('/plugins/se.fysiksektionen.mattermost.translator/mistral/models', {method: 'get'});
     expect(changes).not.toHaveBeenCalled();
     expect(container.querySelector('#model-reasoning').disabled).toBe(true);
     select('model', 'mistral-large-4');
@@ -80,6 +82,11 @@ it('changes reasoning options and metadata with the draft model, retaining only 
     select('model', 'ministral-14b-2512');
     expect(changes).toHaveBeenLastCalledWith({id: 'ministral-14b-2512', reasoning_effort: ''});
     expect(container.querySelector('#model-reasoning').disabled).toBe(true);
+});
+
+it('loads models from the owning plugin', async () => {
+    await mount('ministral-14b-2512', {}, 'example.other-plugin');
+    expect(fetchModels).toHaveBeenCalledWith('/plugins/example.other-plugin/mistral/models', {method: 'get'});
 });
 
 it('restores a saved selection without changing it and preserves it when refresh fails', async () => {

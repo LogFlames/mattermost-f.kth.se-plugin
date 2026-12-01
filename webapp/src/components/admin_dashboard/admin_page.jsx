@@ -4,7 +4,8 @@ import {connect} from 'react-redux';
 import Client4 from 'mattermost-redux/client/client4';
 import {isCurrentUserSystemAdmin} from 'mattermost-redux/selectors/entities/users';
 
-import manifest from '../../manifest';
+import teamManifest from '../../../../plugins/team-channels/plugin.json';
+import identityManifest from '../../../../plugins/identity/plugin.json';
 
 import styles from './styles';
 
@@ -24,10 +25,13 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         instance.setUrl(siteURL.replace(/\/$/, ''));
         return instance;
     }, [siteURL]);
-    const baseURL = `${client.getUrl()}/plugins/${manifest.id}/admin`;
     const [input, setInput] = useState({action: 'categories', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: ''});
+    const identityAction = input.action === 'internationals' || input.action === 'keycloak_new_user';
+    const owner = identityAction ? identityManifest : teamManifest;
+    const baseURL = `${client.getUrl()}/plugins/${owner.id}/admin`;
     const [options, setOptions] = useState({teams: [], channels: [], system_admin: false});
     const [loading, setLoading] = useState(true);
+    const [available, setAvailable] = useState(false);
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
     const [preview, setPreview] = useState(null);
@@ -62,12 +66,23 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
             };
         }
         setLoading(true);
-        client.doFetch(`${baseURL}/options?team_id=${encodeURIComponent(input.team_id)}`, {method: 'get'}).
+        setAvailable(false);
+        client.doFetch(`${baseURL}/capabilities`, {method: 'get'}).
+            then((capabilities) => {
+                if (capabilities.version !== 1 || !Array.isArray(capabilities.actions) || !capabilities.actions.includes(input.action)) {
+                    throw new Error('The feature plugin does not support this dashboard action.');
+                }
+                return client.doFetch(`${baseURL}/options?team_id=${encodeURIComponent(input.team_id)}`, {method: 'get'});
+            }).
             then((data) => {
                 if (active) {
+                    if (!Array.isArray(data.teams) || !Array.isArray(data.channels)) {
+                        throw new Error('The feature plugin returned invalid options.');
+                    }
                     data.teams.sort((a, b) => a.name.localeCompare(b.name));
                     data.channels.sort((a, b) => a.name.localeCompare(b.name));
                     setOptions(data);
+                    setAvailable(true);
                     if (!input.team_id && data.teams.length) {
                         setInput((value) => ({...value, team_id: data.teams[0].id}));
                     }
@@ -76,7 +91,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
             catch((err) => {
                 if (active) {
                     setOptions({teams: [], channels: [], system_admin: false});
-                    setError(err.message || 'Could not load available actions. Reload to retry.');
+                    setError(`${owner.name} is unavailable or incompatible: ${err.message || 'Could not load available actions.'}`);
                 }
             }).
             finally(() => {
@@ -87,7 +102,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         return () => {
             active = false;
         };
-    }, [client, currentUserID, systemAdmin, input.team_id, refresh]);
+    }, [client, currentUserID, systemAdmin, baseURL, input.action, input.team_id, refresh]);
 
     useEffect(() => {
         const timer = preview ? setInterval(() => setNow(Date.now()), 1000) : null;
@@ -222,7 +237,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                             >
                                 <h2>{action.label}</h2>
                                 <p className='admin-muted'>{action.description}</p>
-                                <fieldset disabled={Boolean(busy) || loading}>
+                                <fieldset disabled={Boolean(busy) || loading || !available}>
                                     <div className='admin-fields'>
                                         {!account && (
                                             <label htmlFor='admin-team'>{'Team'}

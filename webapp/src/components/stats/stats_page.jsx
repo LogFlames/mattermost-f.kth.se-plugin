@@ -5,7 +5,7 @@ import Client4 from 'mattermost-redux/client/client4';
 import Select from 'react-select';
 import AsyncSelect from 'react-select/async';
 
-import manifest from '../../manifest';
+import manifest from '../../../../plugins/statistics/plugin.json';
 
 import StatsCharts from './stats_charts';
 import {dateRange, readStatsFilters, statsFilterQuery} from './stats_filters';

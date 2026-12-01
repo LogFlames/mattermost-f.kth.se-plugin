@@ -1,0 +1,282 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/googlehttp"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mattermostutil"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/plugin"
+)
+
+const (
+	googleDirectoryURL                = "https://admin.googleapis.com/admin/directory/v1"
+	googleGroupsSyncServiceAccountKey = "GoogleGroupsSyncServiceAccountKey"
+)
+
+type googleDirectoryUser struct {
+	ID           string `json:"id"`
+	PrimaryEmail string `json:"primaryEmail"`
+	Name         struct {
+		GivenName  string `json:"givenName"`
+		FamilyName string `json:"familyName"`
+	} `json:"name"`
+}
+
+type configuration struct {
+	GoogleGroupsSyncServiceAccountKey        string
+	GoogleGroupsSyncAdminEmail               string
+	GoogleGroupsSyncFallbackEmail            string
+	GoogleGroupsSyncDomain                   string
+	GoogleGroupsSyncAlternateDomain          string
+	GoogleGroupsSyncAdminUsers               []string
+	GoogleGroupsUsergroupSyncs               []googleUsergroupSync
+	GoogleGroupsUsergroupSyncReportOnly      bool
+	GoogleGroupsUsergroupSyncReportChannelID string
+	GoogleGroupsSyncMode                     string
+	GoogleGroupsSyncDelaySeconds             int
+	GoogleGroupChannelTeamAdminThreshold     int
+	GoogleGroupChannelSystemAdminThreshold   int
+}
+
+func (c *configuration) Clone() *configuration {
+	clone := *c
+	clone.GoogleGroupsSyncAdminUsers = slices.Clone(c.GoogleGroupsSyncAdminUsers)
+	clone.GoogleGroupsUsergroupSyncs = slices.Clone(c.GoogleGroupsUsergroupSyncs)
+	for i := range clone.GoogleGroupsUsergroupSyncs {
+		clone.GoogleGroupsUsergroupSyncs[i].ExcludedUsers = slices.Clone(c.GoogleGroupsUsergroupSyncs[i].ExcludedUsers)
+	}
+	return &clone
+}
+
+type Plugin struct {
+	plugin.MattermostPlugin
+	configurationLock       sync.RWMutex
+	configuration           *configuration
+	googleSyncWake          chan struct{}
+	googleUsergroupSyncWake chan struct{}
+	pluginBot               model.Bot
+	workers                 *worker.Group
+}
+
+func (p *Plugin) getConfiguration() *configuration {
+	p.configurationLock.RLock()
+	defer p.configurationLock.RUnlock()
+	if p.configuration == nil {
+		return &configuration{}
+	}
+	return p.configuration
+}
+
+func (p *Plugin) setConfiguration(config *configuration) {
+	p.configurationLock.Lock()
+	defer p.configurationLock.Unlock()
+	if p.configuration == config && config != nil {
+		panic("setConfiguration called with the existing configuration")
+	}
+	old := p.configuration
+	p.configuration = config
+	if p.googleSyncWake != nil {
+		select {
+		case p.googleSyncWake <- struct{}{}:
+		default:
+		}
+	}
+	if p.googleUsergroupSyncWake != nil && !sameGoogleUsergroupSyncSettings(old, config) {
+		select {
+		case p.googleUsergroupSyncWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func sameGoogleUsergroupSyncSettings(a, b *configuration) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.GoogleGroupsSyncServiceAccountKey == b.GoogleGroupsSyncServiceAccountKey &&
+		a.GoogleGroupsSyncAdminEmail == b.GoogleGroupsSyncAdminEmail &&
+		a.GoogleGroupsSyncFallbackEmail == b.GoogleGroupsSyncFallbackEmail &&
+		a.GoogleGroupsSyncDomain == b.GoogleGroupsSyncDomain &&
+		a.GoogleGroupsSyncAlternateDomain == b.GoogleGroupsSyncAlternateDomain &&
+		a.GoogleGroupsUsergroupSyncReportOnly == b.GoogleGroupsUsergroupSyncReportOnly &&
+		a.GoogleGroupsUsergroupSyncReportChannelID == b.GoogleGroupsUsergroupSyncReportChannelID &&
+		reflect.DeepEqual(a.GoogleGroupsUsergroupSyncs, b.GoogleGroupsUsergroupSyncs)
+}
+
+func (p *Plugin) wakeGoogleGroupSync() {
+	p.configurationLock.RLock()
+	defer p.configurationLock.RUnlock()
+	if p.googleSyncWake != nil {
+		select {
+		case p.googleSyncWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (p *Plugin) OnConfigurationChange() error {
+	config := &configuration{
+		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
+		GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 10,
+	}
+	if err := p.API.LoadPluginConfiguration(config); err != nil {
+		return fmt.Errorf("load Google Groups configuration: %w", err)
+	}
+	if config.GoogleGroupChannelTeamAdminThreshold < 0 ||
+		config.GoogleGroupChannelSystemAdminThreshold < config.GoogleGroupChannelTeamAdminThreshold {
+		return fmt.Errorf("Google Groups Sync thresholds must be non-negative and the system admin threshold must not be less than the team admin threshold")
+	}
+	if err := validateGoogleUsergroupSyncs(config.GoogleGroupsUsergroupSyncs); err != nil {
+		return fmt.Errorf("invalid Google usergroup sync configuration: %w", err)
+	}
+	if config.GoogleGroupsUsergroupSyncReportOnly && !model.IsValidId(config.GoogleGroupsUsergroupSyncReportChannelID) {
+		return fmt.Errorf("Google usergroup sync report channel must be a valid channel ID")
+	}
+	if config.GoogleGroupsSyncMode != "hourly" && config.GoogleGroupsSyncMode != "continuous" {
+		return fmt.Errorf("Google Groups Sync mode must be hourly or continuous")
+	}
+	if config.GoogleGroupsSyncDelaySeconds <= 0 ||
+		int64(config.GoogleGroupsSyncDelaySeconds) > math.MaxInt64/int64(time.Second) {
+		return fmt.Errorf("Google Groups Sync delay must be a positive number of seconds")
+	}
+	p.setConfiguration(config.Clone())
+	return nil
+}
+
+func (p *Plugin) OnActivate() error {
+	account, err := bot.Ensure(p.API, model.Bot{
+		Username: "f-google-groups", DisplayName: "Google Groups",
+		Description: "Reports and manages Google Groups synchronization.",
+	})
+	if err != nil {
+		return err
+	}
+	p.pluginBot = *account
+	for _, command := range []*model.Command{
+		{Trigger: "google", AutoComplete: true, AutoCompleteHint: "group add|remove|team|sync|manage ...", AutoCompleteDesc: "Add/remove Google Groups to channels and teams"},
+		{Trigger: "ggroup", AutoComplete: true, AutoCompleteHint: "add|remove|team|sync|manage ...", AutoCompleteDesc: "Add/remove Google Groups to channels and teams (alias)"},
+	} {
+		if appErr := p.API.RegisterCommand(command); appErr != nil {
+			return appErr
+		}
+	}
+	location, err := time.LoadLocation("Europe/Stockholm")
+	if err != nil {
+		return fmt.Errorf("load usergroup sync time zone: %w", err)
+	}
+	p.configurationLock.Lock()
+	p.googleSyncWake = make(chan struct{}, 1)
+	wake := p.googleSyncWake
+	p.googleUsergroupSyncWake = make(chan struct{}, 1)
+	usergroupWake := p.googleUsergroupSyncWake
+	p.configurationLock.Unlock()
+	p.workers = worker.Start(context.Background(),
+		func(ctx context.Context) { p.runContinuousGoogleGroupSyncs(ctx, wake) },
+		func(ctx context.Context) {
+			p.runGoogleUsergroupSyncWorker(ctx, usergroupWake, location, nextGoogleUsergroupSyncRun(time.Now(), location))
+		},
+		func(ctx context.Context) { p.runHourlyGoogleGroupWorker(ctx) },
+	)
+	return nil
+}
+
+func (p *Plugin) runHourlyGoogleGroupWorker(ctx context.Context) {
+	next := nextGoogleGroupSyncRun(time.Now())
+	for {
+		if _, ok := worker.Wait(ctx, nil, time.Until(next)); !ok {
+			return
+		}
+		p.runGoogleGroupSyncJobs(ctx)
+		next = nextGoogleGroupSyncRun(time.Now())
+	}
+}
+
+func (p *Plugin) OnDeactivate() error {
+	if p.workers != nil {
+		p.workers.Stop()
+	}
+	return nil
+}
+
+func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
+	fields := strings.Fields(args.Command)
+	if len(fields) == 0 {
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "Missing command."}, nil
+	}
+	trigger := strings.TrimPrefix(fields[0], "/")
+	if (trigger == "google" && len(fields) > 3) || (trigger == "ggroup" && len(fields) > 2) {
+		_ = p.API.SendEphemeralPost(args.UserId, &model.Post{
+			UserId: p.pluginBot.UserId, ChannelId: args.ChannelId,
+			Message: fmt.Sprintf("You just sent:\n```text\n%s\n```", args.Command), Type: model.PostTypeEphemeral,
+		})
+	}
+	switch trigger {
+	case "google":
+		return p.googleGroupCommand(args)
+	case "ggroup":
+		expanded := *args
+		expanded.Command = "/google group " + strings.Join(fields[1:], " ")
+		response, err := p.googleGroupCommand(&expanded)
+		if response != nil && strings.HasPrefix(response.Text, "Usage: `/google group") {
+			response.Text = strings.Replace(response.Text, "/google group", "/ggroup", 1)
+		}
+		return response, err
+	default:
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: fmt.Sprintf("Unknown command: %s", args.Command)}, nil
+	}
+}
+
+func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	switch r.URL.Path {
+	case "/google-groups/confirm":
+		p.serveGoogleGroupConfirmation(w, r)
+	case "/google-groups/syncs":
+		p.serveGoogleGroupSyncOverview(w, r)
+	case "/google-groups/syncs/stop", "/google-groups/usergroup-syncs/run":
+		p.serveGoogleGroupSyncAction(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (p *Plugin) googleRequest(keyName, adminEmail, method, endpoint string, payload, result interface{}) error {
+	return p.googleRequestWithScopes(keyName, adminEmail, method, endpoint, payload, result,
+		googleCloudIdentityWriteScope, "https://www.googleapis.com/auth/admin.directory.group.readonly",
+		"https://www.googleapis.com/auth/admin.directory.user.readonly")
+}
+
+func (p *Plugin) googleRequestWithScopes(keyName, adminEmail, method, endpoint string, payload, result interface{}, scopes ...string) error {
+	if keyName != googleGroupsSyncServiceAccountKey {
+		return fmt.Errorf("unknown Google service account setting %q", keyName)
+	}
+	return googlehttp.Request(p.getConfiguration().GoogleGroupsSyncServiceAccountKey, adminEmail, method, endpoint, payload, result, scopes)
+}
+
+func (p *Plugin) migrationMattermostUser(reference string) (*model.User, error) {
+	return mattermostutil.LookupMention(p.API, reference)
+}
+
+func validateFysiksektionenEmail(email string) error {
+	return mattermostutil.ValidateFysiksektionenEmail(email)
+}
+
+func firstError(current, candidate error) error {
+	return mattermostutil.FirstError(current, candidate)
+}
+
+func main() {
+	plugin.ClientMain(&Plugin{})
+}

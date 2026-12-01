@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - master
+      - separate-plugins
   pull_request:
     branches:
       - master
+      - separate-plugins
 
 jobs:
   build:
@@ -26,11 +28,50 @@ jobs:
         with:
           node-version: '16.13.1'
 
+      - name: Install webapp dependencies
+        run: npm ci --prefix webapp
+
+      - name: Test webapp
+        run: npm run test-ci --prefix webapp
+
+      - name: Lint and type-check webapp
+        run: npm run lint --prefix webapp && npm run check-types --prefix webapp
+
       - name: Test Go code
         run: go test -race ./...
 
       - name: Vet Go code
         run: go vet ./...
 
-      - name: Run make dist
-        run: make dist
+  extracted-plugins:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        plugin: [statistics, translator, message-utilities, google-groups, identity, team-channels, admin-dashboard]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v4
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '16.13.1'
+
+      - name: Install webapp dependencies
+        run: npm ci --prefix webapp
+
+      - name: Test plugin backend
+        if: matrix.plugin != 'admin-dashboard'
+        run: go test -race ./plugins/${{ matrix.plugin }}/server
+
+      - name: Test plugin frontend
+        run: npm test --prefix webapp -- --runInBand src/${{ matrix.plugin }}_index.test.js
+
+      - name: Build plugin
+        run: make -C plugins/${{ matrix.plugin }} dist

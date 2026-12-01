@@ -2,9 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import PropTypes from 'prop-types';
 import Client4 from 'mattermost-redux/client/client4';
 
-import manifest from '../../manifest';
-
-export default function MistralModelSetting({id, value, config, disabled, setByEnv, onChange, setSaveNeeded}) {
+export default function MistralModelSetting({pluginId, id, value, config, disabled, setByEnv, onChange, setSaveNeeded}) {
     const [models, setModels] = useState([]);
     const [busy, setBusy] = useState(true);
     const [error, setError] = useState('');
@@ -20,7 +18,7 @@ export default function MistralModelSetting({id, value, config, disabled, setByE
         let active = true;
         setBusy(true);
         setError('');
-        client.doFetch(`${client.getUrl()}/plugins/${manifest.id}/mistral/models`, {method: 'get'}).then((result) => {
+        client.doFetch(`${client.getUrl()}/plugins/${pluginId}/mistral/models`, {method: 'get'}).then((result) => {
             if (active) {
                 setModels(result.models);
             }
@@ -36,7 +34,7 @@ export default function MistralModelSetting({id, value, config, disabled, setByE
         return () => {
             active = false;
         };
-    }, [client, refresh]);
+    }, [client, pluginId, refresh]);
 
     const selection = typeof value === 'string' ? {id: value} : (value || {id: 'ministral-14b-2512'});
     const model = models.find((entry) => entry.id === selection.id);
@@ -146,6 +144,7 @@ export default function MistralModelSetting({id, value, config, disabled, setByE
 }
 
 MistralModelSetting.propTypes = {
+    pluginId: PropTypes.string.isRequired,
     id: PropTypes.string.isRequired,
     value: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
     config: PropTypes.object.isRequired,
@@ -154,3 +153,14 @@ MistralModelSetting.propTypes = {
     onChange: PropTypes.func.isRequired,
     setSaveNeeded: PropTypes.func.isRequired,
 };
+
+export function createMistralModelSetting(pluginId) {
+    return function PluginMistralModelSetting(props) {
+        return (
+            <MistralModelSetting
+                {...props}
+                pluginId={pluginId}
+            />
+        );
+    };
+}

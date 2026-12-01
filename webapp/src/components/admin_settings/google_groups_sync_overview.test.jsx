@@ -29,10 +29,13 @@ afterEach(() => {
 });
 
 it('indents team and channel sync entries with a second vertical bar', async () => {
-    client.doFetch.mockResolvedValue({cycle: 'Sync cycle: 1 hour (hourly schedule).', syncs: [
-        {team_id: 'team', team_name: 'Physics', channel_id: '', group_email: 'team@example.org'},
-        {team_id: 'team', team_name: 'Physics', channel_id: 'channel', channel_name: 'general', group_email: 'channel@example.org'},
-    ]});
+    client.doFetch.mockResolvedValue({
+        cycle: 'Sync cycle: 1 hour (hourly schedule).',
+        syncs: [
+            {team_id: 'team', team_name: 'Physics', channel_id: '', group_email: 'team@example.org'},
+            {team_id: 'team', team_name: 'Physics', channel_id: 'channel', channel_name: 'general', group_email: 'channel@example.org'},
+        ],
+    });
     await mount();
 
     const entries = Array.from(container.querySelectorAll('li'));
@@ -46,50 +49,52 @@ it('indents team and channel sync entries with a second vertical bar', async () 
 });
 
 it('groups configured syncs by team and channel and shows their accounts and deadlines', async () => {
-    client.doFetch.mockResolvedValue({cycle: 'Minimum sync cycle: 20 seconds, plus operation time.', syncs: [
-        {
-            team_id: 'team',
-            team_name: 'Physics',
-            channel_id: 'channel',
-            channel_name: 'general',
-            channel_display_name: 'General',
-            group_name: 'People',
-            group_email: 'people@example.org',
-            created_by: 'creator',
-            creator_name: 'alice',
-            acting_email: 'actor@example.org',
-            deadline_at: Date.UTC(2099, 0, 1, 23, 59, 59, 999),
-            last_synced_at: Date.UTC(2026, 0, 1, 12),
-            next_sync_at: Date.UTC(2026, 0, 1, 12, 23),
-        },
-        {
-            team_id: 'team',
-            team_name: 'Physics',
-            channel_id: '',
-            group_name: 'Everyone',
-            group_email: 'everyone@example.org',
-            created_by: 'creator',
-            creator_name: 'alice',
-            acting_email: 'actor@example.org',
-            deadline_at: Date.UTC(2099, 0, 1, 23, 59, 59, 999),
-            last_synced_at: Date.UTC(2026, 0, 1, 12),
-            next_sync_at: Date.UTC(2026, 0, 1, 12, 23),
-        },
-        {
-            team_id: 'missing',
-            team_name: '',
-            channel_id: 'unknown',
-            channel_name: '',
-            group_email: 'expired@example.org',
-            created_by: 'missing-user',
-            acting_email: '',
-            deadline_at: 1,
-            last_synced_at: 0,
-        },
-    ]});
+    client.doFetch.mockResolvedValue({
+        cycle: 'Minimum sync cycle: 20 seconds, plus operation time.',
+        syncs: [
+            {
+                team_id: 'team',
+                team_name: 'Physics',
+                channel_id: 'channel',
+                channel_name: 'general',
+                channel_display_name: 'General',
+                group_name: 'People',
+                group_email: 'people@example.org',
+                created_by: 'creator',
+                creator_name: 'alice',
+                acting_email: 'actor@example.org',
+                deadline_at: Date.UTC(2099, 0, 1, 23, 59, 59, 999),
+                last_synced_at: Date.UTC(2026, 0, 1, 12),
+                next_sync_at: Date.UTC(2026, 0, 1, 12, 23),
+            },
+            {
+                team_id: 'team',
+                team_name: 'Physics',
+                channel_id: '',
+                group_name: 'Everyone',
+                group_email: 'everyone@example.org',
+                created_by: 'creator',
+                creator_name: 'alice',
+                acting_email: 'actor@example.org',
+                deadline_at: Date.UTC(2099, 0, 1, 23, 59, 59, 999),
+                last_synced_at: Date.UTC(2026, 0, 1, 12),
+                next_sync_at: Date.UTC(2026, 0, 1, 12, 23),
+            },
+            {
+                team_id: 'missing',
+                team_name: '',
+                channel_id: 'unknown',
+                channel_name: '',
+                group_email: 'expired@example.org',
+                created_by: 'missing-user',
+                acting_email: '',
+                deadline_at: 1,
+                last_synced_at: 0,
+            },
+        ]});
     await mount();
     expect(client.setUrl).toHaveBeenCalledWith('https://example.org');
-    expect(client.doFetch).toHaveBeenCalledWith(expect.stringContaining('/google-groups/syncs'), {method: 'get'});
+    expect(client.doFetch).toHaveBeenCalledWith('https://example.org/plugins/se.fysiksektionen.mattermost.google-groups/google-groups/syncs', {method: 'get'});
     expect(container.textContent).toContain('Minimum sync cycle: 20 seconds, plus operation time.');
     const teams = Array.from(container.querySelectorAll('details'));
     expect(teams.map((team) => team.querySelector('summary').textContent)).toEqual(['Physics', 'Unknown team (missing)']);

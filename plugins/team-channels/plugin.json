@@ -1,0 +1,51 @@
+{
+    "id": "se.fysiksektionen.mattermost.team-channels",
+    "name": "Fysiksektionen Teams and Channels",
+    "description": "Default channels, sidebar categories, and team membership commands",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {"bundle_path": "webapp/dist/main.js"},
+    "settings_schema": {
+        "header": "Team and channel settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {
+                "key": "debugging",
+                "title": "Debugging",
+                "settings": [
+                    {"key": "DebugLogging", "display_name": "Log debug messages", "type": "bool", "help_text": "Log debug messages to the configured channel."},
+                    {"key": "LoggingChannelID", "display_name": "Debug channel", "type": "custom", "help_text": "Channel for debug messages."}
+                ]
+            },
+            {
+                "key": "team-join-categories",
+                "title": "Team Join Category Fix",
+                "subtitle": "Places newly joined team channels in their default categories.",
+                "settings": [
+                    {"key": "TeamJoinCategories_OnOffBool", "display_name": "Team Join Category Fix: Enabled?", "type": "bool", "default": true, "help_text": "Queue category placement for a user's joined channels when they join a team, including Town Square and Off-Topic. Disabling this does not cancel already queued jobs."}
+                ]
+            },
+            {
+                "key": "default-channels",
+                "title": "Default Channels Module",
+                "subtitle": "Sort users into standard channels for teams",
+                "header": null,
+                "footer": null,
+                "settings": [
+                    {"key": "DefaultChannels_OnOffBool", "display_name": "Default Channels: Module enabled?", "type": "bool", "help_text": "Automatically add new team members to configured channels. Team admins can use /default_channel set, unset, and list."},
+                    {"key": "DefaultChannels_Custom", "display_name": "Default Channels: Configuration", "type": "custom", "help_text": "Manage default channels by team and native category. Press Save to apply additions and removals. Newly added defaults add current team members in the background."}
+                ]
+            }
+        ]
+    }
+}
