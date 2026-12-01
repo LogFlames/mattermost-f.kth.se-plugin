@@ -27,6 +27,13 @@ Run `npm ci --prefix webapp` once, then `make dist` to build every bundle or
 plugin's `dist/` directory in the Mattermost System Console. Run `make test-ci`
 and `make check-style` for tests, race checks, lint, and type checking.
 
+For deployment to the configured server, copy `set_secret.sh.example` to
+`set_secret.sh` and set the SSH host and admin credentials. Use the HTTPS
+Mattermost URL directly: redirects from HTTP can break API requests. Run
+`./deploy.sh <name>` for one plugin or `./deploy.sh all` for all plugins.
+The script temporarily raises the server's maximum upload size and restores it
+afterward.
+
 Each plugin's frontend lives in `plugins/<name>/webapp/src` alongside its
 server. The root `webapp/` workspace provides a single dependency lockfile,
 build and test tooling, and shared admin controls and factories; each plugin
@@ -197,6 +204,8 @@ continuous cycle length, calculated from the current number of active team and
 channel syncs across all teams multiplied by the delay. Operation times and
 expired syncs awaiting cleanup can make a cycle longer. In continuous mode,
 the sync list also shows this interval rounded up to whole minutes.
+Continuous sync lock contention is reported after 10 minutes and only once
+until the worker acquires the lock. The worker keeps retrying in the meantime.
 
 Cloud Identity's direct membership listing is used to check access, not to
 expand nested groups: its [transitive membership API](https://docs.cloud.google.com/identity/docs/reference/rest/v1/groups.memberships/searchTransitiveMemberships)

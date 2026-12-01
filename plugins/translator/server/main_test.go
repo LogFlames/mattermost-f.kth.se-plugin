@@ -109,7 +109,8 @@ func TestTranslatorBotOwnership(t *testing.T) {
 		{name: "new"},
 		{name: "existing", user: &model.User{Id: "bot", IsBot: true}, bot: &model.Bot{UserId: "bot", OwnerId: "translator"}},
 		{name: "inactive", user: &model.User{Id: "bot", IsBot: true}, bot: &model.Bot{UserId: "bot", OwnerId: "translator", DeleteAt: 1}},
-		{name: "foreign", user: &model.User{Id: "bot", IsBot: true}, bot: &model.Bot{UserId: "bot", OwnerId: "other"}, wantErr: true},
+		{name: "foreign", user: &model.User{Id: "bot", IsBot: true}, bot: &model.Bot{UserId: "bot", OwnerId: "other"}},
+		{name: "foreign inactive", user: &model.User{Id: "bot", IsBot: true}, bot: &model.Bot{UserId: "bot", OwnerId: "other", DeleteAt: 1}, wantErr: true},
 		{name: "human", user: &model.User{Id: "bot"}, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,6 +123,9 @@ func TestTranslatorBotOwnership(t *testing.T) {
 			}
 			if !tc.wantErr && (p.translatorBot.UserId != "bot" || api.bot.DeleteAt != 0) {
 				t.Fatalf("bot not ready: %+v", api.bot)
+			}
+			if tc.name == "foreign inactive" && api.bot.DeleteAt != 1 {
+				t.Fatal("foreign bot was reactivated")
 			}
 		})
 	}

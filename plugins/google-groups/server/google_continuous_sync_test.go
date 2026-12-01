@@ -98,6 +98,80 @@ type continuousSyncTestAPI struct {
 
 func (a *continuousSyncTestAPI) LogInfo(string, ...any) {}
 
+type contentionTestAPI struct {
+	*continuousSyncTestAPI
+	errors       []string
+	lockAttempts int
+}
+
+func (a *contentionTestAPI) LogError(message string, _ ...any) {
+	a.errors = append(a.errors, message)
+}
+
+func (a *contentionTestAPI) KVSetWithOptions(key string, value []byte, options model.PluginKVSetOptions) (bool, *model.AppError) {
+	if key == "mutex_google_groups_sync" && options.Atomic {
+		a.lockAttempts++
+	}
+	return a.categoryTestAPI.KVSetWithOptions(key, value, options)
+}
+
+func TestGoogleSyncLockContentionReporting(t *testing.T) {
+	var contention googleSyncLockContention
+	start := time.Now()
+	if contention.shouldReport(start, start.Add(5*time.Second)) {
+		t.Fatal("reported transient contention")
+	}
+	if contention.shouldReport(start.Add(time.Minute), start.Add(10*time.Minute-time.Nanosecond)) {
+		t.Fatal("reported before ten minutes")
+	}
+	if !contention.shouldReport(start.Add(time.Minute), start.Add(10*time.Minute)) {
+		t.Fatal("did not report at ten minutes")
+	}
+	if contention.shouldReport(start.Add(11*time.Minute), start.Add(20*time.Minute)) {
+		t.Fatal("reported again before acquiring the lock")
+	}
+}
+
+func TestContinuousSyncLockTimeoutAndRecovery(t *testing.T) {
+	base := &categoryTestAPI{kv: map[string][]byte{"mutex_google_groups_sync": {1}}}
+	api := &contentionTestAPI{continuousSyncTestAPI: &continuousSyncTestAPI{
+		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: base},
+	}}
+	p := &Plugin{configuration: &configuration{Enabled: true, ChannelSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10}}
+	p.SetAPI(api)
+	var contention googleSyncLockContention
+
+	p.runGoogleGroupSyncJobs(context.Background())
+	if api.lockAttempts != 0 {
+		t.Fatal("hourly worker tried to acquire the lock in continuous mode")
+	}
+	if wait := p.runGoogleGroupSyncJobsMode(context.Background(), true, &contention); wait != 2*time.Second {
+		t.Fatalf("lock timeout retry delay = %v", wait)
+	}
+	if len(api.errors) != 0 || contention.since.IsZero() {
+		t.Fatalf("transient contention: errors=%v, state=%+v", api.errors, contention)
+	}
+	contention.since = time.Now().Add(-10 * time.Minute)
+	p.runGoogleGroupSyncJobsMode(context.Background(), true, &contention)
+	if len(api.errors) != 1 || api.errors[0] != "Lock Google Group sync failed" || !contention.reported {
+		t.Fatalf("prolonged contention: errors=%v, state=%+v", api.errors, contention)
+	}
+
+	delete(base.kv, "mutex_google_groups_sync")
+	p.runGoogleGroupSyncJobsMode(context.Background(), true, &contention)
+	if !contention.since.IsZero() || contention.reported {
+		t.Fatalf("lock acquisition did not reset contention: %+v", contention)
+	}
+	if !contention.shouldReport(time.Now().Add(-10*time.Minute), time.Now()) {
+		t.Fatal("new contention episode was not reported")
+	}
+	p.setConfiguration(&configuration{GoogleGroupsSyncMode: "continuous"})
+	p.runGoogleGroupSyncJobsMode(context.Background(), true, &contention)
+	if !contention.since.IsZero() || contention.reported {
+		t.Fatalf("disabling sync did not reset contention: %+v", contention)
+	}
+}
+
 type lockedContinuousSyncTestAPI struct {
 	*continuousSyncTestAPI
 	mu     sync.Mutex
@@ -167,7 +241,7 @@ func TestContinuousGoogleSyncRotationAndSpacing(t *testing.T) {
 		base.kv[googleGroupSyncKey(job.TeamID, job.ChannelID, job.GroupEmail)] = data
 	}
 
-	if wait := p.runGoogleGroupSyncJobsMode(context.Background(), true); wait != 0 {
+	if wait := p.runGoogleGroupSyncJobsMode(context.Background(), true, &googleSyncLockContention{}); wait != 0 {
 		t.Fatalf("first run wait: %v", wait)
 	}
 	if got := <-api.attempts; got != "team" {
@@ -175,7 +249,7 @@ func TestContinuousGoogleSyncRotationAndSpacing(t *testing.T) {
 	}
 	other := &Plugin{configuration: &configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10}}
 	other.SetAPI(api)
-	wait := other.runGoogleGroupSyncJobsMode(context.Background(), true)
+	wait := other.runGoogleGroupSyncJobsMode(context.Background(), true, &googleSyncLockContention{})
 	if wait < 9*time.Second || wait > 10*time.Second {
 		t.Fatalf("delay after failed operation = %v, want about 10s", wait)
 	}
@@ -196,7 +270,7 @@ func TestContinuousGoogleSyncRotationAndSpacing(t *testing.T) {
 	}
 	base.kv[googleGroupContinuousStateKey] = data
 	p.setConfiguration(&configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 2})
-	p.runGoogleGroupSyncJobsMode(context.Background(), true)
+	p.runGoogleGroupSyncJobsMode(context.Background(), true, &googleSyncLockContention{})
 	if got := <-api.attempts; got != "channel" {
 		t.Fatalf("second attempt = %q, want channel", got)
 	}
@@ -215,12 +289,12 @@ func TestContinuousGoogleSyncRotationAndSpacing(t *testing.T) {
 		t.Fatal(err)
 	}
 	base.kv[googleGroupContinuousStateKey] = data
-	p.runGoogleGroupSyncJobsMode(context.Background(), true)
+	p.runGoogleGroupSyncJobsMode(context.Background(), true, &googleSyncLockContention{})
 	if got := <-api.attempts; got != "team" {
 		t.Fatalf("rotation did not wrap: got %q", got)
 	}
 	p.setConfiguration(&configuration{Enabled: true, GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 2})
-	p.runGoogleGroupSyncJobsMode(context.Background(), true)
+	p.runGoogleGroupSyncJobsMode(context.Background(), true, &googleSyncLockContention{})
 	select {
 	case got := <-api.attempts:
 		t.Fatalf("continuous attempt %q ran after switching to hourly", got)

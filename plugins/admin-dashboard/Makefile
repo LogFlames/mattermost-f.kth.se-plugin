@@ -9,4 +9,4 @@ dist:
 	cd ../../webapp && npm exec -- webpack --config webpack.admin-dashboard.config.js --mode=production
 	cp dist/webapp/dist/main.js $(STAGING)/webapp/dist/main.js
 	cp plugin.json $(STAGING)/plugin.json
-	tar -C dist -czf dist/$(PLUGIN_ID)-$(VERSION).tar.gz $(PLUGIN_ID)
+	COPYFILE_DISABLE=1 tar -C dist -czf dist/$(PLUGIN_ID)-$(VERSION).tar.gz $(PLUGIN_ID)

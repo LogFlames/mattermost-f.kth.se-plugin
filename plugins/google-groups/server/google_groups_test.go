@@ -2236,7 +2236,7 @@ func TestGoogleSyncStartAndStop(t *testing.T) {
 	p.setConfiguration(&cfg)
 	delete(api.channelMembers, "indirect")
 	api.added = nil
-	p.runGoogleGroupSyncJobsMode(context.Background(), true)
+	p.runGoogleGroupSyncJobsMode(context.Background(), true, &googleSyncLockContention{})
 	if !reflect.DeepEqual(api.added, []string{"indirect"}) {
 		t.Fatalf("continuous sync did not run despite a recent hourly sync: %v", api.added)
 	}

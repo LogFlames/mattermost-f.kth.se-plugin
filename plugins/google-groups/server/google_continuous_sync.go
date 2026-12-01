@@ -14,6 +14,22 @@ type googleContinuousSyncState struct {
 	CompletedAt int64  `json:"completed_at"`
 }
 
+type googleSyncLockContention struct {
+	since    time.Time
+	reported bool
+}
+
+func (c *googleSyncLockContention) shouldReport(attemptStarted, now time.Time) bool {
+	if c.since.IsZero() {
+		c.since = attemptStarted
+	}
+	if !c.reported && now.Sub(c.since) >= 10*time.Minute {
+		c.reported = true
+		return true
+	}
+	return false
+}
+
 func googleContinuousSyncOrder(record googleGroupSyncRecord) string {
 	if record.Job.ChannelID == "" {
 		return "0" + record.Key
@@ -46,11 +62,13 @@ func googleGroupSyncCycleDescription(records []googleGroupSyncRecord, config *co
 }
 
 func (p *Plugin) runContinuousGoogleGroupSyncs(ctx context.Context, wake <-chan struct{}) {
+	var contention googleSyncLockContention
 	for {
 		var wait time.Duration
 		if p.getConfiguration().GoogleGroupsSyncMode == "continuous" {
-			wait = p.runGoogleGroupSyncJobsMode(ctx, true)
+			wait = p.runGoogleGroupSyncJobsMode(ctx, true, &contention)
 		} else {
+			contention = googleSyncLockContention{}
 			wait = 30 * time.Second
 		}
 		if ctx.Err() != nil {

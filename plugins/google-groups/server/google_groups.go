@@ -2413,13 +2413,23 @@ func (p *Plugin) googleGroupSyncRecords() ([]googleGroupSyncRecord, error) {
 }
 
 func (p *Plugin) runGoogleGroupSyncJobs(ctx context.Context) {
-	p.runGoogleGroupSyncJobsMode(ctx, false)
+	p.runGoogleGroupSyncJobsMode(ctx, false, nil)
 }
 
-func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool) (wait time.Duration) {
+func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool, contention *googleSyncLockContention) (wait time.Duration) {
 	const retryDelay = 2 * time.Second
-	if config := p.getConfiguration(); !config.Enabled || !config.ChannelSyncEnabled {
+	config := p.getConfiguration()
+	if !config.Enabled || !config.ChannelSyncEnabled {
+		if continuous {
+			*contention = googleSyncLockContention{}
+		}
 		return 30 * time.Second
+	}
+	if (config.GoogleGroupsSyncMode == "continuous") != continuous {
+		if continuous {
+			*contention = googleSyncLockContention{}
+		}
+		return 0
 	}
 	lock, err := cluster.NewMutex(p.API, "google_groups_sync")
 	if err != nil {
@@ -2428,15 +2438,23 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	attemptStarted := time.Now()
 	if err := lock.LockWithContext(lockCtx); err != nil {
 		if ctx.Err() == nil {
-			p.reportError("Lock Google Group sync failed", "error", err.Error())
+			config := p.getConfiguration()
+			if config.Enabled && config.ChannelSyncEnabled && (config.GoogleGroupsSyncMode == "continuous") == continuous &&
+				(!continuous || contention.shouldReport(attemptStarted, time.Now())) {
+				p.reportError("Lock Google Group sync failed", "error", err.Error())
+			}
 		}
 		return retryDelay
 	}
 	defer lock.Unlock()
+	if continuous {
+		*contention = googleSyncLockContention{}
+	}
 
-	config := p.getConfiguration()
+	config = p.getConfiguration()
 	if !continuous {
 		if p.getConfiguration().GoogleGroupsSyncMode == "continuous" {
 			return 0

@@ -12,6 +12,15 @@ import (
 )
 
 func Ensure(api plugin.API, desired model.Bot) (*model.Bot, error) {
+	return ensure(api, desired, false)
+}
+
+// EnsureAllowExisting reuses an active bot regardless of its owner, without modifying it.
+func EnsureAllowExisting(api plugin.API, desired model.Bot) (*model.Bot, error) {
+	return ensure(api, desired, true)
+}
+
+func ensure(api plugin.API, desired model.Bot, allowExisting bool) (*model.Bot, error) {
 	lock, err := cluster.NewMutex(api, "bot_setup_"+desired.Username)
 	if err != nil {
 		return nil, err
@@ -40,7 +49,16 @@ func Ensure(api plugin.API, desired model.Bot) (*model.Bot, error) {
 	if appErr != nil {
 		return nil, fmt.Errorf("ensure bot %q: %w", desired.Username, appErr)
 	}
-	if existing == nil || existing.OwnerId != desired.OwnerId {
+	if existing == nil {
+		return nil, fmt.Errorf("ensure bot %q returned no bot", desired.Username)
+	}
+	if existing.OwnerId != desired.OwnerId {
+		if allowExisting {
+			if existing.DeleteAt != 0 {
+				return nil, fmt.Errorf("bot %q is inactive and not owned by this plugin; ask its owner to reactivate it", desired.Username)
+			}
+			return existing, nil
+		}
 		return nil, fmt.Errorf("bot %q is not owned by this plugin", desired.Username)
 	}
 	if existing.DeleteAt != 0 {

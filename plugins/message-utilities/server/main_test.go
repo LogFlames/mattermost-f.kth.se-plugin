@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,60 @@ type messageTestAPI struct {
 	missingUser   bool
 	errors        []string
 	posts         []*model.Post
+}
+
+type messageBotTestAPI struct {
+	plugin.API
+	bots map[string]*model.Bot
+}
+
+func (a *messageBotTestAPI) GetPluginID() string     { return "message-utilities" }
+func (a *messageBotTestAPI) LogError(string, ...any) {}
+func (a *messageBotTestAPI) KVSetWithOptions(string, []byte, model.PluginKVSetOptions) (bool, *model.AppError) {
+	return true, nil
+}
+func (a *messageBotTestAPI) GetUserByUsername(username string) (*model.User, *model.AppError) {
+	if account := a.bots[username]; account != nil {
+		return &model.User{Id: username, IsBot: true}, nil
+	}
+	return nil, &model.AppError{StatusCode: http.StatusNotFound}
+}
+func (a *messageBotTestAPI) GetBot(id string, _ bool) (*model.Bot, *model.AppError) {
+	return a.bots[id], nil
+}
+func (a *messageBotTestAPI) CreateBot(account *model.Bot) (*model.Bot, *model.AppError) {
+	account.UserId = account.Username
+	a.bots[account.Username] = account
+	return account, nil
+}
+
+func TestActivationWithExistingBots(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		serviceOwner  string
+		reactionOwner string
+		wantErr       bool
+	}{
+		{name: "user owned reactions", serviceOwner: "message-utilities", reactionOwner: "user"},
+		{name: "other plugin reactions", serviceOwner: "message-utilities", reactionOwner: "old-plugin"},
+		{name: "foreign service bot rejected", serviceOwner: "user", reactionOwner: "user", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &messageBotTestAPI{bots: map[string]*model.Bot{
+				"f.kth.se-messages-bot": {UserId: "f.kth.se-messages-bot", OwnerId: tc.serviceOwner},
+				"reactions":             {UserId: "reactions", OwnerId: tc.reactionOwner, DisplayName: "unchanged"},
+			}}
+			p := &Plugin{}
+			p.SetAPI(api)
+			err := p.OnActivate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("activate: %v", err)
+			}
+			if api.bots["reactions"].OwnerId != tc.reactionOwner || api.bots["reactions"].DisplayName != "unchanged" {
+				t.Fatal("foreign reactions bot was modified")
+			}
+		})
+	}
 }
 
 func (a *messageTestAPI) GetReactions(string) ([]*model.Reaction, *model.AppError) {

@@ -10,9 +10,11 @@ dictionary and monitored channels in the System Console. The bot account
 configured automatic translations do not require membership. Optional error and
 audit channels must permit the bot to post.
 
-This plugin owns its bot and does not adopt a bot owned by another plugin. Do not
-run it alongside an older monolithic plugin with translation enabled. Fresh
-installs are supported; configuration and bot migration are not provided.
+The plugin reuses an existing active `translator-bot`, including one owned by a
+user or another plugin; otherwise it creates its own. Externally owned bots are
+not modified; ask their owner to reactivate them if necessary. Do not run this
+plugin alongside an older monolithic plugin with translation enabled. Fresh
+installs are supported; configuration migration is not provided.
 
 Other plugins can reuse the Go client and authorized model-list handler in
 `internal/mistral`, and bind the shared webapp model setting to their own plugin ID.

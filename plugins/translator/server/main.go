@@ -68,7 +68,7 @@ func (p *Plugin) OnConfigurationChange() error {
 }
 
 func (p *Plugin) OnActivate() error {
-	account, err := bot.Ensure(p.API, model.Bot{
+	account, err := bot.EnsureAllowExisting(p.API, model.Bot{
 		Username: "translator-bot", DisplayName: "Translator",
 		Description: "Translates Swedish Mattermost messages into English.",
 	})

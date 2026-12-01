@@ -20,7 +20,7 @@
         "settings": null,
         "sections": [
             {"key": "general", "title": "General", "settings": [
-            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors.", "default": "cic18k73b3gi5eieq8x7pdbwto"},
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for administrative action audits."},
             {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
             ]},
@@ -56,7 +56,12 @@
                 "footer": null,
                 "settings": [
                     {"key": "DefaultChannels_OnOffBool", "display_name": "Enable default channels", "type": "bool", "default": false, "help_text": "Automatically add new team members to configured channels. Team admins can use /default_channel set, unset, and list."},
-                    {"key": "DefaultChannels_Custom", "display_name": "Default channel configuration", "type": "custom", "help_text": "Manage default channels by team and native category. Press Save to apply additions and removals. Newly added defaults add current team members in the background."}
+                    {
+                        "key": "DefaultChannels_Custom",
+                        "display_name": "Default channel configuration",
+                        "type": "custom",
+                        "help_text": "Manage default channels by team and native category. Press Save to apply additions and removals. Newly added defaults add current team members in the background."
+                    }
                 ]
             }
         ]

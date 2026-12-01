@@ -22,7 +22,7 @@
         "settings": null,
         "sections": [
             {"key": "general", "title": "General", "settings": [
-            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors.", "default": "cic18k73b3gi5eieq8x7pdbwto"},
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for moderation audits."},
             {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
             ]},
@@ -60,8 +60,7 @@
                         "key": "JoinLeaveFree_BotUserId",
                         "display_name": "Filtering bot",
                         "type": "custom",
-                        "help_text": "The ID of the bot that will decide which channels should be join/leave-free.",
-                        "default": "sgde6mgcdjyqddxm85tiqo7toe"
+                        "help_text": "The ID of the bot that will decide which channels should be join/leave-free."
                     }
                 ]
             },
