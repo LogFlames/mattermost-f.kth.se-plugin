@@ -23,7 +23,7 @@
         "settings": null,
         "sections": [
             {"key": "general", "title": "General", "settings": [
-            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors.", "default": "cic18k73b3gi5eieq8x7pdbwto"},
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for identity action audits."},
             {"key": "Enabled", "display_name": "Enable plugin", "type": "bool", "default": false}
             ]},
@@ -107,7 +107,8 @@
                         "key": "KeycloakClientID",
                         "display_name": "Client ID",
                         "type": "text",
-                        "help_text": "Client ID used to request access tokens for checking international status."
+                        "help_text": "Client ID used to request access tokens for checking international status.",
+                        "default": "se.fysiksektionen.mattermost.plugin-client"
                     },
                     {
                         "key": "KeycloakClientSecret",
@@ -120,7 +121,8 @@
                         "key": "KeycloakModerationLogChannelID",
                         "display_name": "Moderation log channel",
                         "type": "custom",
-                        "help_text": "Optional channel for Keycloak ban and unban decisions. Ensure the plugin bot can post in this channel."
+                        "help_text": "Optional channel for Keycloak ban and unban decisions. Ensure the plugin bot can post in this channel.",
+                        "default": "dzzymtfsh3r75bdneia6hpx85a"
                     }
                 ]
             },
@@ -143,7 +145,8 @@
                         "key": "KeycloakMigrationGoogleAdminEmail",
                         "display_name": "Google delegated administrator",
                         "type": "text",
-                        "help_text": "Administrator email address to impersonate during account migration."
+                        "help_text": "Administrator email address to impersonate during account migration.",
+                        "default": "mattermost-plugin-dwd@fysiksektionen.se"
                     },
                     {
                         "key": "KeycloakMigrationKTHDMText",
