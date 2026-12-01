@@ -1,7 +1,5 @@
 bin/
 dist/
-webapp/src/manifest.ts
-server/manifest.go
 set_secret.sh
 .keycloak-admin-token
 
@@ -20,8 +18,6 @@ node_modules/
 npm-debug.log*
 
 # Local Go tool builds
-/build/manifest/manifest
-/build/manifest/manifest.exe
 /build/pluginctl/pluginctl
 /build/pluginctl/pluginctl.exe
 
