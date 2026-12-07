@@ -150,7 +150,8 @@ post and channel ID without copying the translated text.
 
 Install the separate [Google Groups plugin](plugins/google-groups/README.md).
 Its audit level controls whether the optional audit channel receives only large
-actions, sync lifecycle events, all user actions, or automatic sync changes.
+actions, sync lifecycle events, all user actions, or automatic sync changes;
+**None** (the default) disables audit posts.
 See the [audit level details](plugins/google-groups/README.md).
 
 Under **Google Workspace access**, configure **Service account JSON key** with a service
@@ -192,12 +193,15 @@ immediately; save any edits first.
 
 To report changes for manual application instead, enable **Report usergroup
 changes instead** and set **Usergroup report channel ID** to the destination
-channel ID. The plugin bot posts one
-report per channel and updates it only when its contents change. When no
-changes remain, an existing report is updated without an `@channel` mention;
-no new report is created. If a sync fails, the previous report is left intact
-and the error is logged. Changing the destination leaves the previous report
-in its old channel.
+channel ID. The plugin bot posts one report per channel and updates it only
+when its contents change. A separate `@channel` alert is posted whenever a
+nonempty report changes, replacing the previous alert. When no changes remain,
+the existing report is updated and the alert is deleted; no new report or
+alert is created. If calculating changes fails, the previous report and alert
+are left intact. Report and alert errors are logged, and scheduled or setup
+runs are retried. Changing the destination leaves the previous report and
+alert in their old channel. A server interruption between posting an alert and
+saving its ID can leave an untracked alert that must be deleted manually.
 
 Team and channel syncs default to the hourly schedule. To cycle continuously
 through them instead, under **Teams and channels**, set **Sync mode**

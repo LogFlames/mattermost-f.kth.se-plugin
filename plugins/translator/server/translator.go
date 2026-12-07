@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mistral"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -263,7 +264,7 @@ func (p *Plugin) deliverTranslation(post *model.Post, translation string, channe
 }
 
 func (p *Plugin) translatorAudit(post *model.Post, configuration *configuration) {
-	if configuration.TranslatorBot_AuditChannelID == "" {
+	if !reporting.AuditLevelEnabled(configuration.TranslatorBot_AuditLevel) || configuration.TranslatorBot_AuditChannelID == "" {
 		return
 	}
 	if _, err := p.API.CreatePost(&model.Post{

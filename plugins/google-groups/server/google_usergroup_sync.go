@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,7 +31,15 @@ type usergroupChanges struct {
 }
 
 const usergroupReportKeyPrefix = "google_usergroup_report_"
+const usergroupAlertKeyPrefix = "google_usergroup_alert_"
 const usergroupDailySyncDateKey = "google_usergroup_daily_sync_date"
+
+type usergroupAlertState struct {
+	AlertID    string `json:"alert_id,omitempty"`
+	PreviousID string `json:"previous_id,omitempty"`
+	MessageSum string `json:"message_sum,omitempty"`
+	Pending    bool   `json:"pending,omitempty"`
+}
 
 func nextGoogleUsergroupSyncRun(now time.Time, location *time.Location) time.Time {
 	local := now.In(location)
@@ -347,64 +357,191 @@ func (p *Plugin) updateUsergroupReport(ctx context.Context, config *configuratio
 			}
 			sections = append(sections, fmt.Sprintf("%s\n- Add: %s\n- Remove: %s", change.usergroup, strings.Join(lists[0], ", "), strings.Join(lists[1], ", ")))
 		}
-		message = fmt.Sprintf("@channel %d User Groups need updating. They can be updated on desktop in :mamo_products_button: => User Groups.\n\nThe required operations are:\n```\n%s\n```", len(changes), strings.Join(sections, "\n\n"))
+		message = fmt.Sprintf("%d User Groups need updating. They can be updated on desktop in :mamo_products_button: => User Groups.\n\nThe required operations are:\n```\n%s\n```", len(changes), strings.Join(sections, "\n\n"))
 	}
 	key := usergroupReportKeyPrefix + config.GoogleGroupsUsergroupSyncReportChannelID
+	alertKey := usergroupAlertKeyPrefix + config.GoogleGroupsUsergroupSyncReportChannelID
 	postID, appErr := p.API.KVGet(key)
 	if appErr != nil {
 		return fmt.Errorf("read usergroup report ID: %w", appErr)
 	}
+	alertData, appErr := p.API.KVGet(alertKey)
+	if appErr != nil {
+		return fmt.Errorf("read usergroup alert state: %w", appErr)
+	}
+	var alert usergroupAlertState
+	if len(alertData) > 0 {
+		if err := json.Unmarshal(alertData, &alert); err != nil {
+			return fmt.Errorf("decode usergroup alert state: %w", err)
+		}
+	}
+	checkActive := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if p.getConfiguration() != config {
+			return fmt.Errorf("configuration changed during sync")
+		}
+		return nil
+	}
+	saveAlert := func() error {
+		if err := checkActive(); err != nil {
+			return err
+		}
+		data, err := json.Marshal(alert)
+		if err != nil {
+			return fmt.Errorf("encode usergroup alert state: %w", err)
+		}
+		if saveErr := p.API.KVSet(alertKey, data); saveErr != nil {
+			return fmt.Errorf("save usergroup alert state: %w", saveErr)
+		}
+		return nil
+	}
+	deleteAlert := func(id string) error {
+		if id == "" {
+			return nil
+		}
+		if err := checkActive(); err != nil {
+			return err
+		}
+		post, getErr := p.API.GetPost(id)
+		if getErr != nil {
+			if getErr.StatusCode == http.StatusNotFound {
+				return nil
+			}
+			return fmt.Errorf("get usergroup alert: %w", getErr)
+		}
+		if post == nil {
+			return fmt.Errorf("get usergroup alert: no post returned")
+		}
+		if post.ChannelId != config.GoogleGroupsUsergroupSyncReportChannelID || post.UserId != p.pluginBot.UserId {
+			return fmt.Errorf("saved usergroup alert is not owned by the plugin bot in the configured channel")
+		}
+		if post.DeleteAt == 0 {
+			if err := checkActive(); err != nil {
+				return err
+			}
+			if deleteErr := p.API.DeletePost(id); deleteErr != nil && deleteErr.StatusCode != http.StatusNotFound {
+				return fmt.Errorf("delete usergroup alert: %w", deleteErr)
+			}
+		}
+		return nil
+	}
+	if alert.PreviousID != "" {
+		if err := deleteAlert(alert.PreviousID); err != nil {
+			return err
+		}
+		alert.PreviousID = ""
+		if err := saveAlert(); err != nil {
+			return err
+		}
+	}
+	var post *model.Post
 	if len(postID) > 0 {
-		post, getErr := p.API.GetPost(string(postID))
+		var getErr *model.AppError
+		post, getErr = p.API.GetPost(string(postID))
 		if getErr != nil && getErr.StatusCode != http.StatusNotFound {
 			return fmt.Errorf("get usergroup report: %w", getErr)
 		}
 		if getErr == nil && post == nil {
 			return fmt.Errorf("get usergroup report: no post returned")
 		}
-		if getErr == nil && post.DeleteAt == 0 {
-			if post.ChannelId != config.GoogleGroupsUsergroupSyncReportChannelID || post.UserId != p.pluginBot.UserId {
-				return fmt.Errorf("saved usergroup report is not owned by the plugin bot in the configured channel")
+		if getErr != nil || post.DeleteAt != 0 {
+			post = nil
+		} else if post.ChannelId != config.GoogleGroupsUsergroupSyncReportChannelID || post.UserId != p.pluginBot.UserId {
+			return fmt.Errorf("saved usergroup report is not owned by the plugin bot in the configured channel")
+		}
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(message)))
+	changed := post == nil || strings.TrimPrefix(post.Message, "@channel ") != message
+	if len(changes) > 0 && changed && !alert.Pending {
+		alert.Pending = true
+		if err := saveAlert(); err != nil {
+			return err
+		}
+	}
+	if post != nil && post.Message != message {
+		if err := checkActive(); err != nil {
+			return err
+		}
+		post.Message = message
+		if _, updateErr := p.API.UpdatePost(post); updateErr != nil {
+			return fmt.Errorf("update usergroup report: %w", updateErr)
+		}
+	} else if post == nil && len(changes) > 0 {
+		if err := checkActive(); err != nil {
+			return err
+		}
+		var createErr *model.AppError
+		post, createErr = p.API.CreatePost(&model.Post{
+			UserId: p.pluginBot.UserId, ChannelId: config.GoogleGroupsUsergroupSyncReportChannelID, Message: message,
+		})
+		if createErr != nil {
+			return fmt.Errorf("create usergroup report: %w", createErr)
+		}
+		if post == nil || post.Id == "" {
+			return fmt.Errorf("created usergroup report has no ID")
+		}
+		if saveErr := p.API.KVSet(key, []byte(post.Id)); saveErr != nil {
+			if deleteErr := p.API.DeletePost(post.Id); deleteErr != nil {
+				return errors.Join(fmt.Errorf("save usergroup report ID: %w", saveErr), fmt.Errorf("delete unsaved usergroup report %s: %w", post.Id, deleteErr))
 			}
-			if post.Message == message {
-				return nil
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if p.getConfiguration() != config {
-				return fmt.Errorf("configuration changed during sync")
-			}
-			post.Message = message
-			if _, updateErr := p.API.UpdatePost(post); updateErr != nil {
-				return fmt.Errorf("update usergroup report: %w", updateErr)
-			}
-			return nil
+			return fmt.Errorf("save usergroup report ID: %w", saveErr)
 		}
 	}
 	if len(changes) == 0 {
+		if err := deleteAlert(alert.AlertID); err != nil {
+			return err
+		}
+		if len(alertData) > 0 {
+			if err := checkActive(); err != nil {
+				return err
+			}
+			if deleteErr := p.API.KVDelete(alertKey); deleteErr != nil {
+				return fmt.Errorf("delete usergroup alert state: %w", deleteErr)
+			}
+		}
 		return nil
 	}
-	if err := ctx.Err(); err != nil {
+	if !alert.Pending {
+		return nil
+	}
+	if alert.AlertID != "" && alert.MessageSum == sum {
+		alert.Pending = false
+		return saveAlert()
+	}
+	if err := checkActive(); err != nil {
 		return err
 	}
-	if p.getConfiguration() != config {
-		return fmt.Errorf("configuration changed during sync")
-	}
-	post, createErr := p.API.CreatePost(&model.Post{
-		UserId: p.pluginBot.UserId, ChannelId: config.GoogleGroupsUsergroupSyncReportChannelID, Message: message,
+	// Post creation and alert state persistence cannot be atomic.
+	notification, createErr := p.API.CreatePost(&model.Post{
+		UserId: p.pluginBot.UserId, ChannelId: config.GoogleGroupsUsergroupSyncReportChannelID,
+		Message: "@channel User Groups need updating. See the usergroup report in this channel.",
 	})
 	if createErr != nil {
-		return fmt.Errorf("create usergroup report: %w", createErr)
+		return fmt.Errorf("create usergroup alert: %w", createErr)
 	}
-	if post == nil || post.Id == "" {
-		return fmt.Errorf("created usergroup report has no ID")
+	if notification == nil || notification.Id == "" {
+		return fmt.Errorf("created usergroup alert has no ID")
 	}
-	if saveErr := p.API.KVSet(key, []byte(post.Id)); saveErr != nil {
-		if deleteErr := p.API.DeletePost(post.Id); deleteErr != nil {
-			return errors.Join(fmt.Errorf("save usergroup report ID: %w", saveErr), fmt.Errorf("delete unsaved usergroup report %s: %w", post.Id, deleteErr))
+	alert.PreviousID = alert.AlertID
+	alert.AlertID = notification.Id
+	alert.MessageSum = sum
+	alert.Pending = false
+	if err := saveAlert(); err != nil {
+		if deleteErr := p.API.DeletePost(notification.Id); deleteErr != nil {
+			return errors.Join(err, fmt.Errorf("delete unsaved usergroup alert %s: %w", notification.Id, deleteErr))
 		}
-		return fmt.Errorf("save usergroup report ID: %w", saveErr)
+		return err
+	}
+	if alert.PreviousID != "" {
+		if err := deleteAlert(alert.PreviousID); err != nil {
+			return err
+		}
+		alert.PreviousID = ""
+		if err := saveAlert(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

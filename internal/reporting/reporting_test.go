@@ -118,6 +118,21 @@ func TestReportingDeliveryFailureIsLogged(t *testing.T) {
 	}
 }
 
+func TestAuditLevelEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		level string
+		want  bool
+	}{
+		{"", false},
+		{"none", false},
+		{"all", true},
+	} {
+		if got := AuditLevelEnabled(tc.level); got != tc.want {
+			t.Errorf("AuditLevelEnabled(%q) = %t, want %t", tc.level, got, tc.want)
+		}
+	}
+}
+
 func TestDebugWritesToServerLogNotChannel(t *testing.T) {
 	api := &testAPI{}
 	Debug(api, "Diagnostic", "count", 2)

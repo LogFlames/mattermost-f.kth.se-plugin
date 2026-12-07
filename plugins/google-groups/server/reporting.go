@@ -8,19 +8,18 @@ import (
 )
 
 const (
+	auditNone  = "none"
 	auditLarge = "large"
 	auditSyncs = "syncs"
 	auditUsers = "users"
 	auditAll   = "all"
 )
 
-func validAuditLevel(level string) bool {
-	return level == auditLarge || level == auditSyncs || level == auditUsers || level == auditAll
-}
-
 func (p *Plugin) auditAt(level string, message string) {
 	configured := p.getConfiguration().AuditLevel
-	// Keep auditing enabled until configuration is loaded.
+	if configured == "" || configured == auditNone {
+		return
+	}
 	switch level {
 	case auditLarge:
 	case auditSyncs:

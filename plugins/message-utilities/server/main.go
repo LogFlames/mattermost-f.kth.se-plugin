@@ -15,6 +15,7 @@ import (
 type configuration struct {
 	ErrorChannelID          string
 	AuditChannelID          string
+	AuditLevel              string
 	ConvertToTextEmojies    bool
 	JoinLeaveFree_OnOffBool bool
 	JoinLeaveFree_BotUserId string

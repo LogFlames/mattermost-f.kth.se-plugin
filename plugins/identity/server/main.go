@@ -18,6 +18,7 @@ import (
 type configuration struct {
 	ErrorChannelID                            string
 	AuditChannelID                            string
+	AuditLevel                                string
 	KeycloakEnabled                           bool
 	KeycloakAllowInternationalCreation        bool
 	MigrationEnabled                          bool

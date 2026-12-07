@@ -24,6 +24,11 @@ type Reporter struct {
 	last map[string]time.Time
 }
 
+// AuditLevelEnabled reports whether the all-events audit level is selected.
+func AuditLevelEnabled(level string) bool {
+	return level == "all"
+}
+
 // Debug writes structured diagnostic information to the Mattermost server log.
 func Debug(api plugin.API, message string, fields ...any) {
 	api.LogDebug(message, fields...)

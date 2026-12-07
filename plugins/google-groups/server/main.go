@@ -149,7 +149,7 @@ func (p *Plugin) wakeGoogleGroupSync() {
 func (p *Plugin) OnConfigurationChange() error {
 	config := &configuration{
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
-		GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 10, AuditLevel: auditAll,
+		GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 10,
 	}
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
 		return fmt.Errorf("load Google Groups configuration: %w", err)
@@ -181,9 +181,6 @@ func (p *Plugin) OnConfigurationChange() error {
 	if text := strings.TrimSpace(config.GoogleGroupsTeamSyncAddedDMText); text != "" &&
 		(!strings.Contains(text, "{{team}}") || !strings.Contains(text, "{{creator}}")) {
 		return fmt.Errorf("Google Groups team sync added DM text must contain {{team}} and {{creator}}")
-	}
-	if !validAuditLevel(config.AuditLevel) {
-		return fmt.Errorf("Google Groups audit level must be large, syncs, users, or all")
 	}
 	p.configurationLock.RLock()
 	old := p.configuration

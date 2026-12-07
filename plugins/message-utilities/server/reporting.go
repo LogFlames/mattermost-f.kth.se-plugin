@@ -7,6 +7,9 @@ func (p *Plugin) reportError(message string, fields ...any) {
 }
 
 func (p *Plugin) audit(message string) {
+	if !reporting.AuditLevelEnabled(p.getConfiguration().AuditLevel) {
+		return
+	}
 	if err := reporting.Audit(p.API, p.pluginBot.UserId, p.getConfiguration().AuditChannelID, message); err != nil {
 		p.reportError("Could not write message utilities audit", "error", err)
 	}

@@ -632,7 +632,7 @@ func TestMigrationMattermostUserRequiresAtUsername(t *testing.T) {
 
 func TestKeycloakResetPassword(t *testing.T) {
 	p, api := newAdminTestPlugin(t)
-	p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, AuditChannelID: "audit", KeycloakClientID: "test", KeycloakClientSecret: "test"})
+	p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, AuditChannelID: "audit", AuditLevel: "all", KeycloakClientID: "test", KeycloakClientSecret: "test"})
 
 	existing := api.users[1]
 	existing.AuthData = model.NewPointer("keycloak123")
@@ -1220,7 +1220,7 @@ func TestKeycloakNewUserInternational(t *testing.T) {
 	for _, allowed := range []bool{false, true} {
 		created = nil
 		p, _ := newAdminTestPlugin(t)
-		p.setConfiguration(&configuration{KeycloakEnabled: true, KeycloakAllowInternationalCreation: allowed, AuditChannelID: "audit", KeycloakClientID: "test", KeycloakClientSecret: "test"})
+		p.setConfiguration(&configuration{KeycloakEnabled: true, KeycloakAllowInternationalCreation: allowed, AuditChannelID: "audit", AuditLevel: "all", KeycloakClientID: "test", KeycloakClientSecret: "test"})
 		response, appErr := p.keycloakCommand(&model.CommandArgs{UserId: "admin", Command: "/keycloak new-user intl@example.org temp-pass Intl User intluser yes"})
 		if appErr != nil {
 			t.Fatal(appErr)

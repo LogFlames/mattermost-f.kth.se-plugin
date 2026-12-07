@@ -27,11 +27,11 @@ func TestGoogleAuditLevels(t *testing.T) {
 		level string
 		want  string
 	}{
+		{auditNone, ""},
 		{auditLarge, "L"},
 		{auditSyncs, "LSS"},
 		{auditUsers, "LSSUU"},
 		{auditAll, "LSSUUA"},
-		{"", "LSSUUA"},
 	} {
 		t.Run(tc.level, func(t *testing.T) {
 			api := &auditTestAPI{}
@@ -96,9 +96,6 @@ func TestGoogleAuditConfiguration(t *testing.T) {
 	p, base := newDefaultChannelTestPlugin(t)
 	api := &auditConfigTestAPI{defaultChannelTestAPI: base}
 	p.SetAPI(api)
-	if p.getConfiguration().AuditLevel != auditAll {
-		t.Fatal("default audit level must retain scheduled sync audits")
-	}
 	api.settings["AuditChannelID"] = "audit"
 	api.settings["AuditLevel"] = auditSyncs
 	api.settings["GoogleGroupsUsergroupSyncs"] = []googleUsergroupSync{{Usergroup: "@first", GroupEmail: "first@fysiksektionen.se"}}
@@ -113,10 +110,6 @@ func TestGoogleAuditConfiguration(t *testing.T) {
 		!strings.Contains(api.posts[1].Message, "removed") || !strings.Contains(api.posts[2].Message, "added") {
 		t.Fatalf("usergroup configuration audits: %+v", api.posts)
 	}
-	api.settings["AuditLevel"] = "invalid"
-	if err := p.OnConfigurationChange(); err == nil || p.getConfiguration().AuditLevel != auditSyncs {
-		t.Fatalf("invalid audit level was accepted or replaced active settings: %v", err)
-	}
 }
 
 type auditConsoleTestAPI struct {
@@ -130,7 +123,7 @@ func (a *auditConsoleTestAPI) CreatePost(post *model.Post) (*model.Post, *model.
 }
 
 func TestGoogleAuditConsoleEvents(t *testing.T) {
-	for _, level := range []string{auditLarge, auditSyncs, auditUsers, auditAll} {
+	for _, level := range []string{auditNone, auditLarge, auditSyncs, auditUsers, auditAll} {
 		t.Run(level, func(t *testing.T) {
 			api := &auditConsoleTestAPI{googleSyncConsoleTestAPI: &googleSyncConsoleTestAPI{
 				googleGroupSyncTestAPI: &googleGroupSyncTestAPI{
@@ -164,7 +157,7 @@ func TestGoogleAuditConsoleEvents(t *testing.T) {
 				t.Fatalf("manual run: %d %s", w.Code, w.Body)
 			}
 			want := 3
-			if level == auditLarge {
+			if level == auditNone || level == auditLarge {
 				want = 0
 			} else if level == auditSyncs {
 				want = 1

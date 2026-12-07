@@ -15,6 +15,7 @@ import (
 type configuration struct {
 	ErrorChannelID               string
 	AuditChannelID               string
+	AuditLevel                   string
 	TeamCommandsEnabled          bool
 	MassAddEnabled               bool
 	CategoriesEnabled            bool

@@ -17,16 +17,22 @@ import (
 
 type usergroupSyncTestAPI struct {
 	*googleGroupSyncTestAPI
-	members    []*model.User
-	added      []string
-	removed    []string
-	lookupFail bool
-	listFail   bool
-	addFail    bool
-	posts      map[string]*model.Post
-	creates    int
-	updates    int
-	postFail   bool
+	members           []*model.User
+	added             []string
+	removed           []string
+	lookupFail        bool
+	listFail          bool
+	addFail           bool
+	posts             map[string]*model.Post
+	creates           int
+	updates           int
+	postFail          bool
+	createFail        bool
+	updateFail        bool
+	deleteFail        bool
+	failSaveKey       string
+	failAlertSaveOnce bool
+	failAfterAlert    bool
 }
 
 type usergroupWorkerTestAPI struct {
@@ -215,18 +221,22 @@ func (a *usergroupSyncTestAPI) GetPost(id string) (*model.Post, *model.AppError)
 }
 
 func (a *usergroupSyncTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
-	if a.postFail {
+	if a.postFail || a.createFail {
 		return nil, testAppError(http.StatusInternalServerError)
 	}
 	a.creates++
 	copy := post.Clone()
 	copy.Id = fmt.Sprintf("post-%d", a.creates)
 	a.posts[copy.Id] = copy
+	if a.failAfterAlert && strings.Contains(post.Message, "@channel") {
+		a.failAfterAlert = false
+		a.failAlertSaveOnce = true
+	}
 	return copy.Clone(), nil
 }
 
 func (a *usergroupSyncTestAPI) UpdatePost(post *model.Post) (*model.Post, *model.AppError) {
-	if a.postFail {
+	if a.postFail || a.updateFail {
 		return nil, testAppError(http.StatusInternalServerError)
 	}
 	a.updates++
@@ -236,8 +246,22 @@ func (a *usergroupSyncTestAPI) UpdatePost(post *model.Post) (*model.Post, *model
 }
 
 func (a *usergroupSyncTestAPI) DeletePost(id string) *model.AppError {
+	if a.deleteFail {
+		return testAppError(http.StatusInternalServerError)
+	}
 	delete(a.posts, id)
 	return nil
+}
+
+func (a *usergroupSyncTestAPI) KVSet(key string, value []byte) *model.AppError {
+	if strings.HasPrefix(key, usergroupAlertKeyPrefix) && a.failAlertSaveOnce {
+		a.failAlertSaveOnce = false
+		return testAppError(http.StatusInternalServerError)
+	}
+	if key == a.failSaveKey {
+		return testAppError(http.StatusInternalServerError)
+	}
+	return a.categoryTestAPI.KVSet(key, value)
 }
 
 func TestGoogleUsergroupReportConfiguration(t *testing.T) {
@@ -265,7 +289,12 @@ func TestGoogleUsergroupReportSaveFailure(t *testing.T) {
 		t.Fatalf("unsaved report was not removed: err=%v posts=%v", err, api.posts)
 	}
 	api.failSave = false
-	if err := p.updateUsergroupReport(context.Background(), config, changes); err != nil || len(api.posts) != 1 {
+	api.failSaveKey = usergroupReportKeyPrefix + config.GoogleGroupsUsergroupSyncReportChannelID
+	if err := p.updateUsergroupReport(context.Background(), config, changes); err == nil || len(api.posts) != 0 {
+		t.Fatalf("unsaved report was not removed: err=%v posts=%v", err, api.posts)
+	}
+	api.failSaveKey = ""
+	if err := p.updateUsergroupReport(context.Background(), config, changes); err != nil || len(api.posts) != 2 {
 		t.Fatalf("retry failed: err=%v posts=%v", err, api.posts)
 	}
 }
@@ -387,7 +416,10 @@ func TestGoogleUsergroupReport(t *testing.T) {
 			t.Errorf("report omitted %q: %s", value, post.Message)
 		}
 	}
-	if err := run(); err != nil || api.creates != 1 || api.updates != 0 {
+	if strings.Contains(post.Message, "@channel") || api.posts["post-2"] == nil || !strings.Contains(api.posts["post-2"].Message, "@channel") {
+		t.Fatalf("expected a separate channel alert: posts=%+v", api.posts)
+	}
+	if err := run(); err != nil || api.creates != 2 || api.updates != 0 {
 		t.Fatalf("unchanged report: err=%v creates=%d updates=%d", err, api.creates, api.updates)
 	}
 	api.members = []*model.User{{Id: "a", Username: "a"}, {Id: "old", Username: "old"}}
@@ -395,18 +427,18 @@ func TestGoogleUsergroupReport(t *testing.T) {
 	r.Header.Set("Mattermost-User-Id", "system")
 	w := httptest.NewRecorder()
 	p.ServeHTTP(nil, w, r)
-	if w.Code != http.StatusOK || api.updates != 1 ||
+	if w.Code != http.StatusOK || api.updates != 1 || api.creates != 3 || api.posts["post-2"] != nil || api.posts["post-3"] == nil ||
 		!strings.Contains(api.posts["post-1"].Message, "@z") || !strings.Contains(api.posts["post-1"].Message, "@old") ||
 		strings.Contains(api.posts["post-1"].Message, "@a") || len(api.added)+len(api.removed) != 0 {
 		t.Fatalf("manual report update: status=%d body=%s post=%+v", w.Code, w.Body, api.posts["post-1"])
 	}
 	googleFailure = true
-	if err := run(); err == nil || api.updates != 1 {
+	if err := run(); err == nil || api.updates != 1 || api.creates != 3 || api.posts["post-3"] == nil {
 		t.Fatalf("failed sync changed report: err=%v updates=%d", err, api.updates)
 	}
 	googleFailure = false
 	api.members = []*model.User{{Id: "a", Username: "a"}, {Id: "z", Username: "z"}}
-	if err := run(); err != nil || api.updates != 2 || api.posts["post-1"].Message == "" {
+	if err := run(); err != nil || api.updates != 2 || api.posts["post-1"].Message != "No User Groups need updating." || api.posts["post-3"] != nil {
 		t.Fatalf("cleared report: err=%v post=%+v updates=%d", err, api.posts["post-1"], api.updates)
 	}
 	if err := run(); err != nil || api.updates != 2 {
@@ -414,7 +446,7 @@ func TestGoogleUsergroupReport(t *testing.T) {
 	}
 	api.members = nil
 	api.posts["post-1"].DeleteAt = 1
-	if err := run(); err != nil || api.creates != 2 || api.posts["post-2"] == nil {
+	if err := run(); err != nil || api.creates != 5 || api.posts["post-4"] == nil || api.posts["post-5"] == nil {
 		t.Fatalf("deleted report not recreated: err=%v creates=%d", err, api.creates)
 	}
 	api.postFail = true
@@ -425,14 +457,102 @@ func TestGoogleUsergroupReport(t *testing.T) {
 	emptyConfig := config.Clone()
 	emptyConfig.GoogleGroupsUsergroupSyncs = nil
 	p.setConfiguration(emptyConfig)
-	if err := run(); err != nil || api.posts["post-2"].Message == "" {
-		t.Fatalf("empty configuration did not clear report: err=%v post=%+v", err, api.posts["post-2"])
+	if err := run(); err != nil || api.posts["post-4"].Message != "No User Groups need updating." || api.posts["post-5"] != nil {
+		t.Fatalf("empty configuration did not clear report: err=%v post=%+v", err, api.posts["post-4"])
 	}
 	otherConfig := emptyConfig.Clone()
 	otherConfig.GoogleGroupsUsergroupSyncReportChannelID = model.NewId()
 	p.setConfiguration(otherConfig)
-	if err := run(); err != nil || api.creates != 2 {
+	if err := run(); err != nil || api.creates != 5 {
 		t.Fatalf("empty report was created: err=%v creates=%d", err, api.creates)
+	}
+}
+
+func TestGoogleUsergroupAlertRecovery(t *testing.T) {
+	api := &usergroupSyncTestAPI{
+		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}},
+		posts:                  map[string]*model.Post{},
+	}
+	config := &configuration{GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
+	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
+	p.SetAPI(api)
+	changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "a", Username: "a"}}}}
+	run := func() error { return p.updateUsergroupReport(context.Background(), config, changes) }
+
+	api.createFail = true
+	if err := run(); err == nil {
+		t.Fatal("expected report creation failure")
+	}
+	api.createFail = false
+	if err := run(); err != nil || api.creates != 2 {
+		t.Fatalf("report creation retry: err=%v creates=%d", err, api.creates)
+	}
+
+	changes[0].add = append(changes[0].add, &model.User{Id: "b", Username: "b"})
+	api.updateFail = true
+	if err := run(); err == nil || api.creates != 2 {
+		t.Fatalf("expected report update failure: err=%v creates=%d", err, api.creates)
+	}
+	api.updateFail = false
+	api.createFail = true
+	if err := run(); err == nil || api.updates != 1 {
+		t.Fatalf("expected alert creation failure after report update: err=%v updates=%d", err, api.updates)
+	}
+	api.createFail = false
+	api.failAfterAlert = true
+	if err := run(); err == nil || api.posts["post-3"] != nil {
+		t.Fatalf("unsaved alert was not removed: err=%v posts=%v", err, api.posts)
+	}
+	api.deleteFail = true
+	if err := run(); err == nil || api.posts["post-2"] == nil || api.posts["post-4"] == nil {
+		t.Fatalf("expected replacement cleanup failure: err=%v posts=%v", err, api.posts)
+	}
+	api.deleteFail = false
+	if err := run(); err != nil || api.creates != 4 || api.posts["post-2"] != nil || api.posts["post-4"] == nil {
+		t.Fatalf("replacement retry duplicated or lost alert: err=%v posts=%v", err, api.posts)
+	}
+	changes = nil
+	api.deleteFail = true
+	if err := run(); err == nil {
+		t.Fatal("expected alert deletion failure")
+	}
+	api.deleteFail = false
+	if err := run(); err != nil || api.posts["post-4"] != nil || api.creates != 4 {
+		t.Fatalf("resolution retry: err=%v posts=%v", err, api.posts)
+	}
+}
+
+func TestGoogleUsergroupAlertLegacyAndOwnership(t *testing.T) {
+	api := &usergroupSyncTestAPI{
+		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}},
+		posts:                  map[string]*model.Post{},
+	}
+	config := &configuration{GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
+	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
+	p.SetAPI(api)
+	changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "a", Username: "a"}}}}
+	run := func() error { return p.updateUsergroupReport(context.Background(), config, changes) }
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	delete(api.posts, "post-2")
+	delete(api.kv, usergroupAlertKeyPrefix+config.GoogleGroupsUsergroupSyncReportChannelID)
+	api.posts["post-1"].Message = "@channel " + api.posts["post-1"].Message
+	if err := run(); err != nil || api.creates != 2 || strings.Contains(api.posts["post-1"].Message, "@channel") {
+		t.Fatalf("unchanged legacy report triggered alert: err=%v posts=%v", err, api.posts)
+	}
+	changes[0].add = append(changes[0].add, &model.User{Id: "b", Username: "b"})
+	if err := run(); err != nil || api.posts["post-3"] == nil {
+		t.Fatalf("changed legacy report did not alert: err=%v posts=%v", err, api.posts)
+	}
+	api.posts["post-3"].UserId = "other"
+	changes = nil
+	if err := run(); err == nil || api.posts["post-3"] == nil {
+		t.Fatalf("deleted an unowned alert: err=%v posts=%v", err, api.posts)
+	}
+	delete(api.posts, "post-3")
+	if err := run(); err != nil {
+		t.Fatalf("manually deleted alert prevented cleanup: %v", err)
 	}
 }
 

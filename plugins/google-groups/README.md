@@ -16,7 +16,8 @@ alias `fn` for `generalsekreterare`, commands naming `fn` use
 `generalsekreterare` even if a group `fn` exists. Group details confirmations
 also show the group description when it is not empty.
 
-The optional audit channel has four cumulative audit levels:
+The optional audit channel has four cumulative audit levels, plus **None**
+(the default) to disable audit posts:
 
 - **Large actions only** records confirmed team or channel operations on a
   group with more members than the team admin size threshold, including manual
@@ -30,7 +31,7 @@ The optional audit channel has four cumulative audit levels:
 - **All user actions** also records other confirmed changes, manual usergroup
   sync runs, group member and sync list views, and sync overview views. Failed
   confirmations and incomplete manual usergroup runs are identified as such.
-- **All actions, including scheduled sync changes** (the default) also records
+- **All actions, including scheduled sync changes** also records
   automatic membership changes, including partial changes. Unchanged syncs do
   not produce membership-change posts.
 

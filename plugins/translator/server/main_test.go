@@ -98,9 +98,15 @@ func TestTranslationAuditDoesNotCopyMessageContent(t *testing.T) {
 	api := &translatorTestAPI{}
 	p := &Plugin{translatorBot: model.Bot{UserId: "bot"}}
 	p.SetAPI(api)
-	p.translatorAudit(&model.Post{Id: "post", ChannelId: "channel", Message: "sensitive content"}, &configuration{TranslatorBot_AuditChannelID: "audit"})
+	p.translatorAudit(&model.Post{Id: "post", ChannelId: "channel", Message: "sensitive content"}, &configuration{
+		TranslatorBot_AuditChannelID: "audit", TranslatorBot_AuditLevel: "all",
+	})
 	if len(api.posts) != 1 || strings.Contains(api.posts[0].Message, "sensitive content") || !strings.Contains(api.posts[0].Message, "post") {
 		t.Fatalf("unsafe translation audit: %+v", api.posts)
+	}
+	p.translatorAudit(&model.Post{Id: "post", ChannelId: "channel"}, &configuration{TranslatorBot_AuditChannelID: "audit"})
+	if len(api.posts) != 1 {
+		t.Fatalf("translation audit was written with the default level: %+v", api.posts)
 	}
 }
 
