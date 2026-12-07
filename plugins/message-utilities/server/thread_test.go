@@ -1,0 +1,268 @@
+package main
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/threadblocking"
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/plugin"
+)
+
+var (
+	rootID  = strings.Repeat("a", 26)
+	replyID = strings.Repeat("b", 26)
+)
+
+type threadTestAPI struct {
+	plugin.API
+	posts         map[string]*model.Post
+	reactions     []*model.Reaction
+	lookupErr     *model.AppError
+	removeErr     *model.AppError
+	admin         bool
+	canRead       bool
+	notifications []*model.Post
+	logs          []string
+	adds          int
+}
+
+type threadConfigTestAPI struct {
+	*messageBotTestAPI
+	enabled  bool
+	emojiErr *model.AppError
+}
+
+func (a *threadConfigTestAPI) LoadPluginConfiguration(out any) error {
+	out.(*configuration).ThreadBlockingEnabled = a.enabled
+	return nil
+}
+func (a *threadConfigTestAPI) GetEmojiByName(string) (*model.Emoji, *model.AppError) {
+	if a.emojiErr != nil {
+		return nil, a.emojiErr
+	}
+	return &model.Emoji{Name: threadBlockedEmoji}, nil
+}
+func (a *threadConfigTestAPI) LogError(string, ...any) {}
+
+func TestThreadFeatureConfigurationRequiresEmoji(t *testing.T) {
+	api := &threadConfigTestAPI{
+		messageBotTestAPI: &messageBotTestAPI{bots: map[string]*model.Bot{}},
+		enabled:           true,
+		emojiErr:          model.NewAppError("GetEmojiByName", "missing", nil, "", http.StatusNotFound),
+	}
+	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{}}
+	p.SetAPI(api)
+	if err := p.OnConfigurationChange(); err == nil || !strings.Contains(err.Error(), "create it in Mattermost") || p.getConfiguration().ThreadBlockingEnabled {
+		t.Fatal("missing emoji did not prevent thread blocking")
+	}
+	api.emojiErr = nil
+	if err := p.OnConfigurationChange(); err != nil || !p.getConfiguration().ThreadBlockingEnabled {
+		t.Fatalf("existing emoji did not enable thread blocking: %v", err)
+	}
+	account := api.bots["f.kth.se-thread-blocked-bot"]
+	image, err := os.ReadFile("../assets/thread-blocked-thin-128x128.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if account == nil || account.DisplayName != "Thread Blocked" || account.OwnerId != "message-utilities" ||
+		p.getThreadBotID() != account.UserId || api.profileID != account.UserId || !bytes.Equal(api.profileData, image) {
+		t.Fatalf("thread bot or profile image not configured: account=%+v profile_id=%s", account, api.profileID)
+	}
+	api.enabled = false
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	api.enabled = true
+	api.profileErr = model.NewAppError("SetProfileImage", "failed", nil, "", http.StatusInternalServerError)
+	if err := p.OnConfigurationChange(); err == nil || p.getConfiguration().ThreadBlockingEnabled {
+		t.Fatal("profile image failure did not prevent enabling thread blocking")
+	}
+}
+
+func (a *threadTestAPI) GetPost(id string) (*model.Post, *model.AppError) {
+	if p := a.posts[id]; p != nil {
+		return p, nil
+	}
+	return nil, model.NewAppError("GetPost", "missing", nil, "", http.StatusNotFound)
+}
+func (a *threadTestAPI) GetReactions(string) ([]*model.Reaction, *model.AppError) {
+	if a.lookupErr != nil {
+		return nil, a.lookupErr
+	}
+	return append([]*model.Reaction(nil), a.reactions...), nil
+}
+func (a *threadTestAPI) AddReaction(r *model.Reaction) (*model.Reaction, *model.AppError) {
+	a.adds++
+	a.reactions = append(a.reactions, r)
+	return r, nil
+}
+func (a *threadTestAPI) RemoveReaction(r *model.Reaction) *model.AppError {
+	if a.removeErr != nil {
+		return a.removeErr
+	}
+	for i, existing := range a.reactions {
+		if existing.UserId == r.UserId && existing.PostId == r.PostId && existing.EmojiName == r.EmojiName {
+			a.reactions = append(a.reactions[:i], a.reactions[i+1:]...)
+			break
+		}
+	}
+	return nil
+}
+func (a *threadTestAPI) HasPermissionTo(string, *model.Permission) bool { return a.admin }
+func (a *threadTestAPI) HasPermissionToChannel(string, string, *model.Permission) bool {
+	return a.canRead
+}
+func (a *threadTestAPI) SendEphemeralPost(_ string, post *model.Post) *model.Post {
+	a.notifications = append(a.notifications, post)
+	return post
+}
+func (a *threadTestAPI) LogError(message string, _ ...any) { a.logs = append(a.logs, message) }
+
+func newThreadTest() (*Plugin, *threadTestAPI) {
+	api := &threadTestAPI{
+		posts: map[string]*model.Post{
+			rootID:  {Id: rootID, ChannelId: "channel"},
+			replyID: {Id: replyID, RootId: rootID, ChannelId: "channel"},
+		},
+	}
+	p := &Plugin{
+		configuration: &configuration{ThreadBlockingEnabled: true},
+		pluginBot:     model.Bot{UserId: "bot"},
+		threadBot:     model.Bot{UserId: "thread-bot"},
+	}
+	p.SetAPI(api)
+	return p, api
+}
+
+func TestThreadReplyEnforcement(t *testing.T) {
+	p, api := newThreadTest()
+	p.configuration.ErrorChannelID = "channel"
+	post := &model.Post{UserId: "user", ChannelId: "channel", RootId: rootID, Message: "reply"}
+	api.reactions = []*model.Reaction{{EmojiName: threadBlockedEmoji, UserId: "someone"}}
+	if result, reason := p.MessageWillBePosted(nil, post); result != nil || reason == "" || len(api.notifications) != 1 || api.notifications[0].RootId != rootID || api.notifications[0].UserId != "thread-bot" {
+		t.Fatalf("blocked reply: result=%v reason=%q notifications=%v", result, reason, api.notifications)
+	}
+	if result, reason := p.MessageWillBeUpdated(nil, post, nil); result != post || reason != "" {
+		t.Fatalf("existing reply edit rejected: %q", reason)
+	}
+	p.configuration.ErrorChannelID = ""
+	api.lookupErr = model.NewAppError("GetReactions", "failed", nil, "", http.StatusInternalServerError)
+	if result, reason := p.MessageWillBePosted(nil, post); result != post || reason != "" || len(api.logs) == 0 {
+		t.Fatalf("lookup should fail open and report: result=%v reason=%q logs=%v", result, reason, api.logs)
+	}
+	p.configuration.ThreadBlockingEnabled = false
+	api.logs = nil
+	if result, reason := p.MessageWillBePosted(nil, post); result != post || reason != "" || len(api.logs) != 0 {
+		t.Fatal("disabled feature performed a check")
+	}
+}
+
+func TestReservedReaction(t *testing.T) {
+	p, api := newThreadTest()
+	reaction := &model.Reaction{UserId: "user", PostId: rootID, ChannelId: "channel", EmojiName: threadBlockedEmoji}
+	api.reactions = []*model.Reaction{reaction}
+	p.ReactionHasBeenAdded(nil, reaction)
+	if len(api.reactions) != 0 || len(api.notifications) != 1 || api.notifications[0].UserId != "bot" {
+		t.Fatal("unauthorized reaction was not removed and reported")
+	}
+	botReaction := &model.Reaction{UserId: "thread-bot", PostId: rootID, ChannelId: "channel", EmojiName: threadBlockedEmoji}
+	api.reactions = []*model.Reaction{botReaction}
+	p.ReactionHasBeenAdded(nil, botReaction)
+	if len(api.reactions) != 1 || len(api.notifications) != 1 {
+		t.Fatal("bot reaction should be retained")
+	}
+	api.removeErr = model.NewAppError("RemoveReaction", "failed", nil, "", 500)
+	p.ReactionHasBeenAdded(nil, reaction)
+	if len(api.logs) == 0 || !strings.Contains(api.notifications[1].Message, "could not be removed") {
+		t.Fatal("removal failure was not reported")
+	}
+	p.configuration.ThreadBlockingEnabled = false
+	p.ReactionHasBeenAdded(nil, reaction)
+	if len(api.notifications) != 2 {
+		t.Fatal("disabled feature handled reaction")
+	}
+}
+
+func TestThreadCommand(t *testing.T) {
+	p, api := newThreadTest()
+	args := &model.CommandArgs{UserId: "admin", ChannelId: "channel", RootId: rootID, Command: "/thread block"}
+	response, _ := p.ExecuteCommand(nil, args)
+	if !strings.Contains(response.Text, "administrators") || api.adds != 0 {
+		t.Fatal("non-admin was allowed")
+	}
+	api.admin, api.canRead = true, true
+	response, _ = p.ExecuteCommand(nil, args)
+	if response.ResponseType != model.CommandResponseTypeEphemeral || api.adds != 1 || len(api.reactions) != 1 || api.reactions[0].UserId != "thread-bot" {
+		t.Fatal("block command did not add bot reaction")
+	}
+	p.ExecuteCommand(nil, args)
+	if api.adds != 1 {
+		t.Fatal("block was not idempotent")
+	}
+	args.Command = "/thread unblock " + replyID
+	response, _ = p.ExecuteCommand(nil, args)
+	if !strings.Contains(response.Text, "unblocked") || len(api.reactions) != 0 {
+		t.Fatal("unblock did not resolve reply to root")
+	}
+	api.canRead = false
+	args.Command = "/thread block " + replyID
+	response, _ = p.ExecuteCommand(nil, args)
+	if !strings.Contains(response.Text, "cannot access") || api.adds != 1 || len(api.reactions) != 0 {
+		t.Fatal("inaccessible thread was modified")
+	}
+}
+
+func TestThreadUnblockPartialFailure(t *testing.T) {
+	p, api := newThreadTest()
+	api.reactions = []*model.Reaction{{UserId: "thread-bot", PostId: rootID, EmojiName: threadBlockedEmoji}}
+	api.removeErr = model.NewAppError("RemoveReaction", "failed", nil, "", 500)
+	_, err := p.setThreadBlocked(api.posts[rootID], false)
+	if err == nil || !strings.Contains(err.Error(), "partial") || len(api.reactions) != 1 {
+		t.Fatal("removal failure was not surfaced")
+	}
+}
+
+func TestThreadContractRejectsUntrustedCaller(t *testing.T) {
+	p, _ := newThreadTest()
+	for _, caller := range []string{"", "se.example.plugin", "com.mattermost.server"} {
+		r := httptest.NewRequest(http.MethodPost, threadblocking.Path, bytes.NewBufferString(`{}`))
+		r.Header.Set("Mattermost-Plugin-ID", caller)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(nil, w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("caller %q: status %d", caller, w.Code)
+		}
+	}
+}
+
+func TestThreadContractValidationAndOperation(t *testing.T) {
+	p, api := newThreadTest()
+	for _, body := range []string{
+		`{}`, `{"version":1,"post_id":"` + rootID + `"}`,
+		`{"version":1,"post_id":"` + rootID + `","blocked":true,"extra":1}`,
+		`{"version":1,"post_id":"` + rootID + `","blocked":true} {}`,
+	} {
+		w := httptest.NewRecorder()
+		p.serveThreadContract(w, httptest.NewRequest(http.MethodPost, threadblocking.Path, strings.NewReader(body)), "se.example.plugin")
+		if w.Code != http.StatusBadRequest || api.adds != 0 {
+			t.Fatalf("invalid request accepted: %s (%d)", body, w.Code)
+		}
+	}
+	body := `{"version":1,"post_id":"` + replyID + `","blocked":true}`
+	w := httptest.NewRecorder()
+	p.serveThreadContract(w, httptest.NewRequest(http.MethodPost, threadblocking.Path, strings.NewReader(body)), "se.example.plugin")
+	if w.Code != http.StatusOK || api.adds != 1 || !strings.Contains(w.Body.String(), rootID) {
+		t.Fatalf("contract operation: status %d body %s", w.Code, w.Body.String())
+	}
+	p.configuration.ThreadBlockingEnabled = false
+	w = httptest.NewRecorder()
+	p.serveThreadContract(w, httptest.NewRequest(http.MethodPost, threadblocking.Path, strings.NewReader(body)), "se.example.plugin")
+	if w.Code != http.StatusServiceUnavailable || api.adds != 1 {
+		t.Fatal("disabled feature handled request")
+	}
+}

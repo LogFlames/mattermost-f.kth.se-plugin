@@ -25,11 +25,15 @@ type messageTestAPI struct {
 
 type messageBotTestAPI struct {
 	plugin.API
-	bots map[string]*model.Bot
+	bots        map[string]*model.Bot
+	profileID   string
+	profileData []byte
+	profileErr  *model.AppError
 }
 
-func (a *messageBotTestAPI) GetPluginID() string     { return "message-utilities" }
-func (a *messageBotTestAPI) LogError(string, ...any) {}
+func (a *messageBotTestAPI) GetPluginID() string                  { return "message-utilities" }
+func (a *messageBotTestAPI) LogError(string, ...any)              {}
+func (a *messageBotTestAPI) RegisterCommand(*model.Command) error { return nil }
 func (a *messageBotTestAPI) KVSetWithOptions(string, []byte, model.PluginKVSetOptions) (bool, *model.AppError) {
 	return true, nil
 }
@@ -52,6 +56,14 @@ func (a *messageBotTestAPI) PatchBot(id string, patch *model.BotPatch) (*model.B
 	account.DisplayName = *patch.DisplayName
 	account.Description = *patch.Description
 	return account, nil
+}
+func (a *messageBotTestAPI) SetProfileImage(userID string, data []byte) *model.AppError {
+	a.profileID = userID
+	a.profileData = append([]byte(nil), data...)
+	return a.profileErr
+}
+func (a *messageBotTestAPI) GetEmojiByName(name string) (*model.Emoji, *model.AppError) {
+	return &model.Emoji{Name: name}, nil
 }
 
 func TestActivationWithExistingBots(t *testing.T) {
@@ -79,7 +91,28 @@ func TestActivationWithExistingBots(t *testing.T) {
 			if api.bots["reactions"].OwnerId != tc.reactionOwner || api.bots["reactions"].DisplayName != "unchanged" {
 				t.Fatal("foreign reactions bot was modified")
 			}
+			if api.bots["f.kth.se-thread-blocked-bot"] != nil || api.profileID != "" {
+				t.Fatal("disabled thread blocking initialized its bot")
+			}
 		})
+	}
+}
+
+func TestActivationInitializesThreadBotWhenEnabled(t *testing.T) {
+	for _, profileFailure := range []bool{false, true} {
+		api := &messageBotTestAPI{bots: map[string]*model.Bot{}}
+		if profileFailure {
+			api.profileErr = model.NewAppError("SetProfileImage", "failed", nil, "", http.StatusInternalServerError)
+		}
+		p := &Plugin{configuration: &configuration{ThreadBlockingEnabled: true}}
+		p.SetAPI(api)
+		err := p.OnActivate()
+		if (err != nil) != profileFailure {
+			t.Fatalf("profileFailure=%v: activate: %v", profileFailure, err)
+		}
+		if !profileFailure && (p.getThreadBotID() != "f.kth.se-thread-blocked-bot" || api.profileID != p.getThreadBotID()) {
+			t.Fatalf("thread bot not initialized: %+v", api.bots)
+		}
 	}
 }
 
