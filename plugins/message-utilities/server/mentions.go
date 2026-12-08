@@ -18,6 +18,7 @@ const (
 	modeReject  = "reject"
 	modeSuggest = "suggest"
 	modeLock    = "lock"
+	modeAllow   = "allow"
 
 	exemptNone         = "none"
 	exemptChannelAdmin = "channel_admin"
@@ -73,7 +74,7 @@ type mentionLimitsConfig struct {
 	Teams    map[string]typeLimits `json:"teams"`
 }
 
-type mentionBlockEntry struct {
+type mentionOverrideEntry struct {
 	TeamID          string   `json:"team_id"`
 	IncludeDefaults bool     `json:"include_default_channels"`
 	ChannelIDs      []string `json:"channel_ids"`
@@ -81,7 +82,7 @@ type mentionBlockEntry struct {
 	Mode            string   `json:"mode"`
 }
 
-func (e mentionBlockEntry) exemptLevel() (mentionLevel, bool) {
+func (e mentionOverrideEntry) exemptLevel() (mentionLevel, bool) {
 	switch e.Exempt {
 	case exemptChannelAdmin:
 		return levelChannelAdmin, true
@@ -102,39 +103,55 @@ func rawConfigured(raw json.RawMessage) bool {
 // for enabled features, so disabled features never block configuration saves.
 func (c *configuration) parseMentions() error {
 	c.limits = mentionLimitsConfig{}
-	c.blocks = nil
+	c.overrides = nil
 	if rawConfigured(c.MentionLimits_Config) {
 		if err := json.Unmarshal(c.MentionLimits_Config, &c.limits); err != nil && c.MentionLimits_OnOffBool {
 			return fmt.Errorf("invalid mention limits configuration: %w", err)
 		}
 	}
-	if rawConfigured(c.MentionBlock_Config) {
-		if err := json.Unmarshal(c.MentionBlock_Config, &c.blocks); err != nil {
-			c.blocks = nil
-			if c.MentionBlock_OnOffBool {
-				return fmt.Errorf("invalid mention block configuration: %w", err)
+	if rawConfigured(c.MentionOverrides_Config) {
+		if err := json.Unmarshal(c.MentionOverrides_Config, &c.overrides); err != nil {
+			c.overrides = nil
+			if c.MentionOverrides_OnOffBool {
+				return fmt.Errorf("invalid mention override configuration: %w", err)
 			}
 		}
 	}
-	for _, entry := range c.blocks {
-		if c.MentionBlock_OnOffBool && !model.IsValidId(entry.TeamID) {
-			return fmt.Errorf("invalid mention block configuration: team ID %q", entry.TeamID)
-		}
+	if !c.MentionOverrides_OnOffBool {
+		return nil
 	}
-	return nil
-}
-
-func (c *configuration) blockEntry(teamID string) *mentionBlockEntry {
-	for i := range c.blocks {
-		if c.blocks[i].TeamID == teamID {
-			return &c.blocks[i]
+	teams := make(map[string]bool)
+	channels := make(map[string]bool)
+	for _, entry := range c.overrides {
+		if !model.IsValidId(entry.TeamID) {
+			return fmt.Errorf("invalid mention override configuration: team ID %q", entry.TeamID)
+		}
+		if teams[entry.TeamID] && entry.IncludeDefaults {
+			return fmt.Errorf("invalid mention override configuration: default channels must be in the first selection for team %q", entry.TeamID)
+		}
+		teams[entry.TeamID] = true
+		for _, id := range entry.ChannelIDs {
+			if !model.IsValidId(id) || channels[id] {
+				return fmt.Errorf("invalid mention override configuration: invalid or duplicate channel ID %q", id)
+			}
+			channels[id] = true
+		}
+		switch entry.Mode {
+		case "", modeReject, modeSuggest, modeLock, modeAllow:
+		default:
+			return fmt.Errorf("invalid mention override configuration: mode %q", entry.Mode)
+		}
+		switch entry.Exempt {
+		case "", exemptNone, exemptChannelAdmin, exemptTeamAdmin, exemptSystemAdmin:
+		default:
+			return fmt.Errorf("invalid mention override configuration: exempt role %q", entry.Exempt)
 		}
 	}
 	return nil
 }
 
 func (c *configuration) mentionsEnabled() bool {
-	return c.MentionLimits_OnOffBool || c.MentionBlock_OnOffBool
+	return c.MentionLimits_OnOffBool || c.MentionOverrides_OnOffBool
 }
 
 // limitsMode returns the action for a team, falling back to the defaults.
@@ -254,7 +271,7 @@ func (p *Plugin) defaultChannelIDs() ([]string, bool) {
 	}
 	response, err := teamchannels.GetDefaultChannels(p.API)
 	if err != nil {
-		p.reportError("Could not read default channels for mention blocking; mentions are rejected in affected teams", "error", err)
+		p.reportError("Could not read default channels for mention overrides; mentions are rejected in affected teams", "error", err)
 		return nil, false
 	}
 	ids := response.ChannelIDs
@@ -289,8 +306,8 @@ func (p *Plugin) evaluateMentions(post *model.Post, config *configuration) menti
 		}
 		return *level
 	}
-	if config.MentionBlock_OnOffBool {
-		if d := p.checkMentionBlock(channel, config, userLevel, post.RootId != ""); d.Action != mentionAllow {
+	if config.MentionOverrides_OnOffBool {
+		if d, matched := p.checkMentionOverride(channel, config, userLevel, post.RootId != ""); matched {
 			return d
 		}
 	}
@@ -300,26 +317,41 @@ func (p *Plugin) evaluateMentions(post *model.Post, config *configuration) menti
 	return mentionDecision{}
 }
 
-func (p *Plugin) checkMentionBlock(channel *model.Channel, config *configuration, userLevel func() mentionLevel, inThread bool) mentionDecision {
-	entry := config.blockEntry(channel.TeamId)
-	if entry == nil {
-		return mentionDecision{}
+func (p *Plugin) checkMentionOverride(channel *model.Channel, config *configuration, userLevel func() mentionLevel, inThread bool) (mentionDecision, bool) {
+	var defaults *mentionOverrideEntry
+	var entry *mentionOverrideEntry
+	for i := range config.overrides {
+		candidate := &config.overrides[i]
+		if candidate.TeamID != channel.TeamId {
+			continue
+		}
+		if slices.Contains(candidate.ChannelIDs, channel.Id) {
+			entry = candidate
+			break
+		}
+		if candidate.IncludeDefaults {
+			defaults = candidate
+		}
 	}
-	blocked := slices.Contains(entry.ChannelIDs, channel.Id)
-	if !blocked && entry.IncludeDefaults {
+	if entry == nil && defaults != nil {
 		ids, ok := p.defaultChannelIDs()
 		if !ok {
-			return mentionDecision{Action: mentionReject, Reason: unverifiedReason, Layer: "unverified"}
+			return mentionDecision{Action: mentionReject, Reason: unverifiedReason, Layer: "unverified"}, true
 		}
-		blocked = slices.Contains(ids, channel.Id)
+		if slices.Contains(ids, channel.Id) {
+			entry = defaults
+		}
 	}
-	if !blocked {
-		return mentionDecision{}
+	if entry == nil {
+		return mentionDecision{}, false
+	}
+	if entry.Mode == modeAllow {
+		return mentionDecision{}, true
 	}
 	if exempt, ok := entry.exemptLevel(); ok && userLevel() >= exempt {
-		return mentionDecision{}
+		return mentionDecision{}, true
 	}
-	return p.modeDecision(config, entry.Mode, "block", "You can't use @channel, @here or @all in this channel.", inThread)
+	return p.modeDecision(config, entry.Mode, "override", "You can't use @channel, @here or @all in this channel.", inThread), true
 }
 
 func (p *Plugin) checkMentionLimits(channel *model.Channel, config *configuration, userLevel func() mentionLevel, inThread bool) mentionDecision {

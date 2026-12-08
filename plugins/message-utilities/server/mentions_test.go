@@ -202,14 +202,14 @@ func TestMentionLimits(t *testing.T) {
 }
 
 func TestSuggestOnlyForThreadReplies(t *testing.T) {
-	for _, layer := range []string{"block", "limit"} {
+	for _, layer := range []string{"override", "limit"} {
 		for _, inThread := range []bool{false, true} {
 			for _, edit := range []bool{false, true} {
 				api := newMentionAPI(model.ChannelTypeOpen, 500)
 				config := &configuration{}
-				if layer == "block" {
-					config.MentionBlock_OnOffBool = true
-					config.blocks = []mentionBlockEntry{{TeamID: mentionTeamID, ChannelIDs: []string{mentionChannelID}, Mode: modeSuggest}}
+				if layer == "override" {
+					config.MentionOverrides_OnOffBool = true
+					config.overrides = []mentionOverrideEntry{{TeamID: mentionTeamID, ChannelIDs: []string{mentionChannelID}, Mode: modeSuggest}}
 				} else {
 					config.MentionLimits_OnOffBool = true
 					config.limits.Defaults.Mode = modeSuggest
@@ -236,11 +236,11 @@ func TestSuggestOnlyForThreadReplies(t *testing.T) {
 	}
 }
 
-func TestMentionBlock(t *testing.T) {
+func TestMentionOverrides(t *testing.T) {
 	defaultChannel := mentionChannelID
 	teamAdmin := model.NewId()
 	user := model.NewId()
-	setup := func(entry mentionBlockEntry, mutate func(*mentionTestAPI)) (*Plugin, *mentionTestAPI, *configuration) {
+	setup := func(entry mentionOverrideEntry, mutate func(*mentionTestAPI)) (*Plugin, *mentionTestAPI, *configuration) {
 		api := newMentionAPI(model.ChannelTypeOpen, 5)
 		api.teamAdmins[teamAdmin] = true
 		api.defaultIDs = []string{defaultChannel}
@@ -248,18 +248,18 @@ func TestMentionBlock(t *testing.T) {
 			mutate(api)
 		}
 		entry.TeamID = mentionTeamID
-		config := &configuration{MentionBlock_OnOffBool: true, blocks: []mentionBlockEntry{entry}}
+		config := &configuration{MentionOverrides_OnOffBool: true, overrides: []mentionOverrideEntry{entry}}
 		return newMentionPlugin(api, config), api, config
 	}
-	p, _, config := setup(mentionBlockEntry{ChannelIDs: []string{mentionChannelID}}, nil)
+	p, _, config := setup(mentionOverrideEntry{ChannelIDs: []string{mentionChannelID}}, nil)
 	if p.evaluateMentions(mentionPost(user, "@here"), config).Action != mentionReject {
 		t.Fatal("listed channel should block even a tiny channel")
 	}
-	p, _, config = setup(mentionBlockEntry{ChannelIDs: []string{mentionChannelID}, Exempt: exemptTeamAdmin}, nil)
+	p, _, config = setup(mentionOverrideEntry{ChannelIDs: []string{mentionChannelID}, Exempt: exemptTeamAdmin}, nil)
 	if p.evaluateMentions(mentionPost(teamAdmin, "@here"), config).Action != mentionAllow || p.evaluateMentions(mentionPost(user, "@here"), config).Action != mentionReject {
 		t.Fatal("per-team exemption should only cover the selected level and above")
 	}
-	p, api, config := setup(mentionBlockEntry{IncludeDefaults: true}, nil)
+	p, api, config := setup(mentionOverrideEntry{IncludeDefaults: true}, nil)
 	if p.evaluateMentions(mentionPost(user, "@all"), config).Action != mentionReject {
 		t.Fatal("default channels should be blocked when included")
 	}
@@ -267,34 +267,34 @@ func TestMentionBlock(t *testing.T) {
 	if api.defaultsCalls != 1 {
 		t.Fatalf("default channels should be cached, got %d calls", api.defaultsCalls)
 	}
-	p, _, config = setup(mentionBlockEntry{}, nil)
+	p, _, config = setup(mentionOverrideEntry{}, nil)
 	if p.evaluateMentions(mentionPost(user, "@all"), config).Action != mentionAllow {
 		t.Fatal("defaults are not blocked unless included")
 	}
-	p, api, config = setup(mentionBlockEntry{IncludeDefaults: true}, func(a *mentionTestAPI) { a.defaultsFail = true })
+	p, api, config = setup(mentionOverrideEntry{IncludeDefaults: true}, func(a *mentionTestAPI) { a.defaultsFail = true })
 	if d := p.evaluateMentions(mentionPost(user, "@all"), config); d.Action != mentionReject || api.logged == 0 {
 		t.Fatalf("an unavailable defaults lookup should fail closed and be reported: %+v", d)
 	}
-	p, _, config = setup(mentionBlockEntry{ChannelIDs: []string{mentionChannelID}}, nil)
-	config.blocks[0].TeamID = model.NewId()
+	p, _, config = setup(mentionOverrideEntry{ChannelIDs: []string{mentionChannelID}}, nil)
+	config.overrides[0].TeamID = model.NewId()
 	if p.evaluateMentions(mentionPost(user, "@all"), config).Action != mentionAllow {
 		t.Fatal("other teams are unaffected")
 	}
 }
 
-func TestBlockPrecedesLimitsAndLockMode(t *testing.T) {
+func TestOverridePrecedesLimitsAndLockMode(t *testing.T) {
 	user := model.NewId()
 	api := newMentionAPI(model.ChannelTypeOpen, 500)
 	config := &configuration{
-		MentionBlock_OnOffBool: true, MentionLimits_OnOffBool: true,
-		ThreadLockingEnabled: true, blocks: []mentionBlockEntry{{TeamID: mentionTeamID, ChannelIDs: []string{mentionChannelID}, Mode: modeLock}},
+		MentionOverrides_OnOffBool: true, MentionLimits_OnOffBool: true,
+		ThreadLockingEnabled: true, overrides: []mentionOverrideEntry{{TeamID: mentionTeamID, ChannelIDs: []string{mentionChannelID}, Mode: modeLock}},
 	}
 	p := newMentionPlugin(api, config)
 	p.threadBot = model.Bot{UserId: model.NewId()}
 	post := mentionPost(user, "@channel")
 	post.Id = mentionRootID
-	if d := p.evaluateMentions(post, config); d.Action != mentionLock || d.Layer != "block" {
-		t.Fatalf("block layer should win and lock: %+v", d)
+	if d := p.evaluateMentions(post, config); d.Action != mentionLock || d.Layer != "override" {
+		t.Fatalf("override should win and lock: %+v", d)
 	}
 	if reason, rejected := p.rejectMention(post, config); rejected || reason != "" {
 		t.Fatal("locking posts are not rejected")
@@ -309,13 +309,13 @@ func TestBlockPrecedesLimitsAndLockMode(t *testing.T) {
 }
 
 func TestLockNotificationExplainsPostedMessage(t *testing.T) {
-	for _, layer := range []string{"block", "limit"} {
+	for _, layer := range []string{"override", "limit"} {
 		t.Run(layer, func(t *testing.T) {
 			api := newMentionAPI(model.ChannelTypeOpen, 500)
 			config := &configuration{ThreadLockingEnabled: true}
-			if layer == "block" {
-				config.MentionBlock_OnOffBool = true
-				config.blocks = []mentionBlockEntry{{TeamID: mentionTeamID, ChannelIDs: []string{mentionChannelID}, Mode: modeLock}}
+			if layer == "override" {
+				config.MentionOverrides_OnOffBool = true
+				config.overrides = []mentionOverrideEntry{{TeamID: mentionTeamID, ChannelIDs: []string{mentionChannelID}, Mode: modeLock}}
 			} else {
 				config.MentionLimits_OnOffBool = true
 				config.limits.Defaults.Mode = modeLock
@@ -370,10 +370,10 @@ func TestFilterPostRejectsAndNotifies(t *testing.T) {
 
 func TestParseMentionConfiguration(t *testing.T) {
 	config := &configuration{
-		MentionLimits_OnOffBool: true,
-		MentionLimits_Config:    json.RawMessage(`{"defaults":{"public":{"user":10},"private":{"sys_admin":-1}},"teams":{"` + mentionTeamID + `":{"private":{"user":3}}}}`),
-		MentionBlock_OnOffBool:  true,
-		MentionBlock_Config:     json.RawMessage(`[{"team_id":"` + mentionTeamID + `","include_default_channels":true,"channel_ids":["` + mentionChannelID + `"],"exempt":"team_admin"}]`),
+		MentionLimits_OnOffBool:    true,
+		MentionLimits_Config:       json.RawMessage(`{"defaults":{"public":{"user":10},"private":{"sys_admin":-1}},"teams":{"` + mentionTeamID + `":{"private":{"user":3}}}}`),
+		MentionOverrides_OnOffBool: true,
+		MentionOverrides_Config:    json.RawMessage(`[{"team_id":"` + mentionTeamID + `","include_default_channels":true,"channel_ids":["` + mentionChannelID + `"],"exempt":"team_admin"}]`),
 	}
 	if err := config.parseMentions(); err != nil {
 		t.Fatal(err)
@@ -381,21 +381,86 @@ func TestParseMentionConfiguration(t *testing.T) {
 	if got := config.limits.effectiveLimit(mentionTeamID, model.ChannelTypePrivate, levelUser); got != 3 {
 		t.Fatalf("team private override: %d", got)
 	}
-	if level, ok := config.blockEntry(mentionTeamID).exemptLevel(); !ok || level != levelTeamAdmin {
+	if level, ok := config.overrides[0].exemptLevel(); !ok || level != levelTeamAdmin {
 		t.Fatal("exempt level not parsed")
 	}
-	config.MentionBlock_Config = json.RawMessage(`"oops"`)
+	config.MentionOverrides_Config = json.RawMessage(`"oops"`)
 	if config.parseMentions() == nil {
 		t.Fatal("malformed enabled configuration must be rejected")
 	}
-	config.MentionBlock_OnOffBool = false
-	if err := config.parseMentions(); err != nil || config.blocks != nil {
+	config.MentionOverrides_OnOffBool = false
+	if err := config.parseMentions(); err != nil || config.overrides != nil {
 		t.Fatalf("disabled features ignore malformed configuration: %v", err)
 	}
-	config.MentionBlock_OnOffBool = true
-	config.MentionBlock_Config = json.RawMessage(`[{"team_id":"bad"}]`)
+	config.MentionOverrides_OnOffBool = true
+	config.MentionOverrides_Config = json.RawMessage(`[{"team_id":"bad"}]`)
 	if config.parseMentions() == nil {
 		t.Fatal("invalid team IDs must be rejected")
+	}
+}
+
+func TestMentionOverrideSelectionPrecedence(t *testing.T) {
+	user, admin := model.NewId(), model.NewId()
+	api := newMentionAPI(model.ChannelTypeOpen, 500)
+	api.defaultIDs = []string{mentionChannelID}
+	api.teamAdmins[admin] = true
+	config := &configuration{
+		MentionOverrides_OnOffBool: true, MentionLimits_OnOffBool: true,
+		overrides: []mentionOverrideEntry{
+			{TeamID: mentionTeamID, IncludeDefaults: true, Mode: modeReject},
+			{TeamID: mentionTeamID, ChannelIDs: []string{mentionChannelID}, Mode: modeAllow},
+		},
+	}
+	p := newMentionPlugin(api, config)
+	post := mentionPost(user, "@channel")
+	if d := p.evaluateMentions(post, config); d.Action != mentionAllow || api.defaultsCalls != 0 {
+		t.Fatalf("explicit allow must override defaults and size limits without a lookup: %+v", d)
+	}
+	api.defaultsFail = true
+	if d := p.evaluateMentions(post, config); d.Action != mentionAllow || api.defaultsCalls != 0 {
+		t.Fatalf("explicit selection must not depend on default-channel availability: %+v", d)
+	}
+	api.defaultsFail = false
+	config.overrides[0].Mode = modeAllow
+	config.overrides[1].Mode = modeReject
+	config.overrides[1].Exempt = exemptTeamAdmin
+	if d := p.evaluateMentions(mentionPost(admin, "@channel"), config); d.Action != mentionAllow {
+		t.Fatalf("exempt roles bypass size limits: %+v", d)
+	}
+	if d := p.evaluateMentions(post, config); d.Action != mentionReject || d.Layer != "override" {
+		t.Fatalf("non-exempt user should be rejected: %+v", d)
+	}
+	config.overrides[0].Mode = modeReject
+	config.overrides[1].ChannelIDs = nil
+	if d := p.evaluateMentions(post, config); d.Action != mentionReject || d.Layer != "override" || api.defaultsCalls != 1 {
+		t.Fatalf("default selection should apply: %+v", d)
+	}
+	api.defaultIDs = []string{}
+	p.defaultChannels.expires = p.defaultChannels.expires.Add(-2 * defaultChannelsTTL)
+	if d := p.evaluateMentions(post, config); d.Action != mentionReject || d.Layer != "limit" {
+		t.Fatalf("unselected channels should use size limits: %+v", d)
+	}
+}
+
+func TestMentionOverrideConfigurationValidation(t *testing.T) {
+	team := mentionTeamID
+	channel := mentionChannelID
+	valid := `[{"team_id":"` + team + `","include_default_channels":true},{"team_id":"` + model.NewId() + `","include_default_channels":true},{"team_id":"` + team + `","channel_ids":["` + channel + `"],"mode":"allow"}]`
+	if err := (&configuration{MentionOverrides_OnOffBool: true, MentionOverrides_Config: json.RawMessage(valid)}).parseMentions(); err != nil {
+		t.Fatalf("multiple selections per team must be accepted: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"duplicate channel":          `[{"team_id":"` + team + `","channel_ids":["` + channel + `"]},{"team_id":"` + team + `","channel_ids":["` + channel + `"]}]`,
+		"default in later selection": `[{"team_id":"` + team + `"},{"team_id":"` + team + `","include_default_channels":true}]`,
+		"invalid channel":            `[{"team_id":"` + team + `","channel_ids":["bad"]}]`,
+		"invalid mode":               `[{"team_id":"` + team + `","mode":"unknown"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := &configuration{MentionOverrides_OnOffBool: true, MentionOverrides_Config: json.RawMessage(raw)}
+			if err := config.parseMentions(); err == nil {
+				t.Fatal("invalid configuration must be rejected")
+			}
+		})
 	}
 }
 

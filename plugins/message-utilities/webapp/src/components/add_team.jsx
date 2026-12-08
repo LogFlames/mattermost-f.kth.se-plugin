@@ -9,7 +9,7 @@ export const modeOptions = [
 
 export const teamName = (teams, teamID) => teams.find((team) => team.id === teamID)?.display_name || `Unknown team (${teamID})`;
 
-export function ModeSelect({label, value, onChange, disabled, inheritLabel}) {
+export function ModeSelect({label, value, onChange, disabled, inheritLabel, allow}) {
     return (
         <select
             disabled={disabled}
@@ -18,6 +18,7 @@ export function ModeSelect({label, value, onChange, disabled, inheritLabel}) {
             onChange={(event) => onChange(event.target.value)}
         >
             {inheritLabel && <option value=''>{inheritLabel}</option>}
+            {allow && <option value='allow'>{'Allow'}</option>}
             {modeOptions.map((option) => (
                 <option
                     key={option.value}
@@ -34,6 +35,7 @@ ModeSelect.propTypes = {
     onChange: PropTypes.func.isRequired,
     disabled: PropTypes.bool,
     inheritLabel: PropTypes.string,
+    allow: PropTypes.bool,
 };
 
 // AddTeam offers only teams that are not listed yet.

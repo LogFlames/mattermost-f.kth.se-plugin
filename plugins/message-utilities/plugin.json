@@ -111,12 +111,12 @@
                 ]
             },
             {
-                "key": "mention-block",
-                "title": "@channel blocked channels",
-                "subtitle": "Rejects @channel, @here and @all in selected channels of selected teams. Checked before size limits. Bots are always allowed.",
+                "key": "mention-overrides",
+                "title": "@channel channel overrides",
+                "subtitle": "Override size limits for @channel, @here and @all in selected channels. Bots are always allowed.",
                 "settings": [
-                    {"key": "MentionBlock_OnOffBool", "display_name": "Enable blocked channels", "type": "bool", "default": false, "help_text": "Including default channels requires the team/channels plugin; if it cannot be reached, mentions are rejected in those teams and the failure is reported."},
-                    {"key": "MentionBlock_Config", "display_name": "Teams and channels", "type": "custom", "help_text": "Per team: blocked channels, exempt roles and the action taken."}
+                    {"key": "MentionOverrides_OnOffBool", "display_name": "Enable channel overrides", "type": "bool", "default": false, "help_text": "Including default channels requires the team/channels plugin; if it cannot be reached, mentions without an explicit channel override are rejected in those teams and the failure is reported."},
+                    {"key": "MentionOverrides_Config", "display_name": "Teams and channels", "type": "custom", "help_text": "Configure one or more channel selections per team, with an action and exempt roles for each."}
                 ]
             },
             {

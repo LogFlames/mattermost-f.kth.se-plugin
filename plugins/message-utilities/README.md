@@ -66,21 +66,27 @@ for both. Each team can override any individual value; blank means inherit.
 A role may always use the limit of a lower role. Direct and group messages are
 not limited. The size is Mattermost's channel member count.
 
-**Blocked channels** reject the same mentions in selected channels of selected
-teams, optionally including the team's default channels from the team/channels
-plugin (message-utilities may read the default channels; placements remain
-identity-only). Each team picks which role and above is exempt. If the defaults
-cannot be read, mentions are rejected in teams that include them and the
-failure is reported. Blocked channels are checked before size limits.
+**Channel overrides** replace size limits for selected channels. Each team can
+have multiple selections with different actions and exempt roles. An exempt
+role and above is allowed regardless of the size limit. Each channel may be
+explicitly selected only once. The first selection for a team may also include
+the default channels from the team/channels plugin (message-utilities may read
+the default channels; placements remain identity-only). An explicit channel
+selection takes precedence over that default-channel selection. If defaults
+cannot be read, mentions without an explicit selection are rejected in teams
+that include defaults and the failure is reported. Unselected channels use
+size limits normally.
 
 Each configuration picks its own action: the size-limit defaults, each
-size-limit team override (blank inherits the default) and each blocked-channel
-team. The actions are reject; reject and suggest `/at-channel`; or allow and
+size-limit team override (blank inherits the default) and each channel
+selection. Channel selections can also allow mentions without size limits.
+The other actions are reject; reject and suggest `/at-channel`; or allow and
 lock the thread (rejects instead when thread locking is not enabled). The
 `/at-channel` suggestion is shown only for thread replies; root posts receive a
 plain rejection. The System Console tables start with just the defaults; add a
-team to list it and configure how it deviates. Listed teams are highlighted,
-and removing a team returns it to the defaults.
+team to list it and configure how it deviates. Listed teams are highlighted.
+Removing a channel selection returns its channels to the applicable default
+selection or size limits.
 Posts by bot accounts and system messages are never restricted, and edits are
 checked like new posts, so an edit adding a mention can be rejected.
 

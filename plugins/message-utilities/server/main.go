@@ -28,14 +28,14 @@ type configuration struct {
 	Reactions_OnOffBool     bool
 	ThreadLockingEnabled    bool
 
-	AtChannel_OnOffBool     bool
-	MentionLimits_OnOffBool bool
-	MentionLimits_Config    json.RawMessage
-	MentionBlock_OnOffBool  bool
-	MentionBlock_Config     json.RawMessage
+	AtChannel_OnOffBool        bool
+	MentionLimits_OnOffBool    bool
+	MentionLimits_Config       json.RawMessage
+	MentionOverrides_OnOffBool bool
+	MentionOverrides_Config    json.RawMessage
 
-	limits mentionLimitsConfig
-	blocks []mentionBlockEntry
+	limits    mentionLimitsConfig
+	overrides []mentionOverrideEntry
 }
 
 type Plugin struct {

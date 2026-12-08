@@ -23,14 +23,13 @@ const loadChannels = (client, channelIDs) => Promise.all(channelIDs.map(async (c
     }
 }));
 
-export default function MentionBlock({id, value, onChange, config, disabled, setByEnv}) {
+export default function MentionOverrides({id, value, onChange, config, disabled, setByEnv}) {
     const client = useClient(config);
     const {teams, loading, error} = useAllTeams(client);
     const [channels, setChannels] = useState({});
     const [notice, setNotice] = useState('');
     const entries = Array.isArray(value) ? value : [];
     const locked = disabled || setByEnv;
-    const entryFor = (teamID) => entries.find((entry) => entry.team_id === teamID);
 
     const remember = (loaded) => setChannels((previous) => ({...previous, ...indexByID(loaded)}));
 
@@ -47,25 +46,27 @@ export default function MentionBlock({id, value, onChange, config, disabled, set
         };
     }, [client, missing]);
 
-    const update = (team, change) => {
-        const next = {team_id: team.id, include_default_channels: false, channel_ids: [], exempt: 'none', mode: 'reject', ...entryFor(team.id), ...change};
-        onChange(id, entries.some((entry) => entry.team_id === team.id) ? entries.map((entry) => (entry.team_id === team.id ? next : entry)) : [...entries, next]);
+    const add = (teamID) => {
+        onChange(id, [...entries, {team_id: teamID, include_default_channels: false, channel_ids: [], exempt: 'none', mode: 'reject'}]);
     };
 
-    const select = (team, selected) => {
+    const update = (index, change) => {
+        onChange(id, entries.map((entry, i) => (i === index ? {...entry, ...change} : entry)));
+    };
+
+    const select = (team, index, selected) => {
         const chosen = (Array.isArray(selected) ? selected : []).filter((channel) => channel && typeof channel === 'object');
-        const valid = chosen.filter((channel) => !channel.team_id || channel.team_id === team.id);
-        setNotice(valid.length === chosen.length ? '' : `Only channels in ${team.display_name} can be blocked there.`);
+        const used = new Set(entries.flatMap((entry, i) => (i === index ? [] : entry.channel_ids || [])));
+        const valid = chosen.filter((channel) => (!channel.team_id || channel.team_id === team.id) && !used.has(channel.id));
+        setNotice(valid.length === chosen.length ? '' : `Only channels in ${team.display_name} that are not in another selection can be added.`);
         remember(valid);
-        update(team, {channel_ids: valid.map((channel) => channel.id)});
+        update(index, {channel_ids: valid.map((channel) => channel.id)});
     };
-
-    const listedTeams = entries.map((entry) => ({id: entry.team_id, display_name: teamName(teams, entry.team_id)}));
 
     return (
         <div>
             <p style={styles.muted}>
-                {'Only listed teams block @channel, @here and @all, and only in the channels selected for them. Add a team to configure it.'}
+                {'Channel selections override size limits. A channel can appear in only one selection. Explicit channels take precedence over default channels.'}
             </p>
             {error && <div style={styles.error}>{error}</div>}
             {notice && <div style={styles.error}>{notice}</div>}
@@ -73,7 +74,7 @@ export default function MentionBlock({id, value, onChange, config, disabled, set
                 <thead>
                     <tr>
                         <th style={styles.cell}>{'Team'}</th>
-                        <th style={styles.cell}>{'Blocked channels'}</th>
+                        <th style={styles.cell}>{'Channels'}</th>
                         <th style={styles.cell}>{'Default channels'}</th>
                         <th style={styles.cell}>{'Exempt'}</th>
                         <th style={styles.cell}>{'Action'}</th>
@@ -81,42 +82,44 @@ export default function MentionBlock({id, value, onChange, config, disabled, set
                     </tr>
                 </thead>
                 <tbody>
-                    {listedTeams.map((team) => {
-                        const entry = entryFor(team.id);
+                    {entries.map((entry, index) => {
+                        const team = {id: entry.team_id, display_name: teamName(teams, entry.team_id)};
+                        const first = entries.findIndex((item) => item.team_id === team.id) === index;
+                        const selection = entries.slice(0, index + 1).filter((item) => item.team_id === team.id).length;
                         return (
                             <tr
-                                key={team.id}
+                                key={`${team.id}-${selection}`}
                                 style={styles.overridden}
                             >
                                 <td style={styles.cell}>
                                     {team.display_name}
-                                    <span style={styles.badge}>{'Configured'}</span>
+                                    <span style={styles.badge}>{`Selection ${selection}`}</span>
                                 </td>
                                 <td style={{...styles.cell, minWidth: 260}}>
                                     <ChannelsInput
                                         isMulti={true}
                                         placeholder={'Search channels'}
                                         channels={(entry?.channel_ids || []).map((channelID) => ({team_display_name: team.display_name, ...(channels[channelID] || {id: channelID, display_name: channelID})}))}
-                                        onChange={(selected) => !locked && select(team, selected)}
+                                        onChange={(selected) => !locked && select(team, index, selected)}
                                     />
                                 </td>
                                 <td style={styles.cell}>
-                                    <label>
+                                    {first && <label>
                                         <input
                                             type='checkbox'
                                             disabled={locked}
                                             checked={Boolean(entry?.include_default_channels)}
-                                            onChange={(event) => update(team, {include_default_channels: event.target.checked})}
+                                            onChange={(event) => update(index, {include_default_channels: event.target.checked})}
                                         />
                                         {' Include default channels'}
-                                    </label>
+                                    </label>}
                                 </td>
                                 <td style={styles.cell}>
                                     <select
                                         disabled={locked}
-                                        aria-label={`Exempt roles for ${team.display_name}`}
+                                        aria-label={`Exempt roles for ${team.display_name} selection ${selection}`}
                                         value={entry?.exempt || 'none'}
-                                        onChange={(event) => update(team, {exempt: event.target.value})}
+                                        onChange={(event) => update(index, {exempt: event.target.value})}
                                     >
                                         {exemptOptions.map((option) => (
                                             <option
@@ -128,10 +131,11 @@ export default function MentionBlock({id, value, onChange, config, disabled, set
                                 </td>
                                 <td style={styles.cell}>
                                     <ModeSelect
-                                        label={`Action for ${team.display_name}`}
+                                        label={`Action for ${team.display_name} selection ${selection}`}
                                         value={entry?.mode}
                                         disabled={locked}
-                                        onChange={(mode) => update(team, {mode})}
+                                        allow={true}
+                                        onChange={(mode) => update(index, {mode})}
                                     />
                                 </td>
                                 <td style={styles.cell}>
@@ -139,8 +143,14 @@ export default function MentionBlock({id, value, onChange, config, disabled, set
                                         type='button'
                                         className='btn btn-link'
                                         disabled={locked}
-                                        onClick={() => onChange(id, entries.filter((item) => item.team_id !== team.id))}
+                                        onClick={() => onChange(id, entries.filter((item, i) => i !== index))}
                                     >{'Remove'}</button>
+                                    <button
+                                        type='button'
+                                        className='btn btn-link'
+                                        disabled={locked}
+                                        onClick={() => add(team.id)}
+                                    >{'Add selection'}</button>
                                 </td>
                             </tr>
                         );
@@ -152,14 +162,14 @@ export default function MentionBlock({id, value, onChange, config, disabled, set
                     teams={teams}
                     listed={entries.map((entry) => entry.team_id)}
                     disabled={locked}
-                    onAdd={(teamID) => update({id: teamID}, {})}
+                    onAdd={add}
                 />
             )}
         </div>
     );
 }
 
-MentionBlock.propTypes = {
+MentionOverrides.propTypes = {
     id: PropTypes.string.isRequired,
     value: PropTypes.any,
     onChange: PropTypes.func.isRequired,

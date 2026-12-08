@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom';
 import {act, Simulate} from 'react-dom/test-utils';
 import Client4 from 'mattermost-redux/client/client4';
 
-import MentionBlock from './mention_block';
+import MentionOverrides from './mention_overrides';
 import MentionLimits from './mention_limits';
 
 jest.mock('mattermost-redux/client/client4');
@@ -101,45 +101,61 @@ describe('MentionLimits', () => {
     });
 });
 
-describe('MentionBlock', () => {
-    const mountMentionBlock = (value) => mount(React.createElement(MentionBlock, {id: 'MentionBlock_Config', config: {}, onChange, value}));
+describe('MentionOverrides', () => {
+    const mountMentionOverrides = (value) => mount(React.createElement(MentionOverrides, {id: 'MentionOverrides_Config', config: {}, onChange, value}));
     const entry = (extra = {}) => ({team_id: 'a', include_default_channels: false, channel_ids: [], exempt: 'none', mode: 'reject', ...extra});
 
     test('lists only added teams', async () => {
-        await mountMentionBlock([entry()]);
-        expect(container.querySelector('select[aria-label="Exempt roles for Alpha"]')).not.toBeNull();
-        expect(container.querySelector('select[aria-label="Exempt roles for Beta"]')).toBeNull();
+        await mountMentionOverrides([entry()]);
+        expect(container.querySelector('select[aria-label="Exempt roles for Alpha selection 1"]')).not.toBeNull();
+        expect(container.querySelector('select[aria-label="Exempt roles for Beta selection 1"]')).toBeNull();
     });
 
     test('adding a team creates an entry with defaults', async () => {
-        await mountMentionBlock([]);
+        await mountMentionOverrides([]);
         const select = container.querySelector('select[aria-label="Team to add"]');
         select.value = 'b';
         Simulate.change(select);
         await act(async () => {
             clickButton('Add team');
         });
-        expect(onChange).toHaveBeenCalledWith('MentionBlock_Config', [{...entry({team_id: 'b'})}]);
+        expect(onChange).toHaveBeenCalledWith('MentionOverrides_Config', [{...entry({team_id: 'b'})}]);
     });
 
     test('exempt level and action are stored per team', async () => {
-        await mountMentionBlock([entry(), entry({team_id: 'b'})]);
-        const exempt = container.querySelector('select[aria-label="Exempt roles for Alpha"]');
+        await mountMentionOverrides([entry(), entry({team_id: 'b'})]);
+        const exempt = container.querySelector('select[aria-label="Exempt roles for Alpha selection 1"]');
         exempt.value = 'team_admin';
         Simulate.change(exempt);
-        expect(onChange).toHaveBeenLastCalledWith('MentionBlock_Config', [entry({exempt: 'team_admin'}), entry({team_id: 'b'})]);
-        const mode = container.querySelector('select[aria-label="Action for Beta"]');
+        expect(onChange).toHaveBeenLastCalledWith('MentionOverrides_Config', [entry({exempt: 'team_admin'}), entry({team_id: 'b'})]);
+        const mode = container.querySelector('select[aria-label="Action for Beta selection 1"]');
         mode.value = 'suggest';
         Simulate.change(mode);
-        expect(onChange).toHaveBeenLastCalledWith('MentionBlock_Config', [entry(), entry({team_id: 'b', mode: 'suggest'})]);
+        expect(onChange).toHaveBeenLastCalledWith('MentionOverrides_Config', [entry(), entry({team_id: 'b', mode: 'suggest'})]);
     });
 
     test('foreign channels are rejected and teams can be removed', async () => {
-        await mountMentionBlock([entry({channel_ids: ['own']})]);
+        await mountMentionOverrides([entry({channel_ids: ['own']})]);
         Simulate.click(container.querySelectorAll('[data-testid=pick]')[0]);
-        expect(onChange).toHaveBeenLastCalledWith('MentionBlock_Config', [entry({channel_ids: ['own']})]);
+        expect(onChange).toHaveBeenLastCalledWith('MentionOverrides_Config', [entry({channel_ids: ['own']})]);
         expect(container.textContent).toContain('Only channels in Alpha');
         clickButton('Remove');
-        expect(onChange).toHaveBeenLastCalledWith('MentionBlock_Config', []);
+        expect(onChange).toHaveBeenLastCalledWith('MentionOverrides_Config', []);
+    });
+
+    test('supports independent selections and prevents duplicate channels', async () => {
+        const first = entry({include_default_channels: true, channel_ids: ['own']});
+        const second = entry({mode: 'allow'});
+        await mountMentionOverrides([first]);
+        clickButton('Add selection');
+        expect(onChange).toHaveBeenLastCalledWith('MentionOverrides_Config', [first, entry()]);
+        await mountMentionOverrides([first, second]);
+        expect(container.querySelectorAll('input[type=checkbox]')).toHaveLength(1);
+        expect(container.querySelector('select[aria-label="Action for Alpha selection 2"]').value).toBe('allow');
+        Simulate.click(container.querySelectorAll('[data-testid=pick]')[1]);
+        expect(onChange).toHaveBeenLastCalledWith('MentionOverrides_Config', [first, second]);
+        expect(container.textContent).toContain('not in another selection');
+        Simulate.click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Remove'));
+        expect(onChange).toHaveBeenLastCalledWith('MentionOverrides_Config', [second]);
     });
 });
