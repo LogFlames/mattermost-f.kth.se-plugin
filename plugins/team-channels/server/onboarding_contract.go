@@ -10,7 +10,9 @@ import (
 )
 
 func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Mattermost-Plugin-ID") != teamchannels.IdentityID {
+	caller := r.Header.Get("Mattermost-Plugin-ID")
+	readsDefaults := r.URL.Path == teamchannels.Defaults && r.Method == http.MethodGet && caller == teamchannels.MessageUtilitiesID
+	if caller != teamchannels.IdentityID && !readsDefaults {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}

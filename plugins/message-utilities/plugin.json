@@ -24,7 +24,7 @@
             {"key": "general", "title": "General", "settings": [
             {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for moderation audits."},
-            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record moderator reminders and thread-locking changes in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All supported events", "value": "all"}], "default": "none"}
+            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record moderator reminders, mention rule actions, /at-channel use and thread-locking changes in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All supported events", "value": "all"}], "default": "none"}
             ]},
             {
                 "key": "thread-locking",
@@ -91,6 +91,32 @@
                         "type": "custom",
                         "help_text": "A list of channels to complain at posts without titles."
                     }
+                ]
+            },
+            {
+                "key": "at-channel",
+                "title": "/at-channel",
+                "subtitle": "In a thread, /at-channel <text> posts the text and a link to the thread in the channel.",
+                "settings": [
+                    {"key": "AtChannel_OnOffBool", "display_name": "Enable /at-channel", "type": "bool", "default": false, "help_text": "Any channel member can use it. The text is subject to the same @channel, @here and @all rules as regular messages."}
+                ]
+            },
+            {
+                "key": "mention-limits",
+                "title": "@channel size limits",
+                "subtitle": "Rejects @channel, @here and @all in channels larger than the limit for the author's role. Bots are always allowed.",
+                "settings": [
+                    {"key": "MentionLimits_OnOffBool", "display_name": "Enable size limits", "type": "bool", "default": false, "help_text": "Limits apply separately to public and private channels; team overrides replace individual defaults. Direct and group messages are not limited."},
+                    {"key": "MentionLimits_Config", "display_name": "Limits", "type": "custom", "help_text": "Member limits per role (-1 is unrestricted) and the action taken when exceeded; add teams to deviate from the default."}
+                ]
+            },
+            {
+                "key": "mention-block",
+                "title": "@channel blocked channels",
+                "subtitle": "Rejects @channel, @here and @all in selected channels of selected teams. Checked before size limits. Bots are always allowed.",
+                "settings": [
+                    {"key": "MentionBlock_OnOffBool", "display_name": "Enable blocked channels", "type": "bool", "default": false, "help_text": "Including default channels requires the team/channels plugin; if it cannot be reached, mentions are rejected in those teams and the failure is reported."},
+                    {"key": "MentionBlock_Config", "display_name": "Teams and channels", "type": "custom", "help_text": "Per team: blocked channels, exempt roles and the action taken."}
                 ]
             },
             {

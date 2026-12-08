@@ -1,7 +1,7 @@
 # Message utilities
 
 Provides text-emoticon preservation, join/leave message filtering, moderator
-reminders and `@reactions` expansion. Requires Mattermost 11.11 or later.
+reminders, `@reactions` expansion, `/at-channel` and `@channel` restrictions. Requires Mattermost 11.11 or later.
 
 Install webapp dependencies, build with `make -C plugins/message-utilities dist`,
 then upload and enable the bundle. Configure each feature in the System Console.
@@ -46,6 +46,51 @@ inter-plugin endpoint rejects other callers and disabled-feature
 requests; each calling plugin is responsible for authorizing its own actions.
 Errors can indicate a partial or unknown outcome and should not be treated as
 success.
+
+## `/at-channel` and `@channel` restrictions
+
+Three independent features, each off by default and configured in its own
+System Console section.
+
+`/at-channel <text>` run inside a thread posts the text, a blank line and a
+permalink (`<site URL>/<team>/pl/<root post ID>`) as the user in the thread's
+channel. The text can be any length and any channel member may use it. It gets
+no special treatment: if the text contains `@channel`, `@here` or `@all` the
+rules below apply to it as to any post.
+
+**Size limits** reject `@channel`, `@here` and `@all` (outside code) in public
+or private channels larger than the author's limit. There are four roles
+(user, channel admin, team admin, system admin) and separate limits for public
+and private channels, defaulting to 30, 100, 100 and -1 (unrestricted) members
+for both. Each team can override any individual value; blank means inherit.
+A role may always use the limit of a lower role. Direct and group messages are
+not limited. The size is Mattermost's channel member count.
+
+**Blocked channels** reject the same mentions in selected channels of selected
+teams, optionally including the team's default channels from the team/channels
+plugin (message-utilities may read the default channels; placements remain
+identity-only). Each team picks which role and above is exempt. If the defaults
+cannot be read, mentions are rejected in teams that include them and the
+failure is reported. Blocked channels are checked before size limits.
+
+Each configuration picks its own action: the size-limit defaults, each
+size-limit team override (blank inherits the default) and each blocked-channel
+team. The actions are reject; reject and suggest `/at-channel`; or allow and
+lock the thread (rejects instead when thread locking is not enabled). The
+`/at-channel` suggestion is shown only for thread replies; root posts receive a
+plain rejection. The System Console tables start with just the defaults; add a
+team to list it and configure how it deviates. Listed teams are highlighted,
+and removing a team returns it to the defaults.
+Posts by bot accounts and system messages are never restricted, and edits are
+checked like new posts, so an edit adding a mention can be rejected.
+
+Rejections show a reason and also send the author an ephemeral explanation
+that never quotes the message; mention rule actions are audited with IDs only.
+Mattermost evaluates scheduled posts when they are sent, so a restricted
+scheduled post, or one affected by a later settings change, can fail without
+the author seeing the reason at scheduling time. API clients, integrations and
+imports may likewise ignore the rejection reason. Locking after a post is not
+atomic; failures are reported to the error channel.
 
 Externally owned bots are not modified; ask their owner to reactivate them if
 necessary. The `f.kth.se-messages-bot` must be owned by this plugin. Do not run

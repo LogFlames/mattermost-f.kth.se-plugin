@@ -14,9 +14,11 @@ import (
 const (
 	PluginID   = "se.fysiksektionen.mattermost.team-channels"
 	IdentityID = "se.fysiksektionen.mattermost.identity"
-	Version    = 1
-	Defaults   = "/internal/v1/default-channels"
-	Placement  = "/internal/v1/category-placement"
+	// MessageUtilitiesID may read default channels but not request placements.
+	MessageUtilitiesID = "se.fysiksektionen.mattermost.message-utilities"
+	Version            = 1
+	Defaults           = "/internal/v1/default-channels"
+	Placement          = "/internal/v1/category-placement"
 )
 
 type DefaultChannels struct {

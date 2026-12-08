@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
@@ -25,6 +27,15 @@ type configuration struct {
 	ModeratorBot_Channels   []string
 	Reactions_OnOffBool     bool
 	ThreadLockingEnabled    bool
+
+	AtChannel_OnOffBool     bool
+	MentionLimits_OnOffBool bool
+	MentionLimits_Config    json.RawMessage
+	MentionBlock_OnOffBool  bool
+	MentionBlock_Config     json.RawMessage
+
+	limits mentionLimitsConfig
+	blocks []mentionBlockEntry
 }
 
 type Plugin struct {
@@ -39,6 +50,7 @@ type Plugin struct {
 	threadBot               model.Bot
 	emojiRegexes            []*regexp.Regexp
 	reporter                reporting.Reporter
+	defaultChannels         defaultChannelCache
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -64,6 +76,10 @@ func (p *Plugin) OnConfigurationChange() error {
 		return fmt.Errorf("load message utilities configuration: %w", err)
 	}
 	config.ModeratorBot_Channels = slices.Clone(config.ModeratorBot_Channels)
+	if err := config.parseMentions(); err != nil {
+		p.reportError("Invalid mention rule configuration; keeping the previous settings", "error", err)
+		return err
+	}
 	var threadBot *model.Bot
 	if config.ThreadLockingEnabled && p.pluginBot.UserId != "" {
 		if err := p.ensureThreadEmoji(); err != nil {
@@ -89,6 +105,9 @@ func (p *Plugin) OnConfigurationChange() error {
 		p.joinLeaveFreeChannelIDs = nil
 		p.channelsLock.Unlock()
 	}
+	p.defaultChannels.mu.Lock()
+	p.defaultChannels.expires = time.Time{}
+	p.defaultChannels.mu.Unlock()
 	p.configurationLock.Lock()
 	if threadBot != nil {
 		p.threadBot = *threadBot
@@ -132,6 +151,12 @@ func (p *Plugin) OnActivate() error {
 		p.configurationLock.Unlock()
 	}
 	if err := p.API.RegisterCommand(&model.Command{
+		Trigger: "at-channel", AutoComplete: true, AutoCompleteHint: "<text>",
+		AutoCompleteDesc: "In a thread, post text and a link to the thread in the channel",
+	}); err != nil {
+		return fmt.Errorf("register at-channel command: %w", err)
+	}
+	if err := p.API.RegisterCommand(&model.Command{
 		Trigger: "thread", AutoComplete: true, AutoCompleteHint: "lock|unlock [post-id]",
 		AutoCompleteDesc: "Lock or unlock a thread (system admins only)",
 	}); err != nil {
@@ -147,6 +172,9 @@ func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {
 	config := p.getConfiguration()
 	if post.ChannelId == config.ErrorChannelID || post.ChannelId == config.AuditChannelID {
 		return post, ""
+	}
+	if reason, rejected := p.rejectMention(post, config); rejected {
+		return post, reason
 	}
 	if config.ConvertToTextEmojies {
 		var reason string
@@ -181,7 +209,12 @@ func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, _ *model.Post) (*
 	return p.FilterPost(post)
 }
 
+func (p *Plugin) MessageHasBeenUpdated(_ *plugin.Context, post, _ *model.Post) {
+	p.lockMentionThread(post, p.getConfiguration())
+}
+
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
+	p.lockMentionThread(post, p.getConfiguration())
 	if config := p.getConfiguration(); config.ModeratorBot_OnOffBool {
 		p.moderatePostedMessage(post, config)
 	}

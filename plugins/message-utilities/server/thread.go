@@ -128,6 +128,9 @@ func (p *Plugin) setThreadLocked(root *model.Post, locked bool) (bool, error) {
 }
 
 func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
+	if args != nil && (args.Command == atChannelCommand || strings.HasPrefix(args.Command, atChannelCommand+" ") || strings.HasPrefix(args.Command, atChannelCommand+"\n")) {
+		return p.executeAtChannel(args)
+	}
 	reply := func(text string) (*model.CommandResponse, *model.AppError) {
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: text}, nil
 	}

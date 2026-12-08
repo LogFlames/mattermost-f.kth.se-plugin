@@ -40,7 +40,13 @@ func TestOnboardingContract(t *testing.T) {
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &defaults) != nil || defaults.Version != teamchannels.Version || len(defaults.ChannelIDs) != 1 || defaults.ChannelIDs[0] != channelID {
 		t.Fatalf("unexpected defaults: %d %s", w.Code, w.Body.String())
 	}
+	if got := request(http.MethodGet, teamchannels.Defaults, teamchannels.MessageUtilitiesID, "").Code; got != http.StatusOK {
+		t.Fatalf("message utilities defaults read got %d", got)
+	}
 	body := `{"user_id":"` + userID + `","channel_id":"` + channelID + `"}`
+	if got := request(http.MethodPost, teamchannels.Placement, teamchannels.MessageUtilitiesID, body).Code; got != http.StatusForbidden {
+		t.Fatalf("message utilities placement got %d", got)
+	}
 	w = request(http.MethodPost, teamchannels.Placement, teamchannels.IdentityID, body)
 	if w.Code != http.StatusOK || len(api.kv) != 1 {
 		t.Fatalf("placement not queued: %d %s jobs=%d", w.Code, w.Body.String(), len(api.kv))
