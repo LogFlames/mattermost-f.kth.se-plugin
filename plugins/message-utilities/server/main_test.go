@@ -91,8 +91,8 @@ func TestActivationWithExistingBots(t *testing.T) {
 			if api.bots["reactions"].OwnerId != tc.reactionOwner || api.bots["reactions"].DisplayName != "unchanged" {
 				t.Fatal("foreign reactions bot was modified")
 			}
-			if api.bots["f.kth.se-thread-blocked-bot"] != nil || api.profileID != "" {
-				t.Fatal("disabled thread blocking initialized its bot")
+			if api.bots["f.kth.se-thread-locked-bot"] != nil || api.profileID != "" {
+				t.Fatal("disabled thread locking initialized its bot")
 			}
 		})
 	}
@@ -104,13 +104,13 @@ func TestActivationInitializesThreadBotWhenEnabled(t *testing.T) {
 		if profileFailure {
 			api.profileErr = model.NewAppError("SetProfileImage", "failed", nil, "", http.StatusInternalServerError)
 		}
-		p := &Plugin{configuration: &configuration{ThreadBlockingEnabled: true}}
+		p := &Plugin{configuration: &configuration{ThreadLockingEnabled: true}}
 		p.SetAPI(api)
 		err := p.OnActivate()
 		if (err != nil) != profileFailure {
 			t.Fatalf("profileFailure=%v: activate: %v", profileFailure, err)
 		}
-		if !profileFailure && (p.getThreadBotID() != "f.kth.se-thread-blocked-bot" || api.profileID != p.getThreadBotID()) {
+		if !profileFailure && (p.getThreadBotID() != "f.kth.se-thread-locked-bot" || api.profileID != p.getThreadBotID()) {
 			t.Fatalf("thread bot not initialized: %+v", api.bots)
 		}
 	}

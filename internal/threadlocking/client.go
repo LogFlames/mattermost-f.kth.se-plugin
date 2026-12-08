@@ -1,5 +1,5 @@
-// Package threadblocking defines the message-utilities inter-plugin contract.
-package threadblocking
+// Package threadlocking defines the message-utilities inter-plugin contract.
+package threadlocking
 
 import (
 	"bytes"
@@ -14,14 +14,14 @@ import (
 
 const (
 	PluginID = "se.fysiksektionen.mattermost.message-utilities"
-	Path     = "/internal/v1/thread-blocking"
-	Version  = 1
+	Path     = "/internal/v2/thread-locking"
+	Version  = 2
 )
 
 type Request struct {
 	Version int    `json:"version"`
 	PostID  string `json:"post_id"`
-	Blocked *bool  `json:"blocked"`
+	Locked  *bool  `json:"locked"`
 }
 
 type Response struct {
@@ -30,15 +30,15 @@ type Response struct {
 	Changed bool   `json:"changed"`
 }
 
-// Set changes thread blocking using the caller plugin's configured authority.
-func Set(api plugin.API, postID string, blocked bool) (*Response, error) {
-	data, err := json.Marshal(Request{Version: Version, PostID: postID, Blocked: &blocked})
+// Set changes thread locking using the caller plugin's configured authority.
+func Set(api plugin.API, postID string, locked bool) (*Response, error) {
+	data, err := json.Marshal(Request{Version: Version, PostID: postID, Locked: &locked})
 	if err != nil {
-		return nil, fmt.Errorf("encode thread blocking request: %w", err)
+		return nil, fmt.Errorf("encode thread locking request: %w", err)
 	}
 	request, err := http.NewRequest(http.MethodPost, "/"+PluginID+Path, bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("create thread blocking request: %w", err)
+		return nil, fmt.Errorf("create thread locking request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response := api.PluginHTTP(request)
@@ -50,7 +50,7 @@ func Set(api plugin.API, postID string, blocked bool) (*Response, error) {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("thread blocking request failed or outcome is unknown (HTTP %d)", response.StatusCode)
+		return nil, fmt.Errorf("thread locking request failed or outcome is unknown (HTTP %d)", response.StatusCode)
 	}
 	var result struct {
 		Version int    `json:"version"`
@@ -59,11 +59,11 @@ func Set(api plugin.API, postID string, blocked bool) (*Response, error) {
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
 	if err := decoder.Decode(&result); err != nil {
-		return nil, fmt.Errorf("invalid thread blocking response: %w", err)
+		return nil, fmt.Errorf("invalid thread locking response: %w", err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF || result.Version != Version || !model.IsValidId(result.RootID) || result.Changed == nil {
-		return nil, fmt.Errorf("incompatible thread blocking response")
+		return nil, fmt.Errorf("incompatible thread locking response")
 	}
 	return &Response{Version: result.Version, RootID: result.RootID, Changed: *result.Changed}, nil
 }

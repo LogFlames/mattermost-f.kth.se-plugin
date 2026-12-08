@@ -24,7 +24,7 @@ type configuration struct {
 	ModeratorBot_OnOffBool  bool
 	ModeratorBot_Channels   []string
 	Reactions_OnOffBool     bool
-	ThreadBlockingEnabled   bool
+	ThreadLockingEnabled    bool
 }
 
 type Plugin struct {
@@ -65,16 +65,16 @@ func (p *Plugin) OnConfigurationChange() error {
 	}
 	config.ModeratorBot_Channels = slices.Clone(config.ModeratorBot_Channels)
 	var threadBot *model.Bot
-	if config.ThreadBlockingEnabled && p.pluginBot.UserId != "" {
+	if config.ThreadLockingEnabled && p.pluginBot.UserId != "" {
 		if err := p.ensureThreadEmoji(); err != nil {
-			p.reportError("Could not verify thread-blocked emoji; check it exists in Mattermost", "error", err)
+			p.reportError("Could not verify thread-locked emoji; check it exists in Mattermost", "error", err)
 			return err
 		}
-		if !p.getConfiguration().ThreadBlockingEnabled || p.getThreadBotID() == "" {
+		if !p.getConfiguration().ThreadLockingEnabled || p.getThreadBotID() == "" {
 			var err error
 			threadBot, err = p.ensureThreadBot()
 			if err != nil {
-				p.reportError("Could not set up thread-blocked bot", "error", err)
+				p.reportError("Could not set up thread-locked bot", "error", err)
 				return err
 			}
 		}
@@ -117,14 +117,14 @@ func (p *Plugin) OnActivate() error {
 	if err != nil {
 		return err
 	}
-	if p.getConfiguration().ThreadBlockingEnabled {
+	if p.getConfiguration().ThreadLockingEnabled {
 		if err := p.ensureThreadEmoji(); err != nil {
-			p.reportError("Could not verify thread-blocked emoji; check it exists in Mattermost", "error", err)
+			p.reportError("Could not verify thread-locked emoji; check it exists in Mattermost", "error", err)
 			return err
 		}
 		threadBot, err := p.ensureThreadBot()
 		if err != nil {
-			p.reportError("Could not set up thread-blocked bot", "error", err)
+			p.reportError("Could not set up thread-locked bot", "error", err)
 			return err
 		}
 		p.configurationLock.Lock()
@@ -132,8 +132,8 @@ func (p *Plugin) OnActivate() error {
 		p.configurationLock.Unlock()
 	}
 	if err := p.API.RegisterCommand(&model.Command{
-		Trigger: "thread", AutoComplete: true, AutoCompleteHint: "block|unblock [post-id]",
-		AutoCompleteDesc: "Block or unblock a thread (system admins only)",
+		Trigger: "thread", AutoComplete: true, AutoCompleteHint: "lock|unlock [post-id]",
+		AutoCompleteDesc: "Lock or unlock a thread (system admins only)",
 	}); err != nil {
 		return fmt.Errorf("register thread command: %w", err)
 	}
@@ -169,8 +169,8 @@ func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {
 }
 
 func (p *Plugin) MessageWillBePosted(_ *plugin.Context, post *model.Post) (*model.Post, string) {
-	if post != nil && post.RootId != "" && p.getConfiguration().ThreadBlockingEnabled {
-		if reason := p.checkThreadBlocked(post); reason != "" {
+	if post != nil && post.RootId != "" && p.getConfiguration().ThreadLockingEnabled {
+		if reason := p.checkThreadLocked(post); reason != "" {
 			return nil, reason
 		}
 	}
@@ -204,19 +204,19 @@ func main() {
 }
 
 func (p *Plugin) ensureThreadEmoji() error {
-	return emoji.Require(p.API, threadBlockedEmoji)
+	return emoji.Require(p.API, threadLockedEmoji)
 }
 
 func (p *Plugin) ensureThreadBot() (*model.Bot, error) {
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f.kth.se-thread-blocked-bot", DisplayName: "Thread Blocked",
-		Description: "Marks blocked threads and notifies users when replies are blocked.",
+		Username: "f.kth.se-thread-locked-bot", DisplayName: "Thread Locked",
+		Description: "Marks locked threads and notifies users when replies are prevented.",
 	})
 	if err != nil {
 		return nil, err
 	}
-	if appErr := p.API.SetProfileImage(account.UserId, assets.ThreadBlockedImage); appErr != nil {
-		return nil, fmt.Errorf("set thread-blocked bot profile image: %w", appErr)
+	if appErr := p.API.SetProfileImage(account.UserId, assets.ThreadLockedImage); appErr != nil {
+		return nil, fmt.Errorf("set thread-locked bot profile image: %w", appErr)
 	}
 	return account, nil
 }

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/threadblocking"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/threadlocking"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -17,7 +17,7 @@ var threadPluginAllowlist = []string{}
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.URL.Path != threadblocking.Path {
+	if r.URL.Path != threadlocking.Path {
 		http.NotFound(w, r)
 		return
 	}
@@ -35,20 +35,20 @@ func (p *Plugin) serveThreadContract(w http.ResponseWriter, r *http.Request, cal
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !p.getConfiguration().ThreadBlockingEnabled {
-		http.Error(w, "Thread blocking is disabled", http.StatusServiceUnavailable)
+	if !p.getConfiguration().ThreadLockingEnabled {
+		http.Error(w, "Thread locking is disabled", http.StatusServiceUnavailable)
 		return
 	}
-	var input threadblocking.Request
+	var input threadlocking.Request
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || input.Version != threadblocking.Version || input.Blocked == nil || !model.IsValidId(input.PostID) {
-		http.Error(w, "Invalid thread blocking request", http.StatusBadRequest)
+	if err := decoder.Decode(&input); err != nil || input.Version != threadlocking.Version || input.Locked == nil || !model.IsValidId(input.PostID) {
+		http.Error(w, "Invalid thread locking request", http.StatusBadRequest)
 		return
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		http.Error(w, "Invalid thread blocking request", http.StatusBadRequest)
+		http.Error(w, "Invalid thread locking request", http.StatusBadRequest)
 		return
 	}
 	root, err := p.threadRoot(input.PostID)
@@ -57,15 +57,15 @@ func (p *Plugin) serveThreadContract(w http.ResponseWriter, r *http.Request, cal
 		http.Error(w, "Could not resolve thread", http.StatusServiceUnavailable)
 		return
 	}
-	changed, err := p.setThreadBlocked(root, *input.Blocked)
+	changed, err := p.setThreadLocked(root, *input.Locked)
 	if err != nil {
-		p.reportError("Could not change inter-plugin thread blocking", "root_id", root.Id, "channel_id", root.ChannelId, "plugin_id", caller, "error", err)
+		p.reportError("Could not change inter-plugin thread locking", "root_id", root.Id, "channel_id", root.ChannelId, "plugin_id", caller, "error", err)
 		http.Error(w, "Thread change failed; outcome may be partial or unknown", http.StatusServiceUnavailable)
 		return
 	}
 	if changed {
-		p.audit(fmt.Sprintf("Plugin `%s` set thread blocking to %t on root `%s` in channel `%s`.", caller, *input.Blocked, root.Id, root.ChannelId))
+		p.audit(fmt.Sprintf("Plugin `%s` set thread locking to %t on root `%s` in channel `%s`.", caller, *input.Locked, root.Id, root.ChannelId))
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(threadblocking.Response{Version: threadblocking.Version, RootID: root.Id, Changed: changed})
+	_ = json.NewEncoder(w).Encode(threadlocking.Response{Version: threadlocking.Version, RootID: root.Id, Changed: changed})
 }

@@ -1,4 +1,4 @@
-package threadblocking
+package threadlocking
 
 import (
 	"io"
@@ -28,10 +28,10 @@ func TestSetContract(t *testing.T) {
 		code int
 		ok   bool
 	}{
-		{"success", `{"version":1,"root_id":"` + rootID + `","changed":true}`, 200, true},
-		{"wrong version", `{"version":2,"root_id":"` + rootID + `","changed":true}`, 200, false},
-		{"trailing data", `{"version":1,"root_id":"` + rootID + `","changed":true} {}`, 200, false},
-		{"missing changed", `{"version":1,"root_id":"` + rootID + `"}`, 200, false},
+		{"success", `{"version":2,"root_id":"` + rootID + `","changed":true}`, 200, true},
+		{"wrong version", `{"version":1,"root_id":"` + rootID + `","changed":true}`, 200, false},
+		{"trailing data", `{"version":2,"root_id":"` + rootID + `","changed":true} {}`, 200, false},
+		{"missing changed", `{"version":2,"root_id":"` + rootID + `"}`, 200, false},
 		{"rejected", `error`, 403, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,7 +41,7 @@ func TestSetContract(t *testing.T) {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
 			body, _ := io.ReadAll(api.request.Body)
-			if api.request.URL.Path != "/"+PluginID+Path || !strings.Contains(string(body), `"blocked":true`) || !strings.Contains(string(body), `"post_id":"post"`) {
+			if api.request.URL.Path != "/"+PluginID+Path || !strings.Contains(string(body), `"locked":true`) || !strings.Contains(string(body), `"post_id":"post"`) {
 				t.Fatalf("request=%s body=%s", api.request.URL, body)
 			}
 		})
