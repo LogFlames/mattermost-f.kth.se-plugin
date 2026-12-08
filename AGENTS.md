@@ -30,3 +30,4 @@
 - If work reveals a durable, non-obvious convention or outdated guidance,
   update AGENTS.md or the appropriate documentation when in scope; otherwise
   report a concise suggested update. Avoid recording transient task details.
+- Before finishing, check that CI passes; if it fails for changes in scope, fix it.

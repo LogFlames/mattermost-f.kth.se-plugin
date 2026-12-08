@@ -19,8 +19,8 @@
     "settings_schema": {
         "header": "Statistics settings",
         "settings": [
-            {"key": "StatisticsLink", "display_name": "Statistics page", "type": "custom"},
-            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."}
+            {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+            {"key": "StatisticsLink", "display_name": "Statistics page", "type": "custom"}
         ]
     }
 }
