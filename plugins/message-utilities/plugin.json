@@ -30,7 +30,7 @@
                 "key": "thread-locking",
                 "title": "Thread locking",
                 "settings": [
-                    {"key": "ThreadLockingEnabled", "display_name": "Enable thread locking", "type": "bool", "default": false, "help_text": "Prevent replies in locked threads and reserve the thread-locked reaction. First create the custom emoji thread-locked."}
+                    {"key": "ThreadLockingEnabled", "display_name": "Enable thread locking", "type": "bool", "default": false, "help_text": "Reserve thread-locking reactions and enforce full or mention-permitting locks. Create the custom emoji thread-locked before enabling; create thread-locked-allow-at-channel before using the mention-permitting lock."}
                 ]
             },
             {
@@ -104,19 +104,10 @@
             {
                 "key": "mention-limits",
                 "title": "@channel size limits",
-                "subtitle": "Rejects @channel, @here and @all in channels larger than the limit for the author's role. Bots are always allowed.",
+                "subtitle": "Apply require-lock and deny limits to @channel, @here and @all.",
                 "settings": [
                     {"key": "MentionLimits_OnOffBool", "display_name": "Enable size limits", "type": "bool", "default": false, "help_text": "Limits apply separately to public and private channels; team overrides replace individual defaults. Direct and group messages are not limited."},
-                    {"key": "MentionLimits_Config", "display_name": "Limits", "type": "custom", "help_text": "Member limits per role (-1 is unrestricted) and the action taken when exceeded; add teams to deviate from the default."}
-                ]
-            },
-            {
-                "key": "mention-overrides",
-                "title": "@channel channel overrides",
-                "subtitle": "Override size limits for @channel, @here and @all in selected channels. Bots are always allowed.",
-                "settings": [
-                    {"key": "MentionOverrides_OnOffBool", "display_name": "Enable channel overrides", "type": "bool", "default": false, "help_text": "Including default channels requires the team/channels plugin; if it cannot be reached, mentions without an explicit channel override are rejected in those teams and the failure is reported."},
-                    {"key": "MentionOverrides_Config", "display_name": "Teams and channels", "type": "custom", "help_text": "Configure one or more channel selections per team, with an action and exempt roles for each."}
+                    {"key": "MentionLimits_Config", "display_name": "Limits", "type": "custom", "help_text": "Set require-lock and deny member limits per role. -1 is unlimited; equal limits mean there is no require-lock range."}
                 ]
             },
             {

@@ -55,7 +55,7 @@ func (p *Plugin) executeAtChannel(args *model.CommandArgs) (*model.CommandRespon
 		Message:   fmt.Sprintf("%s\n\n%s/%s/pl/%s", text, siteURL, team.Name, root.Id),
 	}
 	// The same mention rules apply as for a regular post; the hooks enforce them again on creation.
-	if reason, rejected := p.rejectMention(post, config); rejected {
+	if reason, rejected := p.rejectThresholdMention(post, config, nil, false); rejected {
 		return reply(reason)
 	}
 	if _, appErr := p.API.CreatePost(post); appErr != nil {

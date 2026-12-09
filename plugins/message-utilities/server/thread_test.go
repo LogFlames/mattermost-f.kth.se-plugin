@@ -24,6 +24,7 @@ type threadTestAPI struct {
 	reactions     []*model.Reaction
 	lookupErr     *model.AppError
 	removeErr     *model.AppError
+	emojiErr      *model.AppError
 	admin         bool
 	canRead       bool
 	notifications []*model.Post
@@ -97,6 +98,12 @@ func (a *threadTestAPI) GetReactions(string) ([]*model.Reaction, *model.AppError
 		return nil, a.lookupErr
 	}
 	return append([]*model.Reaction(nil), a.reactions...), nil
+}
+func (a *threadTestAPI) GetEmojiByName(name string) (*model.Emoji, *model.AppError) {
+	if a.emojiErr != nil {
+		return nil, a.emojiErr
+	}
+	return &model.Emoji{Name: name}, nil
 }
 func (a *threadTestAPI) AddReaction(r *model.Reaction) (*model.Reaction, *model.AppError) {
 	a.adds++
@@ -190,6 +197,16 @@ func TestReservedReaction(t *testing.T) {
 	}
 }
 
+func TestMentionLockReactionIsReserved(t *testing.T) {
+	p, api := newThreadTest()
+	reaction := &model.Reaction{UserId: "user", PostId: rootID, ChannelId: "channel", EmojiName: threadMentionLockedEmoji}
+	api.reactions = []*model.Reaction{reaction}
+	p.ReactionHasBeenAdded(nil, reaction)
+	if len(api.reactions) != 0 || len(api.notifications) != 1 || !strings.Contains(api.notifications[0].Message, threadMentionLockedEmoji) {
+		t.Fatal("unauthorized mention-lock reaction was not removed and reported")
+	}
+}
+
 func TestThreadCommand(t *testing.T) {
 	p, api := newThreadTest()
 	args := &model.CommandArgs{UserId: "admin", ChannelId: "channel", RootId: rootID, Command: "/thread lock"}
@@ -199,7 +216,8 @@ func TestThreadCommand(t *testing.T) {
 	}
 	api.admin, api.canRead = true, true
 	response, _ = p.ExecuteCommand(nil, args)
-	if response.ResponseType != model.CommandResponseTypeEphemeral || api.adds != 1 || len(api.reactions) != 1 || api.reactions[0].UserId != "thread-bot" {
+	if response.ResponseType != model.CommandResponseTypeEphemeral || response.Text != "" || api.adds != 1 || len(api.reactions) != 1 || api.reactions[0].UserId != "thread-bot" ||
+		len(api.notifications) != 1 || api.notifications[0].UserId != "thread-bot" || api.notifications[0].Message != "Thread is locked." || api.notifications[0].RootId != rootID {
 		t.Fatal("lock command did not add bot reaction")
 	}
 	p.ExecuteCommand(nil, args)
@@ -216,6 +234,68 @@ func TestThreadCommand(t *testing.T) {
 	response, _ = p.ExecuteCommand(nil, args)
 	if !strings.Contains(response.Text, "cannot access") || api.adds != 1 || len(api.reactions) != 0 {
 		t.Fatal("inaccessible thread was modified")
+	}
+}
+
+func TestMentionOnlyThreadLock(t *testing.T) {
+	p, api := newThreadTest()
+	api.admin, api.canRead = true, true
+	args := &model.CommandArgs{UserId: "admin", ChannelId: "channel", RootId: rootID, Command: "/thread lock-but-allow-channel"}
+	response, _ := p.ExecuteCommand(nil, args)
+	if response.Text != "" || len(api.notifications) != 1 || api.notifications[0].UserId != "thread-bot" ||
+		!strings.Contains(api.notifications[0].Message, "@channel") || len(api.reactions) != 1 || api.reactions[0].EmojiName != threadMentionLockedEmoji {
+		t.Fatalf("mention lock was not set: %s %+v", response.Text, api.reactions)
+	}
+	for _, tc := range []struct {
+		message string
+		blocked bool
+	}{
+		{"ordinary reply", true},
+		{"`@channel`", true},
+		{"@channel update", false},
+		{"@all update", false},
+		{"@here update", false},
+	} {
+		post := &model.Post{UserId: "user", ChannelId: "channel", RootId: rootID, Message: tc.message}
+		if got := p.checkThreadLocked(post) != ""; got != tc.blocked {
+			t.Errorf("%q: blocked=%t, want %t", tc.message, got, tc.blocked)
+		}
+	}
+	args.Command = "/thread lock"
+	p.ExecuteCommand(nil, args)
+	if len(api.reactions) != 1 || api.reactions[0].EmojiName != threadLockedEmoji {
+		t.Fatalf("full lock did not replace mention lock: %+v", api.reactions)
+	}
+	api.reactions = append(api.reactions, &model.Reaction{UserId: "thread-bot", PostId: rootID, EmojiName: threadMentionLockedEmoji})
+	if reason := p.checkThreadLocked(&model.Post{UserId: "user", ChannelId: "channel", RootId: rootID, Message: "@channel"}); reason == "" {
+		t.Fatal("mention bypassed full lock when both markers were present")
+	}
+	api.reactions = api.reactions[:1]
+	if changed, err := p.setThreadLockMode(api.posts[rootID], threadMentionLockedEmoji, true); err != nil || changed || api.reactions[0].EmojiName != threadLockedEmoji {
+		t.Fatalf("automatic mention lock replaced full lock: changed=%t err=%v", changed, err)
+	}
+	args.Command = "/thread lock-but-allow-channel"
+	p.ExecuteCommand(nil, args)
+	if len(api.reactions) != 1 || api.reactions[0].EmojiName != threadMentionLockedEmoji {
+		t.Fatalf("admin could not replace full lock: %+v", api.reactions)
+	}
+	args.Command = "/thread unlock"
+	p.ExecuteCommand(nil, args)
+	if len(api.reactions) != 0 {
+		t.Fatalf("unlock left a reaction: %+v", api.reactions)
+	}
+}
+
+func TestMentionLockRequiresEmojiBeforeChangingFullLock(t *testing.T) {
+	p, api := newThreadTest()
+	api.admin, api.canRead = true, true
+	api.reactions = []*model.Reaction{{UserId: "thread-bot", PostId: rootID, EmojiName: threadLockedEmoji}}
+	api.emojiErr = model.NewAppError("GetEmojiByName", "missing", nil, "", http.StatusNotFound)
+	response, _ := p.ExecuteCommand(nil, &model.CommandArgs{
+		UserId: "admin", ChannelId: "channel", RootId: rootID, Command: "/thread lock-but-allow-channel",
+	})
+	if !strings.Contains(response.Text, threadMentionLockedEmoji) || len(api.logs) == 0 || len(api.reactions) != 1 || api.reactions[0].EmojiName != threadLockedEmoji {
+		t.Fatalf("missing emoji did not preserve the full lock: response=%q reactions=%+v", response.Text, api.reactions)
 	}
 }
 
@@ -255,6 +335,7 @@ func TestThreadContractValidationAndOperation(t *testing.T) {
 		if w.Code != http.StatusBadRequest || api.adds != 0 {
 			t.Fatalf("invalid request accepted: %s (%d)", body, w.Code)
 		}
+
 	}
 	body := `{"version":2,"post_id":"` + replyID + `","locked":true}`
 	w := httptest.NewRecorder()
@@ -267,5 +348,19 @@ func TestThreadContractValidationAndOperation(t *testing.T) {
 	p.serveThreadContract(w, httptest.NewRequest(http.MethodPost, threadlocking.Path, strings.NewReader(body)), "se.example.plugin")
 	if w.Code != http.StatusServiceUnavailable || api.adds != 1 {
 		t.Fatal("disabled feature handled request")
+	}
+}
+
+func TestThreadContractFullLockReplacesMentionLock(t *testing.T) {
+	p, api := newThreadTest()
+	api.reactions = []*model.Reaction{{UserId: "thread-bot", PostId: rootID, EmojiName: threadMentionLockedEmoji}}
+	body := `{"version":2,"post_id":"` + rootID + `","locked":true}`
+	w := httptest.NewRecorder()
+	p.serveThreadContract(w, httptest.NewRequest(http.MethodPost, threadlocking.Path, strings.NewReader(body)), "se.example.plugin")
+	if w.Code != http.StatusOK || len(api.reactions) != 1 || api.reactions[0].EmojiName != threadLockedEmoji {
+		t.Fatalf("contract did not set a full lock: status=%d reactions=%+v", w.Code, api.reactions)
+	}
+	if reason := p.checkThreadLocked(&model.Post{UserId: "user", ChannelId: "channel", RootId: rootID, Message: "@channel"}); reason == "" {
+		t.Fatal("contract full lock allowed a mention reply")
 	}
 }

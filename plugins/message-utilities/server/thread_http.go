@@ -17,6 +17,11 @@ var threadPluginAllowlist = []string{}
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	switch r.URL.Path {
+	case mentionReviewPath:
+		p.serveMentionReview(w, r)
+		return
+	}
 	if r.URL.Path != threadlocking.Path {
 		http.NotFound(w, r)
 		return

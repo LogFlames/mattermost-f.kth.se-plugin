@@ -14,7 +14,6 @@ test('registers message utility settings under their plugin', async () => {
             'ModeratorBot_Channels',
             'JoinLeaveFree_BotUserId',
             'MentionLimits_Config',
-            'MentionOverrides_Config',
         ]);
     } finally {
         delete window.registerPlugin;

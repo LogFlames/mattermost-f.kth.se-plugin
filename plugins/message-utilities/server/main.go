@@ -6,11 +6,11 @@ import (
 	"regexp"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/message-utilities/assets"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
@@ -28,14 +28,11 @@ type configuration struct {
 	Reactions_OnOffBool     bool
 	ThreadLockingEnabled    bool
 
-	AtChannel_OnOffBool        bool
-	MentionLimits_OnOffBool    bool
-	MentionLimits_Config       json.RawMessage
-	MentionOverrides_OnOffBool bool
-	MentionOverrides_Config    json.RawMessage
+	AtChannel_OnOffBool     bool
+	MentionLimits_OnOffBool bool
+	MentionLimits_Config    json.RawMessage
 
-	limits    mentionLimitsConfig
-	overrides []mentionOverrideEntry
+	limits mentionLimitsConfig
 }
 
 type Plugin struct {
@@ -48,9 +45,11 @@ type Plugin struct {
 	joinLeaveFreeSelector   string
 	pluginBot               model.Bot
 	threadBot               model.Bot
+	unfollowLock            sync.RWMutex
+	unfollowBot             model.Bot
+	unfollowWorker          *worker.Group
 	emojiRegexes            []*regexp.Regexp
 	reporter                reporting.Reporter
-	defaultChannels         defaultChannelCache
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -105,15 +104,17 @@ func (p *Plugin) OnConfigurationChange() error {
 		p.joinLeaveFreeChannelIDs = nil
 		p.channelsLock.Unlock()
 	}
-	p.defaultChannels.mu.Lock()
-	p.defaultChannels.expires = time.Time{}
-	p.defaultChannels.mu.Unlock()
 	p.configurationLock.Lock()
 	if threadBot != nil {
 		p.threadBot = *threadBot
 	}
 	p.configuration = config
 	p.configurationLock.Unlock()
+	if p.pluginBot.UserId != "" && p.unfollowWorker != nil && config.MentionLimits_OnOffBool && config.limits.anyAutoUnfollow() {
+		if err := p.setupUnfollowBot(); err != nil {
+			p.reportError("Could not set up automatic unfollow; new threads requiring protection will be rejected", "error", err)
+		}
+	}
 	return nil
 }
 
@@ -157,23 +158,43 @@ func (p *Plugin) OnActivate() error {
 		return fmt.Errorf("register at-channel command: %w", err)
 	}
 	if err := p.API.RegisterCommand(&model.Command{
-		Trigger: "thread", AutoComplete: true, AutoCompleteHint: "lock|unlock [post-id]",
+		Trigger: "thread", AutoComplete: true, AutoCompleteHint: "lock|lock-but-allow-channel|unlock [post-id]",
 		AutoCompleteDesc: "Lock or unlock a thread (system admins only)",
 	}); err != nil {
 		return fmt.Errorf("register thread command: %w", err)
 	}
 	if config := p.getConfiguration(); config.JoinLeaveFree_OnOffBool {
-		return p.setupJoinLeaveFreeChannelIDs(config)
+		if err := p.setupJoinLeaveFreeChannelIDs(config); err != nil {
+			return err
+		}
+	}
+	if err := p.startUnfollowWorker(); err != nil {
+		p.reportError("Could not start automatic unfollow worker", "error", err)
+	} else if config := p.getConfiguration(); config.MentionLimits_OnOffBool && config.limits.anyAutoUnfollow() {
+		if err := p.setupUnfollowBot(); err != nil {
+			p.reportError("Could not set up automatic unfollow; new threads requiring protection will be rejected", "error", err)
+		}
+	}
+	return nil
+}
+
+func (p *Plugin) OnDeactivate() error {
+	if p.unfollowWorker != nil {
+		p.unfollowWorker.Stop()
 	}
 	return nil
 }
 
 func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {
+	return p.filterPost(post, nil, false)
+}
+
+func (p *Plugin) filterPost(post *model.Post, context *plugin.Context, isEdit bool) (*model.Post, string) {
 	config := p.getConfiguration()
 	if post.ChannelId == config.ErrorChannelID || post.ChannelId == config.AuditChannelID {
 		return post, ""
 	}
-	if reason, rejected := p.rejectMention(post, config); rejected {
+	if reason, rejected := p.rejectThresholdMention(post, config, context, isEdit); rejected {
 		return post, reason
 	}
 	if config.ConvertToTextEmojies {
@@ -196,25 +217,46 @@ func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {
 	return post, ""
 }
 
-func (p *Plugin) MessageWillBePosted(_ *plugin.Context, post *model.Post) (*model.Post, string) {
+func (p *Plugin) MessageWillBePosted(context *plugin.Context, post *model.Post) (*model.Post, string) {
+	if post != nil {
+		post.DelProp(unfollowPostProp)
+	}
 	if post != nil && post.RootId != "" && p.getConfiguration().ThreadLockingEnabled {
 		if reason := p.checkThreadLocked(post); reason != "" {
 			return nil, reason
 		}
 	}
-	return p.FilterPost(post)
+	return p.filterPost(post, context, false)
 }
 
-func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, _ *model.Post) (*model.Post, string) {
-	return p.FilterPost(post)
+func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, oldPost *model.Post) (*model.Post, string) {
+	if post != nil && oldPost != nil {
+		post.DelProp(unfollowPostProp)
+		if marker := oldPost.GetProp(unfollowPostProp); marker != nil {
+			post.AddProp(unfollowPostProp, marker)
+		}
+	}
+	return p.filterPost(post, nil, true)
 }
 
-func (p *Plugin) MessageHasBeenUpdated(_ *plugin.Context, post, _ *model.Post) {
-	p.lockMentionThread(post, p.getConfiguration())
+func (p *Plugin) ScheduledPostWillBeCreated(_ *plugin.Context, scheduled *model.ScheduledPost) (*model.ScheduledPost, string) {
+	if scheduled == nil {
+		return nil, "The scheduled post is unavailable."
+	}
+	post, err := scheduled.ToPost()
+	if err != nil {
+		p.reportError("Could not check scheduled post for mention rules", "scheduled_post_id", scheduled.Id, "channel_id", scheduled.ChannelId, "error", err)
+		return nil, unverifiedReason
+	}
+	decision := p.evaluateThresholdMentions(post, p.getConfiguration())
+	if decision.Action == mentionReject {
+		return nil, decision.Reason
+	}
+	return scheduled, ""
 }
 
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
-	p.lockMentionThread(post, p.getConfiguration())
+	p.recordUnfollowRoot(post)
 	if config := p.getConfiguration(); config.ModeratorBot_OnOffBool {
 		p.moderatePostedMessage(post, config)
 	}

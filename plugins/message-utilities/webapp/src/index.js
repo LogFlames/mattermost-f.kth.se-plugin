@@ -4,7 +4,6 @@ import createSelectSetting from '../../../../webapp/src/shared/components/admin_
 
 import {SelectChannel, SelectChannels} from '../../../../webapp/src/shared/components/admin_settings/selectors';
 
-import MentionOverrides from './components/mention_overrides';
 import MentionLimits from './components/mention_limits';
 
 const JoinLeaveFreeBotUser = createSelectSetting({
@@ -19,7 +18,6 @@ class Plugin {
         registry.registerAdminConsoleCustomSetting('ModeratorBot_Channels', SelectChannels, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('JoinLeaveFree_BotUserId', JoinLeaveFreeBotUser, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('MentionLimits_Config', MentionLimits, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('MentionOverrides_Config', MentionOverrides, {showTitle: true});
     }
 }
 

@@ -5,27 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
-	"sync"
-	"time"
 
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/teamchannels"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
 	"github.com/mattermost/mattermost/server/public/model"
-)
-
-const (
-	modeReject  = "reject"
-	modeSuggest = "suggest"
-	modeLock    = "lock"
-	modeAllow   = "allow"
-
-	exemptNone         = "none"
-	exemptChannelAdmin = "channel_admin"
-	exemptTeamAdmin    = "team_admin"
-	exemptSystemAdmin  = "system_admin"
-
-	defaultChannelsTTL = time.Minute
+	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 type mentionLevel int
@@ -61,37 +45,27 @@ func (v limitValues) get(level mentionLevel) *int {
 	}
 }
 
-// typeLimits is one configuration: the defaults or a team override. An empty
-// Mode inherits from the defaults (which fall back to rejecting).
 type typeLimits struct {
-	Mode    string      `json:"mode"`
+	RequireLock  channelTypeLimits `json:"require_lock"`
+	Deny         channelTypeLimits `json:"deny"`
+	AutoUnfollow *bool             `json:"auto_unfollow"`
+}
+
+type channelTypeLimits struct {
 	Public  limitValues `json:"public"`
 	Private limitValues `json:"private"`
+}
+
+func (v channelTypeLimits) get(channelType model.ChannelType, level mentionLevel) *int {
+	if channelType == model.ChannelTypePrivate {
+		return v.Private.get(level)
+	}
+	return v.Public.get(level)
 }
 
 type mentionLimitsConfig struct {
 	Defaults typeLimits            `json:"defaults"`
 	Teams    map[string]typeLimits `json:"teams"`
-}
-
-type mentionOverrideEntry struct {
-	TeamID          string   `json:"team_id"`
-	IncludeDefaults bool     `json:"include_default_channels"`
-	ChannelIDs      []string `json:"channel_ids"`
-	Exempt          string   `json:"exempt"`
-	Mode            string   `json:"mode"`
-}
-
-func (e mentionOverrideEntry) exemptLevel() (mentionLevel, bool) {
-	switch e.Exempt {
-	case exemptChannelAdmin:
-		return levelChannelAdmin, true
-	case exemptTeamAdmin:
-		return levelTeamAdmin, true
-	case exemptSystemAdmin:
-		return levelSystemAdmin, true
-	}
-	return 0, false
 }
 
 func rawConfigured(raw json.RawMessage) bool {
@@ -103,82 +77,59 @@ func rawConfigured(raw json.RawMessage) bool {
 // for enabled features, so disabled features never block configuration saves.
 func (c *configuration) parseMentions() error {
 	c.limits = mentionLimitsConfig{}
-	c.overrides = nil
 	if rawConfigured(c.MentionLimits_Config) {
 		if err := json.Unmarshal(c.MentionLimits_Config, &c.limits); err != nil && c.MentionLimits_OnOffBool {
 			return fmt.Errorf("invalid mention limits configuration: %w", err)
 		}
 	}
-	if rawConfigured(c.MentionOverrides_Config) {
-		if err := json.Unmarshal(c.MentionOverrides_Config, &c.overrides); err != nil {
-			c.overrides = nil
-			if c.MentionOverrides_OnOffBool {
-				return fmt.Errorf("invalid mention override configuration: %w", err)
-			}
-		}
-	}
-	if !c.MentionOverrides_OnOffBool {
-		return nil
-	}
-	teams := make(map[string]bool)
-	channels := make(map[string]bool)
-	for _, entry := range c.overrides {
-		if !model.IsValidId(entry.TeamID) {
-			return fmt.Errorf("invalid mention override configuration: team ID %q", entry.TeamID)
-		}
-		if teams[entry.TeamID] && entry.IncludeDefaults {
-			return fmt.Errorf("invalid mention override configuration: default channels must be in the first selection for team %q", entry.TeamID)
-		}
-		teams[entry.TeamID] = true
-		for _, id := range entry.ChannelIDs {
-			if !model.IsValidId(id) || channels[id] {
-				return fmt.Errorf("invalid mention override configuration: invalid or duplicate channel ID %q", id)
-			}
-			channels[id] = true
-		}
-		switch entry.Mode {
-		case "", modeReject, modeSuggest, modeLock, modeAllow:
-		default:
-			return fmt.Errorf("invalid mention override configuration: mode %q", entry.Mode)
-		}
-		switch entry.Exempt {
-		case "", exemptNone, exemptChannelAdmin, exemptTeamAdmin, exemptSystemAdmin:
-		default:
-			return fmt.Errorf("invalid mention override configuration: exempt role %q", entry.Exempt)
+	if c.MentionLimits_OnOffBool {
+		if err := c.limits.validateThresholds(); err != nil {
+			return fmt.Errorf("invalid mention limits configuration: %w", err)
 		}
 	}
 	return nil
 }
 
-func (c *configuration) mentionsEnabled() bool {
-	return c.MentionLimits_OnOffBool || c.MentionOverrides_OnOffBool
-}
-
-// limitsMode returns the action for a team, falling back to the defaults.
-func (c mentionLimitsConfig) limitsMode(teamID string) string {
-	if override, ok := c.Teams[teamID]; ok && override.Mode != "" {
-		return override.Mode
+// threshold resolves one configured value before applying lower-role allowances.
+func (c mentionLimitsConfig) threshold(teamID string, channelType model.ChannelType, level mentionLevel, deny bool) int {
+	value := builtinLimits[level]
+	if deny {
+		value = -1
+		if level == levelUser {
+			if channelType == model.ChannelTypePrivate {
+				value = 100
+			} else {
+				value = 30
+			}
+		}
 	}
-	return c.Defaults.Mode
+	pick := func(t typeLimits) *int {
+		if deny {
+			return t.Deny.get(channelType, level)
+		}
+		return t.RequireLock.get(channelType, level)
+	}
+	if configured := pick(c.Defaults); configured != nil {
+		value = *configured
+	}
+	if team, ok := c.Teams[teamID]; ok {
+		if configured := pick(team); configured != nil {
+			value = *configured
+		}
+	}
+	return value
 }
 
-// effectiveLimit resolves the limit for a team and channel type; the user's
-// level may use the most permissive limit of any level up to their own.
-func (c mentionLimitsConfig) effectiveLimit(teamID string, channelType model.ChannelType, level mentionLevel) int {
+func (c mentionLimitsConfig) effectiveThreshold(teamID string, channelType model.ChannelType, level mentionLevel, deny bool) int {
+	return mostPermissiveLimit(level, func(l mentionLevel) int {
+		return c.threshold(teamID, channelType, l, deny)
+	})
+}
+
+func mostPermissiveLimit(level mentionLevel, limit func(mentionLevel) int) int {
 	best := 0
 	for l := levelUser; l <= level; l++ {
-		value := builtinLimits[l]
-		pick := func(t typeLimits) *int {
-			if channelType == model.ChannelTypePrivate {
-				return t.Private.get(l)
-			}
-			return t.Public.get(l)
-		}
-		if override, ok := c.Teams[teamID]; ok && pick(override) != nil {
-			value = *pick(override)
-		} else if pick(c.Defaults) != nil {
-			value = *pick(c.Defaults)
-		}
+		value := limit(l)
 		if value < 0 {
 			return -1
 		}
@@ -187,8 +138,64 @@ func (c mentionLimitsConfig) effectiveLimit(teamID string, channelType model.Cha
 	return best
 }
 
+func (c mentionLimitsConfig) autoUnfollow(teamID string) bool {
+	if team, ok := c.Teams[teamID]; ok && team.AutoUnfollow != nil {
+		return *team.AutoUnfollow
+	}
+	return c.Defaults.AutoUnfollow == nil || *c.Defaults.AutoUnfollow
+}
+
+func (c mentionLimitsConfig) anyAutoUnfollow() bool {
+	if c.Defaults.AutoUnfollow == nil || *c.Defaults.AutoUnfollow {
+		return true
+	}
+	for _, team := range c.Teams {
+		if team.AutoUnfollow != nil && *team.AutoUnfollow {
+			return true
+		}
+	}
+	return false
+}
+
+func (c mentionLimitsConfig) thresholdAction(teamID string, channelType model.ChannelType, level mentionLevel, members int64) mentionAction {
+	deny := c.effectiveThreshold(teamID, channelType, level, true)
+	if deny >= 0 && members > int64(deny) {
+		return mentionReject
+	}
+	allow := c.effectiveThreshold(teamID, channelType, level, false)
+	if allow >= 0 && members > int64(allow) {
+		return mentionLock
+	}
+	return mentionAllow
+}
+
+func (c mentionLimitsConfig) validateThresholds() error {
+	teams := []string{""}
+	for teamID := range c.Teams {
+		if !model.IsValidId(teamID) {
+			return fmt.Errorf("invalid team ID %q", teamID)
+		}
+		teams = append(teams, teamID)
+	}
+	for _, teamID := range teams {
+		for _, channelType := range []model.ChannelType{model.ChannelTypeOpen, model.ChannelTypePrivate} {
+			for level := levelUser; level <= levelSystemAdmin; level++ {
+				allow := c.threshold(teamID, channelType, level, false)
+				deny := c.threshold(teamID, channelType, level, true)
+				if allow < -1 || deny < -1 {
+					return fmt.Errorf("limits must be -1 or nonnegative (team %q, channel type %q, role %d)", teamID, channelType, level)
+				}
+				if deny != -1 && (allow == -1 || allow > deny) {
+					return fmt.Errorf("require-lock limit exceeds deny limit (team %q, channel type %q, role %d)", teamID, channelType, level)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 var (
-	globalMentionPattern = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.@/-])@(?:channel|all|here)(?:\.*(?:$|[^A-Za-z0-9_.-]))`)
+	globalMentionPattern = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.@/-])@(channel|all|here)(?:\.*(?:$|[^A-Za-z0-9_.-]))`)
 	codeBlockPattern     = regexp.MustCompile("(?s)```.*?(?:```|$)")
 	inlineCodePattern    = regexp.MustCompile("`[^`\n]*`")
 )
@@ -198,9 +205,40 @@ func hasGlobalMention(message string) bool {
 	if !strings.Contains(message, "@") {
 		return false
 	}
+	return globalMentionPattern.MatchString(withoutMentionCode(message))
+}
+
+func withoutMentionCode(message string) string {
 	message = codeBlockPattern.ReplaceAllString(message, " ")
-	message = inlineCodePattern.ReplaceAllString(message, " ")
-	return globalMentionPattern.MatchString(message)
+	return inlineCodePattern.ReplaceAllString(message, " ")
+}
+
+func globalMentions(message string) []string {
+	message = withoutMentionCode(message)
+	found := make(map[string]bool, 3)
+	for {
+		match := globalMentionPattern.FindStringSubmatchIndex(message)
+		if match == nil {
+			break
+		}
+		found["@"+strings.ToLower(message[match[2]:match[3]])] = true
+		message = message[match[3]:]
+	}
+	var mentions []string
+	for _, mention := range []string{"@channel", "@all", "@here"} {
+		if found[mention] {
+			mentions = append(mentions, mention)
+		}
+	}
+	return mentions
+}
+
+func warningGlobalMention(message string) string {
+	mentions := globalMentions(message)
+	if len(mentions) == 0 {
+		return ""
+	}
+	return mentions[0]
 }
 
 type mentionAction int
@@ -212,34 +250,137 @@ const (
 )
 
 type mentionDecision struct {
-	Action mentionAction
-	Reason string
-	Layer  string
+	Action      mentionAction
+	Reason      string
+	Layer       string
+	MemberCount int64
+	TeamID      string
+}
+
+func (p *Plugin) evaluateThresholdMentions(post *model.Post, config *configuration) mentionDecision {
+	if post == nil || !config.MentionLimits_OnOffBool || strings.HasPrefix(post.Type, model.PostSystemMessagePrefix) || !hasGlobalMention(post.Message) {
+		return mentionDecision{}
+	}
+	channel, appErr := p.API.GetChannel(post.ChannelId)
+	if appErr != nil || channel == nil {
+		p.reportError("Could not load channel for mention rules", "channel_id", post.ChannelId, "error", appErr)
+		return mentionDecision{Action: mentionReject, Reason: unverifiedReason, Layer: "unverified"}
+	}
+	if channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate {
+		return mentionDecision{}
+	}
+	stats, appErr := p.API.GetChannelStats(channel.Id)
+	if appErr != nil || stats == nil {
+		p.reportError("Could not load channel size for mention rules", "channel_id", channel.Id, "error", appErr)
+		return mentionDecision{Action: mentionReject, Reason: unverifiedReason, Layer: "unverified"}
+	}
+	action := config.limits.thresholdAction(channel.TeamId, channel.Type, p.userLevel(post.UserId, channel), stats.MemberCount)
+	mentionLocked := action != mentionAllow && p.threadAllowsMentions(post, post.RootId)
+	if action == mentionLock && mentionLocked {
+		action = mentionAllow
+	}
+	decision := mentionDecision{Action: action, Layer: "limit", TeamID: channel.TeamId, MemberCount: stats.MemberCount}
+	if action == mentionReject {
+		if mentionLocked {
+			decision.Reason = threadLockedReason
+		} else {
+			mentions := globalMentions(post.Message)
+			list := mentions[0]
+			if len(mentions) > 1 {
+				list = strings.Join(mentions[:len(mentions)-1], ", ") + " and " + mentions[len(mentions)-1]
+			}
+			decision.Reason = "Your message was not sent: You are not allowed to use " + list + " in a channel this large."
+		}
+	} else if action == mentionLock {
+		decision.Reason = "Your message was not sent. Review the thread restriction before retrying."
+	}
+	return decision
 }
 
 const suggestAtChannel = " Use `/at-channel <message>` in a thread to share a link to it with the channel."
 
-func (p *Plugin) modeDecision(config *configuration, mode, layer, reason string, inThread bool) mentionDecision {
-	switch mode {
-	case modeSuggest:
-		if inThread {
-			reason += suggestAtChannel
-		}
-	case modeLock:
-		if config.ThreadLockingEnabled && p.getThreadBotID() != "" {
-			return mentionDecision{Action: mentionLock, Reason: "Your message was posted, but the thread was locked because it contains @channel, @here or @all.", Layer: layer}
-		}
-	}
-	return mentionDecision{Action: mentionReject, Reason: reason, Layer: layer}
-}
-
-func (p *Plugin) isBot(userID string) bool {
-	user, err := p.API.GetUser(userID)
-	if err != nil || user == nil {
-		p.reportError("Could not look up post author for mention rules", "user_id", userID, "error", err)
+func (p *Plugin) canSuggestAtChannel(post *model.Post, config *configuration, teamID string) bool {
+	if !config.AtChannel_OnOffBool || post.RootId == "" || teamID == "" ||
+		!p.API.HasPermissionToChannel(post.UserId, post.ChannelId, model.PermissionCreatePost) {
 		return false
 	}
-	return user.IsBot
+	root, err := p.threadRoot(post.RootId)
+	if err != nil || root.Id != post.RootId || root.ChannelId != post.ChannelId {
+		return false
+	}
+	team, appErr := p.API.GetTeam(teamID)
+	serverConfig := p.API.GetConfig()
+	return appErr == nil && team != nil && serverConfig != nil && serverConfig.ServiceSettings.SiteURL != nil &&
+		strings.TrimSpace(*serverConfig.ServiceSettings.SiteURL) != ""
+}
+
+func (p *Plugin) interactiveMentionSession(context *plugin.Context, userID string) bool {
+	if context == nil || context.SessionId == "" {
+		return false
+	}
+	session, appErr := p.API.GetSession(context.SessionId)
+	if appErr != nil || session == nil {
+		p.reportError("Could not verify session for mention review", "user_id", userID, "error", appErr)
+		return false
+	}
+	if session.UserId != userID || session.IsOAuth || session.Props[model.SessionPropType] == model.SessionTypeUserAccessToken ||
+		session.Props[model.SessionPropIsBot] == model.SessionPropIsBotValue {
+		return false
+	}
+	user, appErr := p.API.GetUser(userID)
+	if appErr != nil || user == nil {
+		p.reportError("Could not verify author for mention review", "user_id", userID, "error", appErr)
+		return false
+	}
+	return !user.IsBot && user.DeleteAt == 0
+}
+
+func (p *Plugin) rejectThresholdMention(post *model.Post, config *configuration, context *plugin.Context, isEdit bool) (string, bool) {
+	decision := p.evaluateThresholdMentions(post, config)
+	if decision.Action == mentionAllow || (decision.Action == mentionLock && isEdit) {
+		return "", false
+	}
+	if decision.Reason != threadLockedReason && p.canSuggestAtChannel(post, config, decision.TeamID) {
+		decision.Reason += suggestAtChannel
+	}
+	if decision.Action == mentionLock && post.RootId != "" && config.ThreadLockingEnabled &&
+		p.getThreadBotID() != "" && p.interactiveMentionSession(context, post.UserId) {
+		root, rootErr := p.threadRoot(post.RootId)
+		if rootErr == nil && root.Id == post.RootId && root.ChannelId == post.ChannelId &&
+			p.API.HasPermissionToChannel(post.UserId, post.ChannelId, model.PermissionCreatePost) {
+			if err := emoji.Require(p.API, threadMentionLockedEmoji); err == nil {
+				if err := p.sendMentionReview(post, decision); err == nil {
+					return decision.Reason, true
+				} else {
+					p.reportError("Could not send mention review", "user_id", post.UserId, "channel_id", post.ChannelId, "root_id", post.RootId, "error", err)
+				}
+			} else {
+				p.reportError("Could not verify mention-lock emoji", "emoji", threadMentionLockedEmoji, "channel_id", post.ChannelId, "error", err)
+			}
+		} else if rootErr != nil {
+			p.reportError("Could not resolve thread for mention review", "root_id", post.RootId, "channel_id", post.ChannelId, "error", rootErr)
+		}
+	}
+	if decision.Action == mentionLock && post.RootId == "" && config.limits.autoUnfollow(decision.TeamID) {
+		if err := p.queueUnfollow(post, decision); err == nil {
+			return "", false
+		} else {
+			p.reportError("Could not prepare automatic unfollow protection", "channel_id", post.ChannelId, "team_id", decision.TeamID, "user_id", post.UserId, "error", err)
+		}
+	}
+	if decision.Action == mentionLock {
+		if post.RootId == "" {
+			decision.Reason = "Your message was not sent: this channel requires thread notification protection, which is currently unavailable for a new thread."
+		} else {
+			decision.Reason = "Your message was not sent: this mention requires thread-lock confirmation, which is unavailable for this post."
+			if p.canSuggestAtChannel(post, config, decision.TeamID) {
+				decision.Reason += suggestAtChannel
+			}
+		}
+	}
+	p.notifyMention(post, decision)
+	p.audit(fmt.Sprintf("Mention rule `%s` rejected a post by user `%s` in channel `%s`.", decision.Layer, post.UserId, post.ChannelId))
+	return decision.Reason, true
 }
 
 // userLevel returns the user's highest role, checking from the top and stopping early.
@@ -255,166 +396,15 @@ func (p *Plugin) userLevel(userID string, channel *model.Channel) mentionLevel {
 	return levelUser
 }
 
-type defaultChannelCache struct {
-	mu      sync.Mutex
-	ids     []string
-	expires time.Time
-}
-
-// defaultChannelIDs returns the team/channels defaults, briefly cached so
-// posts do not each cause an inter-plugin call.
-func (p *Plugin) defaultChannelIDs() ([]string, bool) {
-	p.defaultChannels.mu.Lock()
-	defer p.defaultChannels.mu.Unlock()
-	if time.Now().Before(p.defaultChannels.expires) {
-		return p.defaultChannels.ids, true
-	}
-	response, err := teamchannels.GetDefaultChannels(p.API)
-	if err != nil {
-		p.reportError("Could not read default channels for mention overrides; mentions are rejected in affected teams", "error", err)
-		return nil, false
-	}
-	ids := response.ChannelIDs
-	if !response.Enabled {
-		ids = nil
-	}
-	p.defaultChannels.ids = slices.Clone(ids)
-	p.defaultChannels.expires = time.Now().Add(defaultChannelsTTL)
-	return p.defaultChannels.ids, true
-}
-
 const unverifiedReason = "Your message was not sent: we could not check whether you may use @channel, @here or @all right now. Try again later or contact an administrator."
-
-// evaluateMentions decides whether a post with a global mention is allowed.
-func (p *Plugin) evaluateMentions(post *model.Post, config *configuration) mentionDecision {
-	if post == nil || !config.mentionsEnabled() || strings.HasPrefix(post.Type, model.PostSystemMessagePrefix) || !hasGlobalMention(post.Message) {
-		return mentionDecision{}
-	}
-	if p.isBot(post.UserId) {
-		return mentionDecision{}
-	}
-	channel, err := p.API.GetChannel(post.ChannelId)
-	if err != nil || channel == nil {
-		p.reportError("Could not load channel for mention rules", "channel_id", post.ChannelId, "error", err)
-		return mentionDecision{Action: mentionReject, Reason: unverifiedReason, Layer: "unverified"}
-	}
-	var level *mentionLevel
-	userLevel := func() mentionLevel {
-		if level == nil {
-			l := p.userLevel(post.UserId, channel)
-			level = &l
-		}
-		return *level
-	}
-	if config.MentionOverrides_OnOffBool {
-		if d, matched := p.checkMentionOverride(channel, config, userLevel, post.RootId != ""); matched {
-			return d
-		}
-	}
-	if config.MentionLimits_OnOffBool {
-		return p.checkMentionLimits(channel, config, userLevel, post.RootId != "")
-	}
-	return mentionDecision{}
-}
-
-func (p *Plugin) checkMentionOverride(channel *model.Channel, config *configuration, userLevel func() mentionLevel, inThread bool) (mentionDecision, bool) {
-	var defaults *mentionOverrideEntry
-	var entry *mentionOverrideEntry
-	for i := range config.overrides {
-		candidate := &config.overrides[i]
-		if candidate.TeamID != channel.TeamId {
-			continue
-		}
-		if slices.Contains(candidate.ChannelIDs, channel.Id) {
-			entry = candidate
-			break
-		}
-		if candidate.IncludeDefaults {
-			defaults = candidate
-		}
-	}
-	if entry == nil && defaults != nil {
-		ids, ok := p.defaultChannelIDs()
-		if !ok {
-			return mentionDecision{Action: mentionReject, Reason: unverifiedReason, Layer: "unverified"}, true
-		}
-		if slices.Contains(ids, channel.Id) {
-			entry = defaults
-		}
-	}
-	if entry == nil {
-		return mentionDecision{}, false
-	}
-	if entry.Mode == modeAllow {
-		return mentionDecision{}, true
-	}
-	if exempt, ok := entry.exemptLevel(); ok && userLevel() >= exempt {
-		return mentionDecision{}, true
-	}
-	return p.modeDecision(config, entry.Mode, "override", "You can't use @channel, @here or @all in this channel.", inThread), true
-}
-
-func (p *Plugin) checkMentionLimits(channel *model.Channel, config *configuration, userLevel func() mentionLevel, inThread bool) mentionDecision {
-	if channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate {
-		return mentionDecision{}
-	}
-	stats, err := p.API.GetChannelStats(channel.Id)
-	if err != nil || stats == nil {
-		p.reportError("Could not load channel size for mention rules", "channel_id", channel.Id, "error", err)
-		return mentionDecision{Action: mentionReject, Reason: unverifiedReason, Layer: "unverified"}
-	}
-	// The user limit is the lowest any role can have, so skip role lookups when it already passes.
-	if lowest := config.limits.effectiveLimit(channel.TeamId, channel.Type, levelUser); lowest < 0 || stats.MemberCount <= int64(lowest) {
-		return mentionDecision{}
-	}
-	limit := config.limits.effectiveLimit(channel.TeamId, channel.Type, userLevel())
-	if limit < 0 || stats.MemberCount <= int64(limit) {
-		return mentionDecision{}
-	}
-	kind := "public"
-	if channel.Type == model.ChannelTypePrivate {
-		kind = "private"
-	}
-	return p.modeDecision(config, config.limits.limitsMode(channel.TeamId), "limit", fmt.Sprintf("You can't use @channel, @here or @all in a %s channel this large.", kind), inThread)
-}
 
 // notifyMention sends the author an explanation without quoting the message.
 func (p *Plugin) notifyMention(post *model.Post, d mentionDecision) {
+	if d.Reason == threadLockedReason {
+		p.sendThreadLockNotice(post.UserId, post.ChannelId, post.RootId, d.Reason)
+		return
+	}
 	if p.API.SendEphemeralPost(post.UserId, &model.Post{UserId: p.pluginBot.UserId, ChannelId: post.ChannelId, RootId: post.RootId, Message: d.Reason}) == nil {
 		p.reportError("Could not notify user about mention rules", "user_id", post.UserId, "channel_id", post.ChannelId)
-	}
-}
-
-func (p *Plugin) rejectMention(post *model.Post, config *configuration) (string, bool) {
-	d := p.evaluateMentions(post, config)
-	if d.Action != mentionReject {
-		return "", false
-	}
-	p.notifyMention(post, d)
-	p.audit(fmt.Sprintf("Mention rule `%s` rejected a post by user `%s` in channel `%s`.", d.Layer, post.UserId, post.ChannelId))
-	return d.Reason, true
-}
-
-// lockMentionThread locks the thread of a post that was allowed in lock mode.
-func (p *Plugin) lockMentionThread(post *model.Post, config *configuration) {
-	if post == nil || !config.ThreadLockingEnabled || !config.mentionsEnabled() {
-		return
-	}
-	d := p.evaluateMentions(post, config)
-	if d.Action != mentionLock {
-		return
-	}
-	rootID := post.RootId
-	if rootID == "" {
-		rootID = post.Id
-	}
-	changed, err := p.setThreadLocked(&model.Post{Id: rootID}, true)
-	if err != nil {
-		p.reportError("Could not lock thread after restricted mention (changes may be partial)", "root_id", rootID, "channel_id", post.ChannelId, "user_id", post.UserId, "error", err)
-		return
-	}
-	if changed {
-		p.audit(fmt.Sprintf("Mention rule `%s` locked thread `%s` in channel `%s` after a post by user `%s`.", d.Layer, rootID, post.ChannelId, post.UserId))
-		p.notifyMention(post, d)
 	}
 }

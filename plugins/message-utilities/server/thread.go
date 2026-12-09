@@ -4,11 +4,66 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
-const threadLockedEmoji = "thread-locked"
+const (
+	threadLockedEmoji        = "thread-locked"
+	threadMentionLockedEmoji = "thread-locked-allow-at-channel"
+	threadLockedReason       = "This thread is locked and does not accept new replies. You can instead try a direct message or another channel."
+)
+
+func threadLockModes(reactions []*model.Reaction) (full, mentionsOnly bool) {
+	for _, reaction := range reactions {
+		if reaction != nil {
+			full = full || reaction.EmojiName == threadLockedEmoji
+			mentionsOnly = mentionsOnly || reaction.EmojiName == threadMentionLockedEmoji
+		}
+	}
+	return full, mentionsOnly
+}
+
+func (p *Plugin) sendThreadLockNotice(userID, channelID, rootID, message string) bool {
+	botID := p.getThreadBotID()
+	if botID == "" || p.API.SendEphemeralPost(userID, &model.Post{
+		UserId: botID, ChannelId: channelID, RootId: rootID, Message: message,
+	}) == nil {
+		p.reportError("Could not send thread locking notice", "user_id", userID, "root_id", rootID, "channel_id", channelID)
+		return false
+	}
+	return true
+}
+
+func (p *Plugin) threadAllowsMentions(post *model.Post, rootID string) bool {
+	if rootID == "" || p.getThreadBotID() == "" || !p.getConfiguration().ThreadLockingEnabled {
+		return false
+	}
+	root, appErr := p.API.GetPost(rootID)
+	if appErr != nil || root == nil {
+		p.reportError("Could not verify thread for mention allowance", "root_id", rootID, "channel_id", post.ChannelId, "error", appErr)
+		return false
+	}
+	if root.RootId != "" || root.ChannelId != post.ChannelId || root.DeleteAt != 0 {
+		return false
+	}
+	reactions, appErr := p.API.GetReactions(rootID)
+	if appErr != nil {
+		p.reportError("Could not check thread mention allowance", "root_id", rootID, "channel_id", post.ChannelId, "error", appErr)
+		return false
+	}
+	full, _ := threadLockModes(reactions)
+	if full {
+		return false
+	}
+	for _, reaction := range reactions {
+		if reaction != nil && reaction.UserId == p.getThreadBotID() && reaction.EmojiName == threadMentionLockedEmoji {
+			return true
+		}
+	}
+	return false
+}
 
 func (p *Plugin) checkThreadLocked(post *model.Post) string {
 	reactions, err := p.API.GetReactions(post.RootId)
@@ -16,22 +71,29 @@ func (p *Plugin) checkThreadLocked(post *model.Post) string {
 		p.reportError("Could not check thread locking", "root_id", post.RootId, "channel_id", post.ChannelId, "error", err)
 		return ""
 	}
-	for _, reaction := range reactions {
-		if reaction != nil && reaction.EmojiName == threadLockedEmoji {
-			reason := "This thread is locked and does not accept new replies. You can instead try a direct message or another channel."
-			if p.API.SendEphemeralPost(post.UserId, &model.Post{
-				UserId: p.getThreadBotID(), ChannelId: post.ChannelId, RootId: post.RootId, Message: reason,
-			}) == nil {
-				p.reportError("Could not notify user about locked thread", "user_id", post.UserId, "root_id", post.RootId, "channel_id", post.ChannelId)
+	full, mentionsOnly := threadLockModes(reactions)
+	if full || (mentionsOnly && !hasGlobalMention(post.Message)) {
+		reason := threadLockedReason
+		if !full {
+			reason = "This thread only accepts replies containing @channel, @all or @here."
+			config := p.getConfiguration()
+			if config.MentionLimits_OnOffBool && post.ChannelId != config.ErrorChannelID && post.ChannelId != config.AuditChannelID {
+				mentionPost := post.Clone()
+				mentionPost.Message = "@channel"
+				decision := p.evaluateThresholdMentions(mentionPost, config)
+				if decision.Action == mentionReject && decision.Layer == "limit" {
+					reason = threadLockedReason
+				}
 			}
-			return reason
 		}
+		p.sendThreadLockNotice(post.UserId, post.ChannelId, post.RootId, reason)
+		return reason
 	}
 	return ""
 }
 
 func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reaction) {
-	if reaction == nil || !p.getConfiguration().ThreadLockingEnabled || reaction.EmojiName != threadLockedEmoji || reaction.UserId == p.getThreadBotID() {
+	if reaction == nil || !p.getConfiguration().ThreadLockingEnabled || (reaction.EmojiName != threadLockedEmoji && reaction.EmojiName != threadMentionLockedEmoji) || reaction.UserId == p.getThreadBotID() {
 		return
 	}
 	err := p.API.RemoveReaction(reaction)
@@ -51,7 +113,7 @@ func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reactio
 		}
 		channelID = post.ChannelId
 	}
-	message := "The :thread-locked: reaction is reserved for thread locking."
+	message := fmt.Sprintf("The :%s: reaction is reserved for thread locking.", reaction.EmojiName)
 	if err != nil {
 		message += " Your reaction could not be removed; contact a system administrator."
 	} else {
@@ -84,28 +146,44 @@ func (p *Plugin) threadRoot(postID string) (*model.Post, error) {
 }
 
 func (p *Plugin) setThreadLocked(root *model.Post, locked bool) (bool, error) {
+	mode := ""
+	if locked {
+		mode = threadLockedEmoji
+	}
+	return p.setThreadLockMode(root, mode, false)
+}
+
+func (p *Plugin) setThreadLockMode(root *model.Post, mode string, preserveFull bool) (bool, error) {
 	reactions, appErr := p.API.GetReactions(root.Id)
 	if appErr != nil {
 		return false, fmt.Errorf("load thread reactions: %w", appErr)
 	}
-	if locked {
+	if preserveFull {
 		for _, reaction := range reactions {
-			if reaction != nil && reaction.EmojiName == threadLockedEmoji && reaction.UserId == p.getThreadBotID() {
+			if reaction != nil && reaction.EmojiName == threadLockedEmoji {
 				return false, nil
 			}
 		}
-		reaction, appErr := p.API.AddReaction(&model.Reaction{UserId: p.getThreadBotID(), PostId: root.Id, EmojiName: threadLockedEmoji})
+	}
+	changed := false
+	hasMode := false
+	for _, reaction := range reactions {
+		if reaction != nil && reaction.EmojiName == mode && reaction.UserId == p.getThreadBotID() {
+			hasMode = true
+		}
+	}
+	if mode != "" && !hasMode {
+		reaction, appErr := p.API.AddReaction(&model.Reaction{UserId: p.getThreadBotID(), PostId: root.Id, EmojiName: mode})
 		if appErr != nil {
 			return false, fmt.Errorf("add thread locking reaction: %w", appErr)
 		}
 		if reaction == nil {
 			return false, fmt.Errorf("add thread locking reaction returned no result (outcome unknown)")
 		}
-		return true, nil
+		changed = true
 	}
-	changed := false
 	for _, reaction := range reactions {
-		if reaction == nil || reaction.EmojiName != threadLockedEmoji {
+		if reaction == nil || (reaction.EmojiName != threadLockedEmoji && reaction.EmojiName != threadMentionLockedEmoji) || (reaction.EmojiName == mode && reaction.UserId == p.getThreadBotID()) {
 			continue
 		}
 		if appErr = p.API.RemoveReaction(reaction); appErr != nil {
@@ -116,12 +194,20 @@ func (p *Plugin) setThreadLocked(root *model.Post, locked bool) (bool, error) {
 	if changed {
 		reactions, appErr = p.API.GetReactions(root.Id)
 		if appErr != nil {
-			return true, fmt.Errorf("verify thread unlock (outcome unknown): %w", appErr)
+			return true, fmt.Errorf("verify thread locking (outcome unknown): %w", appErr)
 		}
+		found := mode == ""
 		for _, reaction := range reactions {
-			if reaction != nil && reaction.EmojiName == threadLockedEmoji {
-				return true, fmt.Errorf("thread remains locked by a reaction")
+			if reaction == nil || (reaction.EmojiName != threadLockedEmoji && reaction.EmojiName != threadMentionLockedEmoji) {
+				continue
 			}
+			if reaction.EmojiName != mode || reaction.UserId != p.getThreadBotID() {
+				return true, fmt.Errorf("thread retains an unexpected locking reaction")
+			}
+			found = true
+		}
+		if !found {
+			return true, fmt.Errorf("thread locking reaction is missing")
 		}
 	}
 	return changed, nil
@@ -144,8 +230,8 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		return reply("Only system administrators can lock or unlock threads.")
 	}
 	fields := strings.Fields(args.Command)
-	if len(fields) < 2 || len(fields) > 3 || fields[0] != "/thread" || (fields[1] != "lock" && fields[1] != "unlock") {
-		return reply("Usage: /thread lock|unlock [post-id]")
+	if len(fields) < 2 || len(fields) > 3 || fields[0] != "/thread" || (fields[1] != "lock" && fields[1] != "lock-but-allow-channel" && fields[1] != "unlock") {
+		return reply("Usage: /thread lock|lock-but-allow-channel|unlock [post-id]")
 	}
 	target := args.RootId
 	if len(fields) == 3 {
@@ -162,8 +248,20 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 	if (len(fields) == 2 && root.ChannelId != args.ChannelId) || !p.API.HasPermissionToChannel(args.UserId, root.ChannelId, model.PermissionReadChannel) {
 		return reply("You cannot access the requested thread.")
 	}
-	locked := fields[1] == "lock"
-	changed, err := p.setThreadLocked(root, locked)
+	mode := ""
+	switch fields[1] {
+	case "lock":
+		mode = threadLockedEmoji
+	case "lock-but-allow-channel":
+		mode = threadMentionLockedEmoji
+	}
+	if mode == threadMentionLockedEmoji {
+		if err := emoji.Require(p.API, mode); err != nil {
+			p.reportError("Could not verify mention-permitting thread lock emoji", "emoji", mode, "user_id", args.UserId, "error", err)
+			return reply("Could not verify the :thread-locked-allow-at-channel: custom emoji. Check that it exists and try again.")
+		}
+	}
+	changed, err := p.setThreadLockMode(root, mode, false)
 	if err != nil {
 		p.reportError("Could not change thread locking", "root_id", root.Id, "channel_id", root.ChannelId, "user_id", args.UserId, "error", err)
 		return reply("Could not change thread locking; the outcome may be partial or unknown. Check the thread and server log.")
@@ -171,8 +269,15 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 	if changed {
 		p.audit(fmt.Sprintf("User `%s` performed thread %s on root `%s` in channel `%s`.", args.UserId, fields[1], root.Id, root.ChannelId))
 	}
-	if locked {
-		return reply("Thread is locked.")
+	if mode != "" {
+		message := "Thread is locked."
+		if mode == threadMentionLockedEmoji {
+			message = "Thread is locked except for replies containing @channel, @all or @here."
+		}
+		if !p.sendThreadLockNotice(args.UserId, args.ChannelId, args.RootId, message) {
+			return reply("Could not send confirmation; check the thread and server log.")
+		}
+		return reply("")
 	}
 	return reply("Thread is unlocked.")
 }

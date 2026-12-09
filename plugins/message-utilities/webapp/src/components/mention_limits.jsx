@@ -1,60 +1,82 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 
-import AddTeam, {ModeSelect, teamName} from './add_team';
+import AddTeam, {teamName} from './add_team';
 import {styles, useAllTeams, useClient} from './team_state';
 
 const levels = [
-    {key: 'user', label: 'Users', builtin: 30},
-    {key: 'channel_admin', label: 'Channel admins', builtin: 100},
-    {key: 'team_admin', label: 'Team admins', builtin: 100},
-    {key: 'sys_admin', label: 'System admins', builtin: -1},
+    {key: 'user', label: 'Users'},
+    {key: 'channel_admin', label: 'Channel admins'},
+    {key: 'team_admin', label: 'Team admins'},
+    {key: 'sys_admin', label: 'System admins'},
 ];
 const kinds = [{key: 'public', label: 'Public'}, {key: 'private', label: 'Private'}];
-
+const actions = [{key: 'require_lock', label: 'Require lock'}, {key: 'deny', label: 'Deny'}];
 const isSet = (value) => typeof value === 'number';
 
-export const hasOverride = (entry) => Boolean(entry?.mode) || kinds.some(({key}) => levels.some((level) => isSet(entry?.[key]?.[level.key])));
+function builtin(action, kind, level) {
+    if (action === 'require_lock') {
+        return [30, 100, 100, -1][level];
+    }
+    if (level !== 0) {
+        return -1;
+    }
+    return kind === 'private' ? 100 : 30;
+}
 
-// prune drops blank values; a listed team stays listed even when empty.
+function configured(entry, action, kind, level) {
+    return entry?.[action]?.[kind]?.[level];
+}
+
+function inherited(defaults, action, kind, level) {
+    const value = configured(defaults, action, kind, levels[level].key);
+    return isSet(value) ? value : builtin(action, kind, level);
+}
+
 function prune(entry) {
     const result = {};
-    if (entry?.mode) {
-        result.mode = entry.mode;
-    }
-    for (const {key} of kinds) {
-        const values = {};
-        for (const level of levels) {
-            if (isSet(entry?.[key]?.[level.key])) {
-                values[level.key] = entry[key][level.key];
+    for (const action of actions) {
+        const row = {};
+        for (const kind of kinds) {
+            const values = {};
+            for (const level of levels) {
+                const value = configured(entry, action.key, kind.key, level.key);
+                if (isSet(value)) {
+                    values[level.key] = value;
+                }
+            }
+            if (Object.keys(values).length) {
+                row[kind.key] = values;
             }
         }
-        if (Object.keys(values).length) {
-            result[key] = values;
+        if (Object.keys(row).length) {
+            result[action.key] = row;
         }
     }
-    return result;
-}
-
-// withValue returns values with one level set, or removed when number is null.
-function withValue(values, level, number) {
-    const result = {...values};
-    if (number === null) {
-        delete result[level];
-    } else {
-        result[level] = number;
+    if (typeof entry?.auto_unfollow === 'boolean') {
+        result.auto_unfollow = entry.auto_unfollow;
     }
     return result;
 }
 
-const inherited = (defaults, kind, level) => (isSet(defaults?.[kind]?.[level.key]) ? defaults[kind][level.key] : level.builtin);
+function isInverted(entry, defaults) {
+    return kinds.some((kind) => levels.some((level, index) => {
+        const resolve = (action) => {
+            const own = configured(entry, action, kind.key, level.key);
+            return isSet(own) ? own : inherited(defaults, action, kind.key, index);
+        };
+        const allow = resolve('require_lock');
+        const deny = resolve('deny');
+        return deny !== -1 && (allow === -1 || allow > deny);
+    }));
+}
 
-function LimitRow({label, header, entry, kind, placeholders, disabled, highlight, onChange}) {
+function LimitRow({action, kind, label, entry, defaults, disabled, onChange}) {
     return (
-        <tr style={highlight ? styles.overridden : null}>
-            <td style={styles.cell}>{kind.key === 'public' ? header : ''}</td>
+        <tr>
+            <td style={styles.cell}>{action.label}</td>
             <td style={styles.cell}>{kind.label}</td>
-            {levels.map((level) => (
+            {levels.map((level, index) => (
                 <td
                     key={level.key}
                     style={styles.cell}
@@ -64,13 +86,13 @@ function LimitRow({label, header, entry, kind, placeholders, disabled, highlight
                         min={-1}
                         style={styles.number}
                         disabled={disabled}
-                        aria-label={`${label} ${kind.label} ${level.label}`}
-                        placeholder={String(placeholders(kind.key, level))}
-                        value={isSet(entry?.[kind.key]?.[level.key]) ? entry[kind.key][level.key] : ''}
+                        aria-label={`${label} ${action.label} ${kind.label} ${level.label}`}
+                        placeholder={String(inherited(defaults, action.key, kind.key, index))}
+                        value={isSet(configured(entry, action.key, kind.key, level.key)) ? configured(entry, action.key, kind.key, level.key) : ''}
                         onChange={(event) => {
                             const text = event.target.value.trim();
                             const number = Number.parseInt(text, 10);
-                            onChange(kind.key, level.key, text === '' || Number.isNaN(number) ? null : Math.max(-1, number));
+                            onChange(action.key, kind.key, level.key, text === '' || Number.isNaN(number) ? null : Math.max(-1, number));
                         }}
                     />
                 </td>
@@ -80,13 +102,12 @@ function LimitRow({label, header, entry, kind, placeholders, disabled, highlight
 }
 
 LimitRow.propTypes = {
-    label: PropTypes.string.isRequired,
-    header: PropTypes.node,
-    entry: PropTypes.object,
+    action: PropTypes.object.isRequired,
     kind: PropTypes.object.isRequired,
-    placeholders: PropTypes.func.isRequired,
+    label: PropTypes.string.isRequired,
+    entry: PropTypes.object,
+    defaults: PropTypes.object.isRequired,
     disabled: PropTypes.bool,
-    highlight: PropTypes.bool,
     onChange: PropTypes.func.isRequired,
 };
 
@@ -98,101 +119,102 @@ export default function MentionLimits({id, value, onChange, config, disabled, se
     const overrides = current.teams || {};
     const listed = Object.keys(overrides);
     const locked = disabled || setByEnv;
-
     const emit = (nextDefaults, nextTeams) => onChange(id, {defaults: prune(nextDefaults), teams: nextTeams});
-    const setDefault = (kind, level, number) => emit({...defaults, [kind]: withValue(defaults[kind], level, number)}, overrides);
-    const setDefaultMode = (mode) => emit({...defaults, mode}, overrides);
-    const setTeam = (teamID) => (kind, level, number) => emit(defaults, {...overrides, [teamID]: prune({...overrides[teamID], [kind]: withValue(overrides[teamID]?.[kind], level, number)})});
-    const setTeamMode = (teamID) => (mode) => emit(defaults, {...overrides, [teamID]: prune({...overrides[teamID], mode})});
+    const update = (teamID, patch) => {
+        if (teamID === null) {
+            emit({...defaults, ...patch}, overrides);
+        } else {
+            emit(defaults, {...overrides, [teamID]: prune({...overrides[teamID], ...patch})});
+        }
+    };
+    const setLimit = (teamID, action, kind, level, number) => {
+        const entry = teamID === null ? defaults : overrides[teamID];
+        const values = {...entry?.[action]?.[kind]};
+        if (number === null) {
+            delete values[level];
+        } else {
+            values[level] = number;
+        }
+        update(teamID, {[action]: {...entry?.[action], [kind]: values}});
+    };
     const remove = (teamID) => {
         const nextTeams = {...overrides};
         delete nextTeams[teamID];
         emit(defaults, nextTeams);
     };
+    const rows = (teamID) => {
+        const entry = teamID === null ? defaults : overrides[teamID];
+        const label = teamID === null ? 'Default' : teamName(teams, teamID);
+        const invalid = isInverted(entry, teamID === null ? {} : defaults);
+        return (
+            <section key={teamID || 'default'}>
+                <h4>{label}</h4>
+                {teamID !== null && (
+                    <button
+                        type='button'
+                        className='btn btn-link'
+                        disabled={locked}
+                        aria-label={`Remove ${label}`}
+                        onClick={() => remove(teamID)}
+                    >{'Remove'}</button>
+                )}
+                <table style={styles.table}>
+                    <thead>
+                        <tr>
+                            <th style={styles.cell}>{'Rule'}</th>
+                            <th style={styles.cell}>{'Channels'}</th>
+                            {levels.map((level) => (
+                                <th
+                                    key={level.key}
+                                    style={styles.cell}
+                                >{level.label}</th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {actions.flatMap((action) => kinds.map((kind) => (
+                            <LimitRow
+                                key={`${action.key}-${kind.key}`}
+                                action={action}
+                                kind={kind}
+                                label={label}
+                                entry={entry}
+                                defaults={teamID === null ? {} : defaults}
+                                disabled={locked}
+                                onChange={(actionKey, kindKey, levelKey, number) => setLimit(teamID, actionKey, kindKey, levelKey, number)}
+                            />
+                        )))}
+                    </tbody>
+                </table>
+                {invalid && <p style={styles.error}>{'Require-lock must not exceed deny for any role or channel type.'}</p>}
+                <label>
+                    {'Automatically unfollow on new threads: '}
+                    <select
+                        aria-label={`${label} automatic unfollow`}
+                        disabled={locked}
+                        value={typeof entry?.auto_unfollow === 'boolean' ? String(entry.auto_unfollow) : ''}
+                        onChange={(event) => update(teamID, {auto_unfollow: event.target.value === '' ? null : event.target.value === 'true'})}
+                    >
+                        <option value=''>{teamID === null ? 'On (default)' : 'Use default'}</option>
+                        <option value='true'>{'On'}</option>
+                        <option value='false'>{'Off'}</option>
+                    </select>
+                </label>
+            </section>
+        );
+    };
 
     return (
         <div>
             <p style={styles.muted}>
-                {'Blank fields inherit the default. -1 means unrestricted. A role may always use the limit of any lower role. Teams not listed use the defaults.'}
+                {'Limits apply only above the specified member count. -1 is unlimited; equal limits leave no review range. Higher roles can use lower-role allowances. Blank team values inherit the defaults.'}
+            </p>
+            <p style={styles.muted}>
+                {'Automatic unfollow uses a plugin-owned system administrator bot. It runs after the first reply and cannot prevent every notification or concurrent follow; failures are reported.'}
             </p>
             {error && <div style={styles.error}>{error}</div>}
-            <table style={styles.table}>
-                <thead>
-                    <tr>
-                        <th style={styles.cell}>{'Configuration'}</th>
-                        <th style={styles.cell}>{'Channels'}</th>
-                        {levels.map((level) => (
-                            <th
-                                key={level.key}
-                                style={styles.cell}
-                            >{level.label}</th>
-                        ))}
-                    </tr>
-                </thead>
-                <tbody>
-                    {kinds.map((kind) => (
-                        <LimitRow
-                            key={`default-${kind.key}`}
-                            label={'Default'}
-                            header={
-                                <div>
-                                    <strong>{'Default (all other teams)'}</strong>
-                                    <div>
-                                        <ModeSelect
-                                            label='Default action'
-                                            value={defaults.mode}
-                                            disabled={locked}
-                                            onChange={setDefaultMode}
-                                        />
-                                    </div>
-                                </div>
-                            }
-                            entry={defaults}
-                            kind={kind}
-                            placeholders={(kindKey, level) => level.builtin}
-                            disabled={locked}
-                            onChange={setDefault}
-                        />
-                    ))}
-                    {listed.map((teamID) => {
-                        const name = teamName(teams, teamID);
-                        return kinds.map((kind) => (
-                            <LimitRow
-                                key={`${teamID}-${kind.key}`}
-                                label={name}
-                                highlight={true}
-                                header={
-                                    <div>
-                                        <strong>{name}</strong>
-                                        <span style={styles.badge}>{hasOverride(overrides[teamID]) ? 'Override' : 'Same as default'}</span>
-                                        <div>
-                                            <ModeSelect
-                                                label={`${name} action`}
-                                                value={overrides[teamID]?.mode}
-                                                inheritLabel='Default action'
-                                                disabled={locked}
-                                                onChange={setTeamMode(teamID)}
-                                            />
-                                            <button
-                                                type='button'
-                                                className='btn btn-link'
-                                                disabled={locked}
-                                                aria-label={`Remove ${name}`}
-                                                onClick={() => remove(teamID)}
-                                            >{'Remove'}</button>
-                                        </div>
-                                    </div>
-                                }
-                                entry={overrides[teamID]}
-                                kind={kind}
-                                placeholders={(kindKey, level) => inherited(defaults, kindKey, level)}
-                                disabled={locked}
-                                onChange={setTeam(teamID)}
-                            />
-                        ));
-                    })}
-                </tbody>
-            </table>
+            {rows(null)}
+            {listed.map(rows)}
             {loading ? <p style={styles.muted}>{'Loading teams…'}</p> : (
                 <AddTeam
                     teams={teams}
