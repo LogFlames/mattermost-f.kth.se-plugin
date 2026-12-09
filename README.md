@@ -5,6 +5,7 @@ Independent customizations for Mattermost 11.11 or later:
 - [Statistics](plugins/statistics/README.md)
 - [Translator](plugins/translator/README.md)
 - [Message utilities](plugins/message-utilities/README.md)
+- [Moderation](plugins/moderation/README.md)
 - [Google Groups](plugins/google-groups/README.md)
 - [Identity and onboarding](plugins/identity/README.md)
 - [Teams and channels](plugins/team-channels/README.md)

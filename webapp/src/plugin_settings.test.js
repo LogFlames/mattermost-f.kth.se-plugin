@@ -2,6 +2,7 @@ import dashboard from '../../plugins/admin-dashboard/plugin.json';
 import google from '../../plugins/google-groups/plugin.json';
 import identity from '../../plugins/identity/plugin.json';
 import messages from '../../plugins/message-utilities/plugin.json';
+import moderation from '../../plugins/moderation/plugin.json';
 import statistics from '../../plugins/statistics/plugin.json';
 import teams from '../../plugins/team-channels/plugin.json';
 import translator from '../../plugins/translator/plugin.json';
@@ -11,7 +12,7 @@ const settings = (manifest) => [
     ...(manifest.settings_schema.sections || []).flatMap((section) => section.settings || []),
 ];
 
-test.each([dashboard, google, identity, messages, statistics, teams, translator])(
+test.each([dashboard, google, identity, messages, moderation, statistics, teams, translator])(
     '$name has no master enable setting and boolean defaults are disabled',
     (manifest) => {
         const all = settings(manifest);
@@ -22,7 +23,7 @@ test.each([dashboard, google, identity, messages, statistics, teams, translator]
     },
 );
 
-test.each([google, identity, messages, statistics, teams])('$name puts error reporting first', (manifest) => {
+test.each([google, identity, messages, moderation, statistics, teams])('$name puts error reporting first', (manifest) => {
     expect(settings(manifest)[0]).toMatchObject({key: 'ErrorChannelID', type: 'custom'});
 });
 
@@ -32,7 +33,7 @@ test('translator keeps its existing reporting selectors at the top', () => {
     ]);
 });
 
-test.each([dashboard, google, identity, messages, statistics, teams, translator])(
+test.each([dashboard, google, identity, messages, moderation, statistics, teams, translator])(
     '$name has unique setting and section keys',
     (manifest) => {
         const keys = settings(manifest).map(({key}) => key);

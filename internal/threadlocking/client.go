@@ -1,4 +1,4 @@
-// Package threadlocking defines the message-utilities inter-plugin contract.
+// Package threadlocking defines the moderation inter-plugin contract.
 package threadlocking
 
 import (
@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	PluginID = "se.fysiksektionen.mattermost.message-utilities"
+	PluginID = "se.fysiksektionen.mattermost.moderation"
 	Path     = "/internal/v2/thread-locking"
 	Version  = 2
 )
@@ -43,10 +43,10 @@ func Set(api plugin.API, postID string, locked bool) (*Response, error) {
 	request.Header.Set("Content-Type", "application/json")
 	response := api.PluginHTTP(request)
 	if response == nil {
-		return nil, fmt.Errorf("message utilities unavailable: no response")
+		return nil, fmt.Errorf("moderation plugin unavailable: no response")
 	}
 	if response.Body == nil {
-		return nil, fmt.Errorf("message utilities returned no body (HTTP %d)", response.StatusCode)
+		return nil, fmt.Errorf("moderation plugin returned no body (HTTP %d)", response.StatusCode)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

@@ -1,7 +1,7 @@
 {
     "id": "se.fysiksektionen.mattermost.message-utilities",
     "name": "Fysiksektionen Message Utilities",
-    "description": "Message formatting and moderation utilities",
+    "description": "Message formatting and message utilities",
     "version": "0.1.0",
     "min_server_version": "11.11.0",
     "server": {
@@ -24,15 +24,8 @@
             {"key": "general", "title": "General", "settings": [
             {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for moderation audits."},
-            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record moderator reminders, mention rule actions, /at-channel use and thread-locking changes in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All supported events", "value": "all"}], "default": "none"}
+            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record moderator reminders in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All supported events", "value": "all"}], "default": "none"}
             ]},
-            {
-                "key": "thread-locking",
-                "title": "Thread locking",
-                "settings": [
-                    {"key": "ThreadLockingEnabled", "display_name": "Enable thread locking", "type": "bool", "default": false, "help_text": "Reserve thread-locking reactions and enforce full or mention-permitting locks. Create the custom emoji thread-locked before enabling; create thread-locked-allow-at-channel before using the mention-permitting lock."}
-                ]
-            },
             {
                 "key": "text-emojis",
                 "title": "Text emoticons",
@@ -91,23 +84,6 @@
                         "type": "custom",
                         "help_text": "A list of channels to complain at posts without titles."
                     }
-                ]
-            },
-            {
-                "key": "at-channel",
-                "title": "/at-channel",
-                "subtitle": "In a thread, /at-channel <text> posts the text and a link to the thread in the channel.",
-                "settings": [
-                    {"key": "AtChannel_OnOffBool", "display_name": "Enable /at-channel", "type": "bool", "default": false, "help_text": "Any channel member can use it. The text is subject to the same @channel, @here and @all rules as regular messages."}
-                ]
-            },
-            {
-                "key": "mention-limits",
-                "title": "@channel size limits",
-                "subtitle": "Apply require-lock and deny limits to @channel, @here and @all.",
-                "settings": [
-                    {"key": "MentionLimits_OnOffBool", "display_name": "Enable size limits", "type": "bool", "default": false, "help_text": "Limits apply separately to public and private channels; team overrides replace individual defaults. Direct and group messages are not limited."},
-                    {"key": "MentionLimits_Config", "display_name": "Limits", "type": "custom", "help_text": "Set require-lock and deny member limits per role. -1 is unlimited; equal limits mean there is no require-lock range."}
                 ]
             },
             {

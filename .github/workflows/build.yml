@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        plugin: [statistics, translator, message-utilities, google-groups, identity, team-channels, admin-dashboard]
+        plugin: [statistics, translator, message-utilities, moderation, google-groups, identity, team-channels, admin-dashboard]
 
     steps:
       - name: Checkout repository

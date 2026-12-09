@@ -33,12 +33,53 @@ type threadTestAPI struct {
 }
 
 type threadConfigTestAPI struct {
-	*messageBotTestAPI
-	enabled  bool
-	emojiErr *model.AppError
-	emoji    string
+	plugin.API
+	bots        map[string]*model.Bot
+	profileID   string
+	profileData []byte
+	profileErr  *model.AppError
+	enabled     bool
+	emojiErr    *model.AppError
+	emoji       string
+	commands    []string
 }
 
+func (a *threadConfigTestAPI) GetPluginID() string {
+	return "se.fysiksektionen.mattermost.moderation"
+}
+func (a *threadConfigTestAPI) RegisterCommand(command *model.Command) error {
+	a.commands = append(a.commands, command.Trigger)
+	return nil
+}
+func (a *threadConfigTestAPI) KVSetWithOptions(string, []byte, model.PluginKVSetOptions) (bool, *model.AppError) {
+	return true, nil
+}
+func (a *threadConfigTestAPI) GetUserByUsername(username string) (*model.User, *model.AppError) {
+	if account := a.bots[username]; account != nil {
+		return &model.User{Id: username, IsBot: true}, nil
+	}
+	return nil, &model.AppError{StatusCode: http.StatusNotFound}
+}
+func (a *threadConfigTestAPI) GetBot(id string, _ bool) (*model.Bot, *model.AppError) {
+	return a.bots[id], nil
+}
+func (a *threadConfigTestAPI) CreateBot(account *model.Bot) (*model.Bot, *model.AppError) {
+	account.UserId = account.Username
+	account.OwnerId = a.GetPluginID()
+	a.bots[account.Username] = account
+	return account, nil
+}
+func (a *threadConfigTestAPI) PatchBot(id string, patch *model.BotPatch) (*model.Bot, *model.AppError) {
+	account := a.bots[id]
+	account.DisplayName = *patch.DisplayName
+	account.Description = *patch.Description
+	return account, nil
+}
+func (a *threadConfigTestAPI) SetProfileImage(userID string, data []byte) *model.AppError {
+	a.profileID = userID
+	a.profileData = append([]byte(nil), data...)
+	return a.profileErr
+}
 func (a *threadConfigTestAPI) LoadPluginConfiguration(out any) error {
 	out.(*configuration).ThreadLockingEnabled = a.enabled
 	return nil
@@ -54,9 +95,9 @@ func (a *threadConfigTestAPI) LogError(string, ...any) {}
 
 func TestThreadFeatureConfigurationRequiresEmoji(t *testing.T) {
 	api := &threadConfigTestAPI{
-		messageBotTestAPI: &messageBotTestAPI{bots: map[string]*model.Bot{}},
-		enabled:           true,
-		emojiErr:          model.NewAppError("GetEmojiByName", "missing", nil, "", http.StatusNotFound),
+		bots:     map[string]*model.Bot{},
+		enabled:  true,
+		emojiErr: model.NewAppError("GetEmojiByName", "missing", nil, "", http.StatusNotFound),
 	}
 	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{}}
 	p.SetAPI(api)
@@ -72,7 +113,7 @@ func TestThreadFeatureConfigurationRequiresEmoji(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account == nil || account.DisplayName != "Thread Locked" || account.OwnerId != "message-utilities" ||
+	if account == nil || account.DisplayName != "Thread Locked" || account.OwnerId != api.GetPluginID() ||
 		p.getThreadBotID() != account.UserId || api.profileID != account.UserId || !bytes.Equal(api.profileData, image) {
 		t.Fatalf("thread bot or profile image not configured: account=%+v profile_id=%s", account, api.profileID)
 	}
@@ -84,6 +125,27 @@ func TestThreadFeatureConfigurationRequiresEmoji(t *testing.T) {
 	api.profileErr = model.NewAppError("SetProfileImage", "failed", nil, "", http.StatusInternalServerError)
 	if err := p.OnConfigurationChange(); err == nil || p.getConfiguration().ThreadLockingEnabled {
 		t.Fatal("profile image failure did not prevent enabling thread locking")
+	}
+}
+
+func TestExistingThreadBotIsReusedWithoutModification(t *testing.T) {
+	api := &threadConfigTestAPI{
+		bots: map[string]*model.Bot{
+			"f.kth.se-thread-locked-bot": {
+				UserId: "f.kth.se-thread-locked-bot", OwnerId: "legacy-plugin", DisplayName: "Thread Locked",
+			},
+		},
+		enabled: true,
+	}
+	p := &Plugin{pluginBot: model.Bot{UserId: "moderation-bot"}}
+	p.SetAPI(api)
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatalf("enable thread locking with existing bot: %v", err)
+	}
+	account := api.bots["f.kth.se-thread-locked-bot"]
+	if p.getThreadBotID() != account.UserId || account.OwnerId != "legacy-plugin" ||
+		account.DisplayName != "Thread Locked" || api.profileID != "" {
+		t.Fatalf("existing bot was not safely reused: account=%+v profile_id=%s", account, api.profileID)
 	}
 }
 

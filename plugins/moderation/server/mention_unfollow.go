@@ -67,7 +67,7 @@ func (p *Plugin) setupUnfollowBot() error {
 		return err
 	}
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f.kth.se-unfollow-bot", DisplayName: "Thread notification protection",
+		Username: "f.kth.se-moderation-unfollow-bot", DisplayName: "Thread notification protection",
 		Description: "Protects new threads from automatic channel-mention follows.",
 	})
 	if err != nil {

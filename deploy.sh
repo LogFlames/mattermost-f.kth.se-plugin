@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # Keep plugins in dependency order: deploy providers before consumers, and preserve this when adding dependencies.
-plugins=(statistics google-groups team-channels identity translator message-utilities admin-dashboard)
+plugins=(statistics google-groups team-channels identity translator message-utilities moderation admin-dashboard)
 
 usage() {
     echo "Usage: $0 <plugin|all>"

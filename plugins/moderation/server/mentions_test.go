@@ -258,6 +258,30 @@ func TestDeniedMentionNoticeNamesOnlyUsedMentions(t *testing.T) {
 	}
 }
 
+func TestReportingChannelsSkipMentionLimits(t *testing.T) {
+	api := newMentionAPI(model.ChannelTypePrivate, 101)
+	config := &configuration{
+		ErrorChannelID: mentionChannelID, AuditChannelID: model.NewId(),
+		MentionLimits_OnOffBool: true,
+	}
+	p := newMentionPlugin(api, config)
+	post := mentionPost(model.NewId(), "@channel")
+	for _, hook := range []struct {
+		name string
+		call func() (*model.Post, string)
+	}{
+		{"create", func() (*model.Post, string) { return p.MessageWillBePosted(nil, post) }},
+		{"edit", func() (*model.Post, string) { return p.MessageWillBeUpdated(nil, post, post.Clone()) }},
+	} {
+		t.Run(hook.name, func(t *testing.T) {
+			result, reason := hook.call()
+			if result != post || reason != "" || len(api.ephemeral) != 0 {
+				t.Fatalf("reporting-channel post was moderated: result=%+v reason=%q notices=%v", result, reason, api.ephemeral)
+			}
+		})
+	}
+}
+
 func TestMentionLockedThreadRespectsDenyLimits(t *testing.T) {
 	api := newMentionAPI(model.ChannelTypePrivate, 31)
 	config := &configuration{MentionLimits_OnOffBool: true, ThreadLockingEnabled: true, AtChannel_OnOffBool: true}

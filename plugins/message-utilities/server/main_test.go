@@ -92,27 +92,9 @@ func TestActivationWithExistingBots(t *testing.T) {
 				t.Fatal("foreign reactions bot was modified")
 			}
 			if api.bots["f.kth.se-thread-locked-bot"] != nil || api.profileID != "" {
-				t.Fatal("disabled thread locking initialized its bot")
+				t.Fatal("message utilities initialized moderation bots")
 			}
 		})
-	}
-}
-
-func TestActivationInitializesThreadBotWhenEnabled(t *testing.T) {
-	for _, profileFailure := range []bool{false, true} {
-		api := &messageBotTestAPI{bots: map[string]*model.Bot{}}
-		if profileFailure {
-			api.profileErr = model.NewAppError("SetProfileImage", "failed", nil, "", http.StatusInternalServerError)
-		}
-		p := &Plugin{configuration: &configuration{ThreadLockingEnabled: true}}
-		p.SetAPI(api)
-		err := p.OnActivate()
-		if (err != nil) != profileFailure {
-			t.Fatalf("profileFailure=%v: activate: %v", profileFailure, err)
-		}
-		if !profileFailure && (p.getThreadBotID() != "f.kth.se-thread-locked-bot" || api.profileID != p.getThreadBotID()) {
-			t.Fatalf("thread bot not initialized: %+v", api.bots)
-		}
 	}
 }
 

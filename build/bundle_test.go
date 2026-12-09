@@ -57,7 +57,7 @@ exit 1
 		}
 	}
 
-	for _, name := range []string{"statistics", "google-groups", "team-channels", "identity", "translator", "message-utilities", "admin-dashboard"} {
+	for _, name := range []string{"statistics", "google-groups", "team-channels", "identity", "translator", "message-utilities", "moderation", "admin-dashboard"} {
 		t.Run(name, func(t *testing.T) {
 			pluginDir := filepath.Join(dir, "plugins", name)
 			if err := os.MkdirAll(pluginDir, 0755); err != nil {
