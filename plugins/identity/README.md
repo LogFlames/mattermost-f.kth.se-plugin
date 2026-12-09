@@ -23,4 +23,8 @@ retry jobs pending until they become available.
 international account creation** is enabled in the Keycloak settings. The
 admin dashboard always creates domestic accounts.
 
+Deactivated Mattermost accounts cannot be migrated or unmigrated with
+`/keycloak`; reactivate an account before migrating it. Migration preparation
+also rejects Google IDs already associated with a banned OpenID account.
+
 See the [Keycloak configuration and migration guide](../../README.md#keycloak-integration).

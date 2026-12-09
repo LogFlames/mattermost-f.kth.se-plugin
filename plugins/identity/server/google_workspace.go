@@ -318,6 +318,17 @@ func (p *Plugin) migrationMattermostUser(reference string) (*model.User, error) 
 	return mattermostutil.LookupMention(p.API, reference)
 }
 
+func (p *Plugin) activeMigrationMattermostUser(reference string) (*model.User, error) {
+	user, err := p.migrationMattermostUser(reference)
+	if err != nil {
+		return nil, err
+	}
+	if user.DeleteAt != 0 {
+		return nil, fmt.Errorf("deactivated Mattermost accounts cannot be migrated or unmigrated")
+	}
+	return user, nil
+}
+
 func (p *Plugin) updateMattermostIdentity(user *model.User, authService, authData string) error {
 	userAuth := &model.UserAuth{AuthService: authService, AuthData: model.NewPointer(authData)}
 	if _, appErr := p.API.UpdateUserAuth(user.Id, userAuth); appErr != nil {

@@ -480,6 +480,61 @@ func TestKeycloakMigrationsUpdateMattermostAuth(t *testing.T) {
 	}
 }
 
+func TestKeycloakMigrationRejectsDeactivatedUsers(t *testing.T) {
+	for _, tt := range []struct {
+		command string
+		service string
+		auth    string
+	}{
+		{"/keycloak migrate-to-google bind @existing existing@fysiksektionen.se", model.UserAuthServiceSaml, "keycloak123"},
+		{"/keycloak migrate-to-google create-kth @existing existing f24", model.UserAuthServiceSaml, "keycloak123"},
+		{"/keycloak migrate-to-google create-external @existing existing@fysiksektionen.se external", model.UserAuthServiceSaml, "keycloak123"},
+		{"/keycloak migrate-to-google unmigrate @existing", model.ServiceOpenid, "banned-google123"},
+		{"/keycloak migrate-to-keycloak create @existing existing@example.com", model.ServiceOpenid, "banned-google123"},
+		{"/keycloak migrate-to-keycloak bind @existing existing@example.com", model.ServiceOpenid, "banned-google123"},
+		{"/keycloak migrate-to-keycloak update @existing", model.ServiceOpenid, "banned-google123"},
+	} {
+		t.Run(tt.command, func(t *testing.T) {
+			p, base := newAdminTestPlugin(t)
+			api := &keycloakIdentityTestAPI{adminTestAPI: base}
+			p.SetAPI(api)
+			p.setConfiguration(&configuration{MigrationEnabled: true})
+			user := api.users[1]
+			user.DeleteAt, user.AuthService, user.AuthData = 1, tt.service, model.NewPointer(tt.auth)
+			response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "admin", Command: tt.command})
+			if err != nil || response == nil || !strings.Contains(response.Text, "deactivated") {
+				t.Fatalf("response=%+v error=%v", response, err)
+			}
+			if api.authUpdates != 0 || user.AuthService != tt.service || *user.AuthData != tt.auth {
+				t.Fatalf("deactivated account changed: %+v, updates=%d", user, api.authUpdates)
+			}
+		})
+	}
+}
+
+func TestMigrationPrepRejectsBannedGoogleID(t *testing.T) {
+	p, base := newAdminTestPlugin(t)
+	api := &keycloakIdentityTestAPI{adminTestAPI: base}
+	p.SetAPI(api)
+	user := api.users[1]
+	user.DeleteAt, user.AuthService, user.AuthData = 1, model.ServiceOpenid, model.NewPointer("banned-google123")
+	key := setupGoogleTestTransport(t, func(r *http.Request) (int, string) {
+		if r.URL.Host == "oauth2.googleapis.com" {
+			return 200, `{"access_token":"token"}`
+		}
+		if r.URL.Host == "admin.googleapis.com" {
+			return 200, `{"id":"google123","primaryEmail":"different@fysiksektionen.se"}`
+		}
+		t.Errorf("unexpected request: %s", r.URL)
+		return 404, `{}`
+	})
+	p.setConfiguration(&configuration{MigrationEnabled: true, KeycloakMigrationGoogleServiceAccountKey: key})
+	response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "admin", Command: "/keycloak migrate-to-keycloak prep different@fysiksektionen.se"})
+	if err != nil || response == nil || !strings.Contains(response.Text, "no account was created") || !strings.Contains(response.Text, "@existing") {
+		t.Fatalf("response=%+v error=%v", response, err)
+	}
+}
+
 func TestGoogleMigrationFlagValidation(t *testing.T) {
 	p, _ := newAdminTestPlugin(t)
 	for _, command := range []string{

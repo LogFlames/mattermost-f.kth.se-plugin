@@ -8,6 +8,8 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
+const BannedAuthDataPrefix = "banned-"
+
 type userLookup interface {
 	GetUserByUsername(string) (*model.User, *model.AppError)
 }

@@ -668,7 +668,7 @@ func (p *Plugin) migrateKeycloakUserToGoogle(args *model.CommandArgs, fields []s
 			return response, nil
 		}
 	}
-	user, err := p.migrationMattermostUser(fields[3])
+	user, err := p.activeMigrationMattermostUser(fields[3])
 	if err != nil {
 		response.Text = err.Error()
 		return response, nil
@@ -806,7 +806,7 @@ func (p *Plugin) migrateKeycloakUserToGoogle(args *model.CommandArgs, fields []s
 
 func (p *Plugin) unmigrateKeycloakUserFromGoogle(args *model.CommandArgs, reference string) (*model.CommandResponse, *model.AppError) {
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
-	user, err := p.migrationMattermostUser(reference)
+	user, err := p.activeMigrationMattermostUser(reference)
 	if err != nil {
 		response.Text = err.Error()
 		return response, nil
@@ -904,7 +904,9 @@ func (p *Plugin) prepMattermostUserFromGoogle(googleEmail string) (*model.Comman
 			return response, nil
 		}
 		for _, candidate := range users {
-			if candidate != nil && candidate.AuthData != nil && *candidate.AuthData == googleUser.ID {
+			if candidate != nil && candidate.AuthData != nil &&
+				(*candidate.AuthData == googleUser.ID ||
+					(candidate.AuthService == model.ServiceOpenid && *candidate.AuthData == mattermostutil.BannedAuthDataPrefix+googleUser.ID)) {
 				response.Text = fmt.Sprintf("Mattermost user @%s already uses Google account ID %s; no account was created.", candidate.Username, googleUser.ID)
 				return response, nil
 			}
@@ -969,7 +971,7 @@ func (p *Plugin) migrateGoogleUserToKeycloak(args *model.CommandArgs, fields []s
 		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["migrate-to-keycloak"], "migrate-to-keycloak")
 		return response, nil
 	}
-	user, err := p.migrationMattermostUser(fields[3])
+	user, err := p.activeMigrationMattermostUser(fields[3])
 	if err != nil {
 		response.Text = err.Error()
 		return response, nil
