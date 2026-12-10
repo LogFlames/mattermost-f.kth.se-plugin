@@ -85,13 +85,8 @@ func (p *Plugin) setupUnfollowBot() error {
 			return fmt.Errorf("grant unfollow bot system administrator role: %v", appErr)
 		}
 	}
-	rest := &unfollowREST{plugin: p, botID: account.UserId}
-	defer rest.close()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if err := rest.ensureSession(ctx); err != nil {
-		return err
-	}
+	// REST authentication is deferred to the job worker: the server's HTTP
+	// listener is often not reachable yet during plugin activation (HTTP 502).
 	p.unfollowLock.Lock()
 	p.unfollowBot = *account
 	p.unfollowLock.Unlock()
