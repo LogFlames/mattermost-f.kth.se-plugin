@@ -310,10 +310,9 @@ func TestChannelMentionRootNotifiesAuthorAboutReplyProtection(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		channelType model.ChannelType
-		want        string
 	}{
-		{"public", model.ChannelTypeOpen, "Because this is a large public channel, replies to this thread won't notify everyone. Your `@channel` mention still works as usual."},
-		{"private", model.ChannelTypePrivate, "Because this is a large private channel, replies to this thread won't notify everyone. Your `@channel` mention still works as usual."},
+		{"public", model.ChannelTypeOpen},
+		{"private", model.ChannelTypePrivate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, api, _ := newUnfollowTest()
@@ -335,8 +334,13 @@ func TestChannelMentionRootNotifiesAuthorAboutReplyProtection(t *testing.T) {
 			}
 			notice := api.ephemeral[0]
 			if notice.UserId != p.pluginBot.UserId || notice.ChannelId != post.ChannelId ||
-				notice.RootId != post.Id || notice.Message != tc.want {
-				t.Fatalf("unexpected thread notice: %+v", notice)
+				notice.RootId != "" || api.ephemeralRecipients[0] != post.UserId {
+				t.Fatalf("unexpected channel notice or recipient: %+v recipients=%v", notice, api.ephemeralRecipients)
+			}
+			for _, text := range []string{"Your `@channel` message works as usual", "replies to its thread won't notify everyone", "large " + tc.name + " channel"} {
+				if !strings.Contains(notice.Message, text) {
+					t.Errorf("notice missing %q: %q", text, notice.Message)
+				}
 			}
 		})
 	}

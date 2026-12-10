@@ -17,16 +17,17 @@ var (
 
 type mentionTestAPI struct {
 	plugin.API
-	channel       *model.Channel
-	members       int64
-	bots          map[string]bool
-	sysAdmins     map[string]bool
-	teamAdmins    map[string]bool
-	channelAdmins map[string]bool
-	created       []*model.Post
-	ephemeral     []*model.Post
-	reactions     []*model.Reaction
-	logged        int
+	channel             *model.Channel
+	members             int64
+	bots                map[string]bool
+	sysAdmins           map[string]bool
+	teamAdmins          map[string]bool
+	channelAdmins       map[string]bool
+	created             []*model.Post
+	ephemeral           []*model.Post
+	ephemeralRecipients []string
+	reactions           []*model.Reaction
+	logged              int
 }
 
 func newMentionAPI(channelType model.ChannelType, members int64) *mentionTestAPI {
@@ -52,8 +53,9 @@ func (a *mentionTestAPI) HasPermissionToTeam(id string, _ string, _ *model.Permi
 func (a *mentionTestAPI) HasPermissionToChannel(id string, _ string, permission *model.Permission) bool {
 	return permission.Id == model.PermissionCreatePost.Id || a.channelAdmins[id]
 }
-func (a *mentionTestAPI) SendEphemeralPost(_ string, post *model.Post) *model.Post {
+func (a *mentionTestAPI) SendEphemeralPost(userID string, post *model.Post) *model.Post {
 	a.ephemeral = append(a.ephemeral, post)
+	a.ephemeralRecipients = append(a.ephemeralRecipients, userID)
 	return post
 }
 func (a *mentionTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {

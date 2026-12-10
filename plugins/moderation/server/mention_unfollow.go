@@ -235,9 +235,9 @@ func (p *Plugin) notifyChannelMentionReplyProtection(post *model.Post) {
 	default:
 		return
 	}
-	message := fmt.Sprintf("Because this is a large %s channel, replies to this thread won't notify everyone. Your `@channel` mention still works as usual.", channelType)
+	message := fmt.Sprintf("Your `@channel` message works as usual, but replies to its thread won't notify everyone in this large %s channel.", channelType)
 	if p.API.SendEphemeralPost(post.UserId, &model.Post{
-		UserId: p.pluginBot.UserId, ChannelId: post.ChannelId, RootId: post.Id, Message: message,
+		UserId: p.pluginBot.UserId, ChannelId: post.ChannelId, Message: message,
 	}) == nil {
 		p.reportError("Could not notify author about thread notification protection", "user_id", post.UserId, "channel_id", post.ChannelId, "root_id", post.Id)
 	}

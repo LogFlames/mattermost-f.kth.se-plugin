@@ -90,7 +90,7 @@ is shown only when the command is enabled and usable in that thread.
 For intermediate-range root posts, automatic unfollowing is on by default and
 can be overridden per team. The plugin queues durable work before accepting
 the post. When the root uses `@channel`, its author receives an ephemeral
-thread notice that replies will not notify everyone, while the root mention
+channel notice that replies will not notify everyone, while the root mention
 still works normally. The worker starts processing after a short delay without
 waiting for a reply. On Mattermost 11.11 an unfollow creates a non-following
 membership; the first ordinary reply respects it when automatically following
