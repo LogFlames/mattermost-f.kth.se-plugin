@@ -206,6 +206,43 @@ func (p *Plugin) recordUnfollowRoot(post *model.Post) {
 	}
 }
 
+func (p *Plugin) notifyChannelMentionReplyProtection(post *model.Post) {
+	if post == nil || post.RootId != "" || !model.IsValidId(post.Id) {
+		return
+	}
+	jobID, ok := post.GetProp(unfollowPostProp).(string)
+	if !ok || !model.IsValidId(jobID) || !slices.Contains(globalMentions(post.Message), "@channel") {
+		return
+	}
+	config := p.getConfiguration()
+	if !config.MentionLimits_OnOffBool {
+		return
+	}
+	channel, appErr := p.API.GetChannel(post.ChannelId)
+	if appErr != nil || channel == nil {
+		p.reportError("Could not load channel for thread notification notice", "root_id", post.Id, "channel_id", post.ChannelId, "error", appErr)
+		return
+	}
+	if channel.TeamId == "" || !config.limits.autoUnfollow(channel.TeamId) {
+		return
+	}
+	var channelType string
+	switch channel.Type {
+	case model.ChannelTypeOpen:
+		channelType = "public"
+	case model.ChannelTypePrivate:
+		channelType = "private"
+	default:
+		return
+	}
+	message := fmt.Sprintf("Because this is a large %s channel, replies to this thread won't notify everyone. Your `@channel` mention still works as usual.", channelType)
+	if p.API.SendEphemeralPost(post.UserId, &model.Post{
+		UserId: p.pluginBot.UserId, ChannelId: post.ChannelId, RootId: post.Id, Message: message,
+	}) == nil {
+		p.reportError("Could not notify author about thread notification protection", "user_id", post.UserId, "channel_id", post.ChannelId, "root_id", post.Id)
+	}
+}
+
 type unfollowREST struct {
 	plugin  *Plugin
 	client  *model.Client4

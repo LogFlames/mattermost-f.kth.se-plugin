@@ -184,7 +184,7 @@ func (p *Plugin) MessageWillBeUpdated(context *plugin.Context, post, oldPost *mo
 	return post, ""
 }
 
-func (p *Plugin) ScheduledPostWillBeCreated(_ *plugin.Context, scheduled *model.ScheduledPost) (*model.ScheduledPost, string) {
+func (p *Plugin) ScheduledPostWillBeCreated(context *plugin.Context, scheduled *model.ScheduledPost) (*model.ScheduledPost, string) {
 	if scheduled == nil {
 		return nil, "The scheduled post is unavailable."
 	}
@@ -193,15 +193,26 @@ func (p *Plugin) ScheduledPostWillBeCreated(_ *plugin.Context, scheduled *model.
 		p.reportError("Could not check scheduled post for mention rules", "scheduled_post_id", scheduled.Id, "channel_id", scheduled.ChannelId, "error", err)
 		return nil, unverifiedReason
 	}
-	decision := p.evaluateThresholdMentions(post, p.getConfiguration())
+	config := p.getConfiguration()
+	decision := p.evaluateThresholdMentions(post, config)
 	if decision.Action == mentionReject {
 		return nil, decision.Reason
+	}
+	if decision.Action == mentionLock && post.RootId != "" {
+		if !config.ThreadLockingEnabled || p.getThreadBotID() == "" {
+			return nil, "Your scheduled message was not created: thread notification protection is unavailable. Ask a system administrator to enable and configure thread locking."
+		}
+		if p.sendMentionReviewIfAvailable(post, decision, config, context, true) {
+			return nil, "Your scheduled message was not created. Use the thread notice to lock it, then schedule it again."
+		}
+		return nil, "Your scheduled message was not created: this thread must be locked to allow channel-wide mentions. Ask a system administrator to run `/thread lock-but-allow-channel` in the thread, then schedule the message again."
 	}
 	return scheduled, ""
 }
 
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 	p.recordUnfollowRoot(post)
+	p.notifyChannelMentionReplyProtection(post)
 }
 
 func main() {

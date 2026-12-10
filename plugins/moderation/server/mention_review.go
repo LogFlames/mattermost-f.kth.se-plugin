@@ -22,10 +22,19 @@ type mentionReview struct {
 	ChannelID string `json:"channel_id"`
 	TeamID    string `json:"team_id"`
 	RootID    string `json:"root_id"`
+	Scheduled bool   `json:"scheduled,omitempty"`
 	ExpiresAt int64  `json:"expires_at"`
 }
 
 func (p *Plugin) sendMentionReview(post *model.Post, decision mentionDecision) error {
+	return p.sendMentionReviewFor(post, decision, false)
+}
+
+func (p *Plugin) sendScheduledMentionReview(post *model.Post, decision mentionDecision) error {
+	return p.sendMentionReviewFor(post, decision, true)
+}
+
+func (p *Plugin) sendMentionReviewFor(post *model.Post, decision mentionDecision, scheduled bool) error {
 	if post == nil || post.RootId == "" {
 		return fmt.Errorf("a thread root is required")
 	}
@@ -40,7 +49,7 @@ func (p *Plugin) sendMentionReview(post *model.Post, decision mentionDecision) e
 	id := model.NewId()
 	review := mentionReview{
 		UserID: post.UserId, ChannelID: post.ChannelId, RootID: post.RootId,
-		TeamID: decision.TeamID, ExpiresAt: time.Now().Add(mentionReviewTTL).UnixMilli(),
+		TeamID: decision.TeamID, Scheduled: scheduled, ExpiresAt: time.Now().Add(mentionReviewTTL).UnixMilli(),
 	}
 	data, err := json.Marshal(review)
 	if err != nil {
@@ -51,10 +60,18 @@ func (p *Plugin) sendMentionReview(post *model.Post, decision mentionDecision) e
 	}
 	message := ""
 	if len(short) == 0 {
-		message = fmt.Sprintf("Channel-wide mentions can cause members to follow the thread and receive notifications for all replies. For that reason, you must lock this thread to only `%s` messages to be able to send your message.\n\n", mention)
+		if scheduled {
+			message = fmt.Sprintf("Channel-wide mentions can cause members to follow the thread and receive notifications for all replies. For that reason, you must lock this thread to only `%s` replies before scheduling this message.\n\n", mention)
+		} else {
+			message = fmt.Sprintf("Channel-wide mentions can cause members to follow the thread and receive notifications for all replies. For that reason, you must lock this thread to only `%s` messages to be able to send your message.\n\n", mention)
+		}
 	}
-	message += fmt.Sprintf("Do you want to lock this thread so only `%s` replies are allowed?\n\nAfter locking, click **Retry** to send your message.", mention)
-	if len(short) == 0 && p.canSuggestAtChannel(post, p.getConfiguration(), decision.TeamID) {
+	if scheduled {
+		message += fmt.Sprintf("Do you want to lock this thread so only `%s` replies are allowed?\n\nAfter locking, schedule your message again.", mention)
+	} else {
+		message += fmt.Sprintf("Do you want to lock this thread so only `%s` replies are allowed?\n\nAfter locking, click **Retry** to send your message.", mention)
+	}
+	if !scheduled && len(short) == 0 && p.canSuggestAtChannel(post, p.getConfiguration(), decision.TeamID) {
 		message += "\n\nAlternatively, use `/at-channel <message>` in this thread to post your message in the current channel with a link to this thread."
 	}
 	makeAction := func(actionID, label, action string) *model.PostAction {
@@ -140,7 +157,11 @@ func (p *Plugin) serveMentionReview(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "This review was already used or could not be cancelled.", http.StatusConflict)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(model.PostActionIntegrationResponse{EphemeralText: "Thread not locked. Your message was not sent."})
+		message := "Thread not locked. Your message was not sent."
+		if review.Scheduled {
+			message = "Thread not locked. Your scheduled message was not created."
+		}
+		_ = json.NewEncoder(w).Encode(model.PostActionIntegrationResponse{EphemeralText: message})
 		return
 	}
 	config := p.getConfiguration()
@@ -183,6 +204,9 @@ func (p *Plugin) serveMentionReview(w http.ResponseWriter, r *http.Request) {
 		p.audit(fmt.Sprintf("User `%s` locked thread `%s` in channel `%s` after mention review.", review.UserID, root.Id, root.ChannelId))
 	}
 	message := "Thread locked. Click **Retry** to send your message."
+	if review.Scheduled {
+		message = "Thread locked. Schedule your message again."
+	}
 	if action == "lock_short" {
 		if appErr := p.API.KVSet(mentionShortPrefix+review.UserID, []byte("1")); appErr != nil {
 			p.reportError("Could not save mention warning preference", "user_id", review.UserID, "error", appErr)

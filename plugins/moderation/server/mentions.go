@@ -335,6 +335,43 @@ func (p *Plugin) interactiveMentionSession(context *plugin.Context, userID strin
 	return !user.IsBot && user.DeleteAt == 0
 }
 
+func (p *Plugin) sendMentionReviewIfAvailable(
+	post *model.Post, decision mentionDecision, config *configuration, context *plugin.Context, scheduled bool,
+) bool {
+	if post == nil || post.RootId == "" || !config.ThreadLockingEnabled || p.getThreadBotID() == "" ||
+		!p.interactiveMentionSession(context, post.UserId) {
+		return false
+	}
+	root, err := p.threadRoot(post.RootId)
+	if err != nil {
+		p.reportError("Could not resolve thread for mention review", "root_id", post.RootId, "channel_id", post.ChannelId, "error", err)
+		return false
+	}
+	if root.Id != post.RootId || root.ChannelId != post.ChannelId ||
+		!p.API.HasPermissionToChannel(post.UserId, post.ChannelId, model.PermissionCreatePost) {
+		return false
+	}
+	if err := emoji.Require(p.API, threadMentionLockedEmoji); err != nil {
+		p.reportError("Could not verify mention-lock emoji", "emoji", threadMentionLockedEmoji, "channel_id", post.ChannelId, "error", err)
+		return false
+	}
+	var sendErr error
+	if scheduled {
+		sendErr = p.sendScheduledMentionReview(post, decision)
+	} else {
+		sendErr = p.sendMentionReview(post, decision)
+	}
+	if sendErr != nil {
+		message := "Could not send mention review"
+		if scheduled {
+			message = "Could not send scheduled mention review"
+		}
+		p.reportError(message, "user_id", post.UserId, "channel_id", post.ChannelId, "root_id", post.RootId, "error", sendErr)
+		return false
+	}
+	return true
+}
+
 func (p *Plugin) rejectThresholdMention(post *model.Post, config *configuration, context *plugin.Context, isEdit bool) (string, bool) {
 	decision := p.evaluateThresholdMentions(post, config)
 	if decision.Action == mentionAllow || (decision.Action == mentionLock && isEdit) {
@@ -343,23 +380,8 @@ func (p *Plugin) rejectThresholdMention(post *model.Post, config *configuration,
 	if decision.Reason != threadLockedReason && p.canSuggestAtChannel(post, config, decision.TeamID) {
 		decision.Reason += suggestAtChannel
 	}
-	if decision.Action == mentionLock && post.RootId != "" && config.ThreadLockingEnabled &&
-		p.getThreadBotID() != "" && p.interactiveMentionSession(context, post.UserId) {
-		root, rootErr := p.threadRoot(post.RootId)
-		if rootErr == nil && root.Id == post.RootId && root.ChannelId == post.ChannelId &&
-			p.API.HasPermissionToChannel(post.UserId, post.ChannelId, model.PermissionCreatePost) {
-			if err := emoji.Require(p.API, threadMentionLockedEmoji); err == nil {
-				if err := p.sendMentionReview(post, decision); err == nil {
-					return decision.Reason, true
-				} else {
-					p.reportError("Could not send mention review", "user_id", post.UserId, "channel_id", post.ChannelId, "root_id", post.RootId, "error", err)
-				}
-			} else {
-				p.reportError("Could not verify mention-lock emoji", "emoji", threadMentionLockedEmoji, "channel_id", post.ChannelId, "error", err)
-			}
-		} else if rootErr != nil {
-			p.reportError("Could not resolve thread for mention review", "root_id", post.RootId, "channel_id", post.ChannelId, "error", rootErr)
-		}
+	if decision.Action == mentionLock && p.sendMentionReviewIfAvailable(post, decision, config, context, false) {
+		return decision.Reason, true
 	}
 	if decision.Action == mentionLock && post.RootId == "" && config.limits.autoUnfollow(decision.TeamID) {
 		if err := p.queueUnfollow(post, decision); err == nil {

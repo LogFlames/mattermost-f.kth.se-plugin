@@ -332,19 +332,89 @@ func TestIntermediateMentionEditsAndIntegrations(t *testing.T) {
 
 func TestScheduledMentionAtCreation(t *testing.T) {
 	api := newMentionAPI(model.ChannelTypePrivate, 31)
-	p := newMentionPlugin(api, &configuration{MentionLimits_OnOffBool: true})
+	p := newMentionPlugin(api, &configuration{MentionLimits_OnOffBool: true, ThreadLockingEnabled: true})
+	p.threadBot = model.Bot{UserId: model.NewId()}
 	scheduled := &model.ScheduledPost{Draft: model.Draft{
 		UserId: model.NewId(), ChannelId: mentionChannelID, RootId: mentionRootID, Message: "@channel",
 	}}
-	if result, reason := p.ScheduledPostWillBeCreated(nil, scheduled); result == nil || reason != "" {
-		t.Fatalf("intermediate scheduled post should be accepted for delivery-time validation: %q", reason)
+	if result, reason := p.ScheduledPostWillBeCreated(nil, scheduled); result != nil ||
+		!strings.Contains(reason, "/thread lock-but-allow-channel") {
+		t.Fatalf("intermediate scheduled reply should be rejected with locking guidance: %q", reason)
 	}
 	api.members = 101
 	if result, reason := p.ScheduledPostWillBeCreated(nil, scheduled); result != nil || reason == "" {
 		t.Fatal("above-deny scheduled post must be rejected")
 	}
 	if len(api.ephemeral) != 0 {
-		t.Fatal("scheduling should not send a review action without a trigger")
+		t.Fatal("scheduling without an interactive session must not send a review action")
+	}
+	api.members = 31
+	p.configuration.ThreadLockingEnabled = false
+	if result, reason := p.ScheduledPostWillBeCreated(nil, scheduled); result != nil ||
+		!strings.Contains(reason, "protection is unavailable") {
+		t.Fatalf("scheduled reply should explain when thread locking is unavailable: %q", reason)
+	}
+	p.configuration.ThreadLockingEnabled = true
+	scheduled.RootId = ""
+	api.members = 31
+	if result, reason := p.ScheduledPostWillBeCreated(nil, scheduled); result == nil || reason != "" {
+		t.Fatalf("intermediate scheduled root should remain eligible for delivery-time protection: %q", reason)
+	}
+	if len(api.ephemeral) != 0 {
+		t.Fatal("root scheduling must not create an early thread review")
+	}
+}
+
+func TestScheduledReplyCanBeLockedBeforeRescheduling(t *testing.T) {
+	api := &reviewTestAPI{mentionTestAPI: newMentionAPI(model.ChannelTypePrivate, 31), values: map[string][]byte{}}
+	config := &configuration{MentionLimits_OnOffBool: true, ThreadLockingEnabled: true}
+	p := newMentionPlugin(api.mentionTestAPI, config)
+	p.SetAPI(api)
+	p.threadBot = model.Bot{UserId: model.NewId()}
+	userID := model.NewId()
+	api.session = &model.Session{UserId: userID}
+	context := &plugin.Context{SessionId: model.NewId()}
+	scheduled := &model.ScheduledPost{Draft: model.Draft{
+		UserId: userID, ChannelId: mentionChannelID, RootId: mentionRootID, Message: "@channel scheduled update",
+	}}
+	if result, reason := p.ScheduledPostWillBeCreated(context, scheduled); result != nil ||
+		!strings.Contains(reason, "Use the thread notice to lock it") {
+		t.Fatalf("scheduled reply should be rejected with a lock action: %q", reason)
+	}
+	if len(api.ephemeral) != 1 || api.ephemeral[0].RootId != mentionRootID ||
+		!strings.Contains(api.ephemeral[0].Message, "schedule your message again") {
+		t.Fatalf("expected a thread review explaining how to schedule after locking: %+v", api.ephemeral)
+	}
+	var reviewID string
+	for key := range api.values {
+		if strings.HasPrefix(key, mentionReviewPrefix) {
+			reviewID = strings.TrimPrefix(key, mentionReviewPrefix)
+		}
+	}
+	if !model.IsValidId(reviewID) {
+		t.Fatal("scheduled lock review was not persisted")
+	}
+	action := model.PostActionIntegrationRequest{
+		UserId: userID, ChannelId: mentionChannelID, TeamId: mentionTeamID,
+		Context: map[string]any{"review_id": reviewID, "action": "lock"},
+	}
+	body, err := json.Marshal(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, mentionReviewPath, bytes.NewReader(body))
+	request.Header.Set("Mattermost-User-Id", userID)
+	response := httptest.NewRecorder()
+	p.ServeHTTP(nil, response, request)
+	if response.Code != http.StatusOK || len(api.ephemeral) != 2 ||
+		!strings.Contains(api.ephemeral[1].Message, "Schedule your message again") {
+		t.Fatalf("scheduled lock action did not confirm the next step: %d %q notices=%+v", response.Code, response.Body.String(), api.ephemeral)
+	}
+	if len(api.reactions) != 1 || api.reactions[0].EmojiName != threadMentionLockedEmoji {
+		t.Fatalf("expected the thread to be locked for channel mentions: %+v", api.reactions)
+	}
+	if result, reason := p.ScheduledPostWillBeCreated(context, scheduled); result == nil || reason != "" {
+		t.Fatalf("scheduled reply should be accepted after locking: %q", reason)
 	}
 }
 

@@ -89,14 +89,17 @@ is shown only when the command is enabled and usable in that thread.
 
 For intermediate-range root posts, automatic unfollowing is on by default and
 can be overridden per team. The plugin queues durable work before accepting
-the post. The worker starts processing after a short delay without waiting for
-a reply. On Mattermost 11.11 an unfollow creates a non-following membership;
-the first ordinary reply respects it when automatically following root
-mentions. It preserves the author, reply authors, individually mentioned users,
-mentioned group members, channel auto-follow preferences, users who disabled
-channel mention auto-follow, and identifiable explicitly followed or viewed
-threads. Before the first reply, Mattermost's thread lookup can return 404 even
-for an explicit follower, so an early unfollow may override their follow.
+the post. When the root uses `@channel`, its author receives an ephemeral
+thread notice that replies will not notify everyone, while the root mention
+still works normally. The worker starts processing after a short delay without
+waiting for a reply. On Mattermost 11.11 an unfollow creates a non-following
+membership; the first ordinary reply respects it when automatically following
+root mentions. It preserves the author, reply authors, individually mentioned
+users, mentioned group members, channel auto-follow preferences, users who
+disabled channel mention auto-follow, and identifiable explicitly followed or
+viewed threads. Before the first reply, Mattermost's thread lookup can return
+404 even for an explicit follower, so an early unfollow may override their
+follow.
 Attribution is not always possible. Replies arriving before processing,
 concurrent manual follows, and later replies that explicitly mention users or
 the channel can still cause notifications or renew follows. This is best
@@ -118,8 +121,14 @@ thread to lock.
 
 Scheduled posts are checked when scheduled and again at delivery, but
 Mattermost 11.11 does not expose trustworthy scheduled-delivery provenance to
-the plugin. Intermediate-range scheduled replies are therefore rejected at
-delivery instead of being automatically locked; roots can use automatic
-unfollowing when available. API clients and scheduled posts may not display
-the rejection reason. Locking and posting are not atomic. Failures are reported
-through the configured error channel and server log.
+the plugin. Intermediate-range scheduled replies are rejected when scheduled.
+When an interactive review is available, the author can lock the thread from
+the ephemeral review and then schedule the message again. Otherwise, thread
+locking must be enabled and a system administrator can run
+`/thread lock-but-allow-channel` in the thread. Scheduled root posts can use
+automatic unfollowing when available. Edits to scheduled posts are not checked
+when saved, so a user can add a channel-wide mention after scheduling; the
+delivery-time check still applies and may reject the post. API clients and
+scheduled posts may not display the rejection reason. Locking and posting are
+not atomic. Failures are reported through the configured error channel and
+server log.

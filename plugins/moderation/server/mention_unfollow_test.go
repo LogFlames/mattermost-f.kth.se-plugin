@@ -306,6 +306,70 @@ func TestIntermediateRootIsRecoverablyQueued(t *testing.T) {
 	}
 }
 
+func TestChannelMentionRootNotifiesAuthorAboutReplyProtection(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		channelType model.ChannelType
+		want        string
+	}{
+		{"public", model.ChannelTypeOpen, "Because this is a large public channel, replies to this thread won't notify everyone. Your `@channel` mention still works as usual."},
+		{"private", model.ChannelTypePrivate, "Because this is a large private channel, replies to this thread won't notify everyone. Your `@channel` mention still works as usual."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, api, _ := newUnfollowTest()
+			api.channel.Type = tc.channelType
+			if tc.channelType == model.ChannelTypeOpen {
+				p.configuration.limits.Defaults = typeLimits{
+					RequireLock: channelTypeLimits{Public: limitValues{User: intp(30)}},
+					Deny:        channelTypeLimits{Public: limitValues{User: intp(100)}},
+				}
+			}
+			post := mentionPost(model.NewId(), "@channel announcement")
+			if result, reason := p.MessageWillBePosted(nil, post); result == nil || reason != "" {
+				t.Fatalf("intermediate-range root was not accepted: %q", reason)
+			}
+			post.Id = model.NewId()
+			p.MessageHasBeenPosted(nil, post)
+			if len(api.ephemeral) != 1 {
+				t.Fatalf("got %d ephemeral notices, want 1", len(api.ephemeral))
+			}
+			notice := api.ephemeral[0]
+			if notice.UserId != p.pluginBot.UserId || notice.ChannelId != post.ChannelId ||
+				notice.RootId != post.Id || notice.Message != tc.want {
+				t.Fatalf("unexpected thread notice: %+v", notice)
+			}
+		})
+	}
+}
+
+func TestReplyProtectionNoticeOnlyForChannelMentionRoots(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+		rootID  string
+		marker  bool
+	}{
+		{"other global mention", "@here announcement", "", true},
+		{"mention in code", "`@channel` announcement", "", true},
+		{"thread reply", "@channel reply", model.NewId(), true},
+		{"no queued protection", "@channel announcement", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, api, _ := newUnfollowTest()
+			post := mentionPost(model.NewId(), tc.message)
+			post.RootId = tc.rootID
+			post.Id = model.NewId()
+			if tc.marker {
+				post.AddProp(unfollowPostProp, model.NewId())
+			}
+			p.MessageHasBeenPosted(nil, post)
+			if len(api.ephemeral) != 0 {
+				t.Fatalf("unexpected notice: %+v", api.ephemeral)
+			}
+		})
+	}
+}
+
 func TestUnfollowMarkerPreservedOnEdit(t *testing.T) {
 	p, api, job := newUnfollowTest()
 	old := api.root.Clone()
