@@ -337,7 +337,7 @@ func TestChannelMentionRootNotifiesAuthorAboutReplyProtection(t *testing.T) {
 				notice.RootId != "" || api.ephemeralRecipients[0] != post.UserId {
 				t.Fatalf("unexpected channel notice or recipient: %+v recipients=%v", notice, api.ephemeralRecipients)
 			}
-			for _, text := range []string{"Your `@channel` message works as usual", "replies to its thread won't notify everyone", "large " + tc.name + " channel"} {
+			for _, text := range []string{"Your `@channel` mention still works as usual", "replies to its thread won't notify everyone", "large " + tc.name + " channel"} {
 				if !strings.Contains(notice.Message, text) {
 					t.Errorf("notice missing %q: %q", text, notice.Message)
 				}
