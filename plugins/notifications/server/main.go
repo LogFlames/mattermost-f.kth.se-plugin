@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
@@ -106,6 +107,21 @@ func (p *Plugin) membershipChanged() {
 	if p.notificationFree != nil {
 		p.notificationFree.MembershipChanged()
 	}
+}
+
+func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/notification-free-channels" {
+		http.NotFound(w, r)
+		return
+	}
+	p.mu.RLock()
+	notificationFree := p.notificationFree
+	p.mu.RUnlock()
+	if notificationFree == nil {
+		http.Error(w, "Notification-free channels are unavailable.", http.StatusServiceUnavailable)
+		return
+	}
+	notificationFree.ServeHTTP(w, r)
 }
 
 func main() {

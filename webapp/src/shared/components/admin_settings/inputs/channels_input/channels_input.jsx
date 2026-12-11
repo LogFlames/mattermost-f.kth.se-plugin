@@ -4,6 +4,8 @@ import PropTypes from 'prop-types';
 import debounce from 'lodash/debounce';
 import AsyncSelect from 'react-select/async';
 
+import {wrappedSelectStyles} from '../select_styles';
+
 // ChannelsInput searches and selects channels displayed by display_name.
 // Channels prop can handle the channel object or strings directly if the channel object is not available.
 // Returns the selected channel ids in the `OnChange` value parameter.
@@ -12,6 +14,8 @@ export default class ChannelsInput extends React.PureComponent {
         placeholder: PropTypes.string,
         channels: PropTypes.array,
         onChange: PropTypes.func,
+        onInputChange: PropTypes.func,
+        wrapContent: PropTypes.bool,
         isMulti: PropTypes.bool,
         actions: PropTypes.shape({
             searchChannels: PropTypes.func.isRequired,
@@ -91,6 +95,7 @@ export default class ChannelsInput extends React.PureComponent {
                 defaultOptions={false}
                 loadOptions={this.searchChannels}
                 onChange={this.onChange}
+                onInputChange={this.props.onInputChange}
                 getOptionValue={this.getOptionValue}
                 formatOptionLabel={this.formatOptionLabel}
                 defaultMenuIsOpen={false}
@@ -100,7 +105,7 @@ export default class ChannelsInput extends React.PureComponent {
                 value={this.props.channels}
                 components={{DropdownIndicator: () => null, IndicatorSeparator: () => null}}
                 menuPortalTarget={document.body}
-                styles={customStyles}
+                styles={this.props.wrapContent ? wrappedStyles : customStyles}
             />
         );
     }
@@ -116,3 +121,5 @@ const customStyles = {
         zIndex: 9999,
     }),
 };
+
+const wrappedStyles = {...customStyles, ...wrappedSelectStyles};

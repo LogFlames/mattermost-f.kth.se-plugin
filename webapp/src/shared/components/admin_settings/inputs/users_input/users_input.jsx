@@ -4,6 +4,8 @@ import PropTypes from 'prop-types';
 import debounce from 'lodash/debounce';
 import AsyncSelect from 'react-select/async';
 
+import {wrappedSelectStyles} from '../select_styles';
+
 // UsersInput searches and selects user profiles displayed by username.
 // Users prop can handle the user profile object or strings directly if the user object is not available.
 // Returns the selected users ids in the `OnChange` value parameter.
@@ -12,6 +14,8 @@ export default class UsersInput extends React.Component {
         placeholder: PropTypes.string,
         users: PropTypes.array,
         onChange: PropTypes.func,
+        onInputChange: PropTypes.func,
+        wrapContent: PropTypes.bool,
         isMulti: PropTypes.bool,
         actions: PropTypes.shape({
             searchProfiles: PropTypes.func.isRequired,
@@ -72,6 +76,7 @@ export default class UsersInput extends React.Component {
                 defaultOptions={false}
                 loadOptions={this.usersLoader}
                 onChange={this.onChange}
+                onInputChange={this.props.onInputChange}
                 getOptionValue={this.getOptionValue}
                 formatOptionLabel={this.formatOptionLabel}
                 defaultMenuIsOpen={false}
@@ -81,7 +86,7 @@ export default class UsersInput extends React.Component {
                 value={this.props.users}
                 components={{DropdownIndicator: () => null, IndicatorSeparator: () => null}}
                 menuPortalTarget={document.body}
-                styles={customStyles}
+                styles={this.props.wrapContent ? wrappedStyles : customStyles}
             />
         );
     }
@@ -97,3 +102,5 @@ const customStyles = {
         zIndex: 9999,
     }),
 };
+
+const wrappedStyles = {...customStyles, ...wrappedSelectStyles};

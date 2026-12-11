@@ -11,8 +11,10 @@ protected emoji only once. A replacement cannot itself be protected.
 
 When emoji protection is enabled, unauthorized uses of selected emoji in new
 or edited messages are replaced according to their rules; unauthorized reactions
-are removed. Select the affected teams, or leave the selection empty for all
-teams. Direct and group messages are excluded by default; enable **Include
+are removed. Enable **Protect emoji in all teams** to apply the rules to every
+team, or leave it off and select the affected teams. An empty team selection
+protects no teams when the all-teams option is off. Direct and group messages
+are excluded by default; enable **Include
 direct and group messages** to protect them regardless of the team selection. The message author's
 identity determines authorization. Existing messages and reactions are not
 scanned. If the team cannot be determined, affected message submissions are

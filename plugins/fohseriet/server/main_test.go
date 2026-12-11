@@ -127,9 +127,26 @@ func TestMessageProtection(t *testing.T) {
 				t.Fatal("including direct messages must not affect other teams")
 			}
 			p.config.Teams = nil
-			got, reason = call(&model.Post{UserId: "user", ChannelId: "outside", Message: ":fohserietserdig:"})
+			if got, _ = call(outside); got != outside {
+				t.Fatal("empty team selection must not cover any teams")
+			}
+			p.config.Teams = []string{"team"}
+			p.config.AllTeams = true
+			got, reason = call(outside)
 			if reason != "" || got.Message != ":eyes:" {
-				t.Fatal("empty team selection must cover all teams")
+				t.Fatal("all-teams option must cover unselected teams")
+			}
+			p.config.Teams = nil
+			got, reason = call(outside)
+			if reason != "" || got.Message != ":eyes:" {
+				t.Fatal("all-teams option must work with an empty team selection")
+			}
+			p.config.IncludeDirectMessages = false
+			for _, channelID := range []string{"dm", "group"} {
+				post := &model.Post{UserId: "user", ChannelId: channelID, Message: ":fohserietserdig:"}
+				if got, _ = call(post); got != post {
+					t.Fatalf("all-teams option must not include %s", channelID)
+				}
 			}
 			p.config.EmojiEnabled = false
 			post := &model.Post{UserId: "user", ChannelId: "inside", Message: ":fohserietserdig:"}
@@ -137,6 +154,23 @@ func TestMessageProtection(t *testing.T) {
 				t.Fatal("disabled protection modified a message")
 			}
 		})
+	}
+}
+
+func TestReactionTeamScope(t *testing.T) {
+	p, api := newTestPlugin()
+	reaction := &model.Reaction{PostId: "outside", UserId: "user", EmojiName: "fohserietserdig"}
+	p.config.Teams = nil
+	p.ReactionHasBeenAdded(nil, reaction)
+	if len(api.removed) != 0 {
+		t.Fatal("empty team selection removed a reaction")
+	}
+	p.config.Teams = []string{"team"}
+	p.config.AllTeams = true
+	p.ReactionHasBeenAdded(nil, reaction)
+	p.ReactionHasBeenAdded(nil, &model.Reaction{PostId: "dm", UserId: "user", EmojiName: "fohserietserdig"})
+	if len(api.removed) != 1 || api.removed[0] != reaction {
+		t.Fatalf("all-teams reaction scope: %v", api.removed)
 	}
 }
 

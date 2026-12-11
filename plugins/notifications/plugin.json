@@ -60,6 +60,12 @@
                         "type": "bool",
                         "default": true,
                         "help_text": "Allow notification-free handling of town-square in each team."
+                    },
+                    {
+                        "key": "NotificationFreeChannels",
+                        "display_name": "Current notification-free channels",
+                        "type": "custom",
+                        "help_text": "View channels where the bot is a channel admin, grouped by team."
                     }
                 ]
             }

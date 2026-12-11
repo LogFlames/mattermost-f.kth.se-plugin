@@ -25,6 +25,8 @@ Supported field types are `string`, `strings`, `number`, `int`, `boolean`, `bool
 Optionally supply `isValidValue(value)` on a `strings` field to impose additional
 constraints on newly created values.
 Select fields are hydrated for display through Mattermost Redux actions and are emitted as IDs. The generated component calls the Admin Console `onChange(settingID, entries)` callback with the configured field names instead of positional names such as `String1` or `String2`.
+Selector cells grow to fit their placeholders, selected labels, and current input,
+up to 400px; multiple selections wrap within the cell. Wide rows scroll horizontally.
 
 Options:
 

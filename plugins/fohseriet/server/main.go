@@ -26,6 +26,7 @@ type configuration struct {
 	Teams                 []string
 	EmojiRules            []emojiRule
 	EmojiEnabled          bool
+	AllTeams              bool
 	IncludeDirectMessages bool
 	StatusEnabled         bool
 }
@@ -192,7 +193,7 @@ func (p *Plugin) channelInScope(channelID string, config configuration, botID st
 	if channel.Type == model.ChannelTypeDirect || channel.Type == model.ChannelTypeGroup {
 		return config.IncludeDirectMessages, nil
 	}
-	return channel.TeamId != "" && (len(config.Teams) == 0 || slices.Contains(config.Teams, channel.TeamId)), nil
+	return channel.TeamId != "" && (config.AllTeams || slices.Contains(config.Teams, channel.TeamId)), nil
 }
 
 func (p *Plugin) audit(config configuration, botID, message, userID, channelID, postID string) {

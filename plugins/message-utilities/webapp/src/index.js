@@ -14,7 +14,7 @@ const ReactionChannels = createValidatedMatrixSetting({
     title: 'Reaction channel rules',
     fields: [
         {name: 'post_id', type: 'string', placeholder: 'Post ID'},
-        {name: 'emojis', type: 'strings', placeholder: 'Emoji names (e.g. :wave:)', isValidValue: isEmojiName},
+        {name: 'emojis', type: 'strings', placeholder: ':emoji:', isValidValue: isEmojiName},
         {name: 'channel_ids', type: 'channels', placeholder: 'Destination channels'},
     ],
     validate: (entries) => {

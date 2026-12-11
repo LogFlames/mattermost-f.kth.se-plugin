@@ -37,7 +37,8 @@
                 "settings": [
                     {"key": "EmojiEnabled", "display_name": "Protect selected emoji", "type": "bool", "default": false, "help_text": "Replace unauthorized uses in messages and remove unauthorized reactions."},
                     {"key": "EmojiRules", "display_name": "Emoji rules", "type": "custom", "default": [{"emojis": [":fohserietserdig:"], "replacement": ":eyes:"}], "help_text": "For each rule, select protected emoji names and enter their replacement in :name: format. Reactions are removed rather than replaced."},
-                    {"key": "Teams", "display_name": "Teams", "type": "custom", "help_text": "Teams where the emoji is protected. Leave empty for all teams."},
+                    {"key": "AllTeams", "display_name": "Protect emoji in all teams", "type": "bool", "default": false, "help_text": "Apply emoji rules to every team instead of only the selected teams."},
+                    {"key": "Teams", "display_name": "Teams", "type": "custom", "help_text": "Teams where emoji are protected when the all-teams option is off. An empty selection protects no teams."},
                     {"key": "IncludeDirectMessages", "display_name": "Include direct and group messages", "type": "bool", "default": false, "help_text": "Also protect the emoji in direct and group messages, regardless of selected teams."}
                 ]
             },

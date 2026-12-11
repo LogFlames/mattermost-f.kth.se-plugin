@@ -4,6 +4,8 @@ import PropTypes from 'prop-types';
 import debounce from 'lodash/debounce';
 import AsyncSelect from 'react-select/async';
 
+import {wrappedSelectStyles} from '../select_styles';
+
 // TeamsInput searches and selects teams displayed by display_name.
 // Teams prop can handle the team object or strings directly if the team object is not available.
 // Returns the selected team ids in the `OnChange` value parameter.
@@ -12,6 +14,8 @@ export default class TeamsInput extends React.PureComponent {
         placeholder: PropTypes.string,
         teams: PropTypes.array,
         onChange: PropTypes.func,
+        onInputChange: PropTypes.func,
+        wrapContent: PropTypes.bool,
         isMulti: PropTypes.bool,
         actions: PropTypes.shape({
             searchTeams: PropTypes.func.isRequired,
@@ -65,6 +69,7 @@ export default class TeamsInput extends React.PureComponent {
                 defaultOptions={false}
                 loadOptions={this.searchTeams}
                 onChange={this.onChange}
+                onInputChange={this.props.onInputChange}
                 getOptionValue={this.getOptionValue}
                 formatOptionLabel={this.formatOptionLabel}
                 defaultMenuIsOpen={false}
@@ -74,7 +79,7 @@ export default class TeamsInput extends React.PureComponent {
                 value={this.props.teams}
                 components={{DropdownIndicator: () => null, IndicatorSeparator: () => null}}
                 menuPortalTarget={document.body}
-                styles={customStyles}
+                styles={this.props.wrapContent ? wrappedStyles : customStyles}
             />
         );
     }
@@ -90,3 +95,5 @@ const customStyles = {
         zIndex: 9999,
     }),
 };
+
+const wrappedStyles = {...customStyles, ...wrappedSelectStyles};

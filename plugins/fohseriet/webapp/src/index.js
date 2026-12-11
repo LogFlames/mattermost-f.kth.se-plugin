@@ -6,7 +6,7 @@ import {createValidatedMatrixSetting} from '../../../../webapp/src/shared/compon
 const EmojiRules = createValidatedMatrixSetting({
     title: 'Emoji rules',
     fields: [
-        {name: 'emojis', type: 'strings', placeholder: 'Protected emoji names (e.g. :fohserietserdig:)', isValidValue: isEmojiName},
+        {name: 'emojis', type: 'strings', placeholder: ':emoji:', isValidValue: isEmojiName},
         {name: 'replacement', type: 'string', placeholder: 'Replacement (e.g. :eyes:)'},
     ],
     validate: (entries) => {

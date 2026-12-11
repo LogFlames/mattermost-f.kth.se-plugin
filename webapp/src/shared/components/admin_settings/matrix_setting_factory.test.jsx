@@ -2,12 +2,21 @@ import React from 'react';
 import ReactDOM from 'react-dom';
 import {act} from 'react-dom/test-utils';
 import CreatableSelect from 'react-select/creatable';
+import AsyncSelect from 'react-select/async';
 
 import createMatrixSetting from './matrix_setting_factory';
 
 jest.mock('react-redux', () => ({
     connect: () => (Component) => {
-        const actions = {};
+        const actions = {
+            getChannel: async (id) => ({data: {id, team_id: 'team', display_name: 'Long destination channel'}}),
+            getTeams: async () => ({data: [{id: 'team', display_name: 'Example team'}]}),
+            getTeam: async (id) => ({data: {id, display_name: 'Long team name'}}),
+            getProfilesByIds: async (ids) => ({data: ids.map((id) => ({id, username: 'long_username'}))}),
+            searchChannels: jest.fn(),
+            searchTeams: jest.fn(),
+            searchProfiles: jest.fn(),
+        };
         return (props) => (
             <Component
                 {...props}
@@ -18,6 +27,7 @@ jest.mock('react-redux', () => ({
 }));
 
 jest.mock('react-select/creatable', () => jest.fn(() => null));
+jest.mock('react-select/async', () => jest.fn(() => null));
 
 const containers = [];
 
@@ -93,6 +103,7 @@ test('multi-string fields reject whitespace and emit selected strings', async ()
             container,
         );
     });
+
     const props = CreatableSelect.mock.calls[CreatableSelect.mock.calls.length - 1][0];
     expect(props.value).toEqual([{value: 'wave', label: 'wave'}]);
     expect(props.isValidNewOption('heart')).toBe(true);
@@ -103,4 +114,43 @@ test('multi-string fields reject whitespace and emit selected strings', async ()
         props.onChange([{value: 'wave'}, {value: 'heart'}]);
     });
     expect(onChange).toHaveBeenLastCalledWith('setting', [{emojis: ['wave', 'heart']}]);
+});
+
+test('selector cells size for placeholders, hydrated labels and typed text', async () => {
+    const selectorFields = [
+        {name: 'emojis', type: 'strings', placeholder: 'Choose emoji names'},
+        {name: 'channels', type: 'channels', placeholder: 'Choose channels', className: 'custom-width'},
+        {name: 'team', type: 'team', placeholder: 'Choose team'},
+        {name: 'users', type: 'users', placeholder: 'Choose users'},
+    ];
+    const container = await render({fields: selectorFields}, [{
+        emojis: [':long_emoji_name:'], channels: ['channel'], team: 'team', users: ['user'],
+    }]);
+    const measures = () => [...container.querySelectorAll('span[aria-hidden="true"]')].map((span) => span.textContent);
+    expect(measures()).toEqual(expect.arrayContaining([
+        'Choose emoji names', ':long_emoji_name:', 'Choose channels', 'Example team/Long destination channel',
+        'Choose team', 'Long team name', 'Choose users', '@long_username',
+    ]));
+    const emojiGrid = [...container.querySelectorAll('span')].find((span) => span.textContent === 'Choose emoji names').parentElement;
+    expect(emojiGrid.style.minWidth).toBe('220px');
+    expect(emojiGrid.parentElement.style.flexShrink).toBe('0');
+    expect(emojiGrid.parentElement.style.maxWidth).toBe('400px');
+    expect(container.querySelector('.custom-width').style.width).toBe('');
+    const stringSelector = CreatableSelect.mock.calls[CreatableSelect.mock.calls.length - 1][0];
+    expect(stringSelector.styles.placeholder({})).toMatchObject({position: 'static', transform: 'none', overflowWrap: 'anywhere'});
+    expect(stringSelector.styles.multiValueLabel({})).toMatchObject({whiteSpace: 'normal', overflowWrap: 'anywhere'});
+    for (const placeholder of ['Choose channels', 'Choose team', 'Choose users']) {
+        const selector = AsyncSelect.mock.calls.map(([props]) => props).find((props) => props.placeholder === placeholder);
+        expect(selector.styles.placeholder({})).toMatchObject({position: 'static', transform: 'none', overflowWrap: 'anywhere'});
+        expect(selector.styles.singleValue({})).toMatchObject({position: 'static', transform: 'none', overflowWrap: 'anywhere'});
+    }
+    await act(async () => {
+        stringSelector.onInputChange(':currently_typing_a_long_emoji:');
+    });
+    expect(measures()).toContain(':currently_typing_a_long_emoji:');
+    const channelSelector = AsyncSelect.mock.calls.map(([props]) => props).find((props) => props.placeholder === 'Choose channels');
+    await act(async () => {
+        channelSelector.onInputChange('a long channel search');
+    });
+    expect(measures()).toContain('a long channel search');
 });

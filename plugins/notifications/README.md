@@ -49,6 +49,13 @@ Mattermost's user-wide settings can still affect delivery.
 The town-square option defaults to on. When off, notification-free handling
 skips town-square in every team.
 
+The System Console shows the bot's current eligible channels by team and
+channel category. Refresh to pick up role or membership changes. This list
+uses the saved town-square setting; it remains visible when handling is
+disabled, with a notice that the channels are not currently being managed.
+The list is read-only: change the bot's membership or channel-admin role to
+change which channels are eligible.
+
 The first enablement establishes a baseline without changing existing
 members. The feature uses an authenticated bot WebSocket and persists events
 and membership snapshots to reconcile net changes after interruptions and

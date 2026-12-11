@@ -6,6 +6,7 @@ import {generateId} from 'mattermost-redux/utils/helpers';
 import AsyncSelect from 'react-select/async';
 
 import manifest from '../../../plugin.json';
+import ChannelHierarchy from '../../../../../webapp/src/shared/components/admin_settings/channel_hierarchy';
 
 export default class DefaultChannelsSettings extends React.PureComponent {
     static propTypes = {
@@ -157,54 +158,13 @@ export default class DefaultChannelsSettings extends React.PureComponent {
 
     isDisabled = () => Boolean(this.state.busy || !this.state.enabled || this.props.disabled || this.props.setByEnv);
 
-    renderTeam = (team) => (
-        <details
-            key={team.id}
-            style={styles.team}
-            aria-label={`Team: ${team.name}`}
-        >
-            <summary
-                style={styles.teamHeading}
-                className='fkth-default-channel-team-heading'
-            >
-                {team.name}
-            </summary>
-            {Array.from(team.categories).sort(([a], [b]) => a.localeCompare(b)).map(([category, channels]) => (
-                <div
-                    key={category}
-                    style={styles.category}
-                >
-                    <strong>{category}</strong>
-                    <ul style={styles.list}>{channels.sort((a, b) => a.display_name.localeCompare(b.display_name)).map(this.renderChannel)}</ul>
-                </div>
-            ))}
-        </details>
-    );
-
     render() {
-        const teams = new Map();
-        for (const channel of this.state.channels) {
-            if (channel.name !== 'town-square' && !this.state.ids.includes(channel.id)) {
-                continue;
-            }
-            if (!teams.has(channel.team_id)) {
-                teams.set(channel.team_id, {id: channel.team_id, name: channel.team_display_name, categories: new Map()});
-            }
-            const team = teams.get(channel.team_id);
-            const category = channel.default_category_name || 'Channels';
-            if (!team.categories.has(category)) {
-                team.categories.set(category, []);
-            }
-            team.categories.get(category).push(channel);
-        }
+        const channels = this.state.channels.filter((channel) => channel.name === 'town-square' || this.state.ids.includes(channel.id));
         return (
             <div
                 ref={this.container}
                 aria-busy={this.state.busy}
             >
-                <style>
-                    {'.fkth-default-channel-team-heading::marker {content: "";} .fkth-default-channel-team-heading::-webkit-details-marker {display: none;}'}
-                </style>
                 <div style={styles.heading}>
                     <strong>{'Default Channels'}</strong>
                     <button
@@ -252,8 +212,11 @@ export default class DefaultChannelsSettings extends React.PureComponent {
                         {this.state.message}
                     </p>
                 )}
-                {!this.state.busy && !this.state.error && teams.size === 0 && <p>{'No additional default channels configured. Town Square is managed by Mattermost.'}</p>}
-                {Array.from(teams.values()).sort((a, b) => a.name.localeCompare(b.name)).map(this.renderTeam)}
+                {!this.state.busy && !this.state.error && channels.length === 0 && <p>{'No additional default channels configured. Town Square is managed by Mattermost.'}</p>}
+                <ChannelHierarchy
+                    channels={channels}
+                    renderChannel={this.renderChannel}
+                />
                 <label htmlFor='default-channel-search'>{'Add a default channel'}</label>
                 <AsyncSelect
                     inputId='default-channel-search'
@@ -289,12 +252,8 @@ export default class DefaultChannelsSettings extends React.PureComponent {
 
 const styles = {
     heading: {display: 'flex', alignItems: 'center', justifyContent: 'space-between'},
-    team: {border: '1px solid #ddd', borderRadius: 4, margin: '16px 0', overflowWrap: 'anywhere'},
-    teamHeading: {display: 'block', margin: 0, padding: '12px 16px 12px 28px', background: 'rgba(0, 0, 0, .03)', fontWeight: 600, cursor: 'pointer'},
     notice: {margin: '20px 0', padding: '14px 16px', border: '1px solid rgba(22, 109, 224, .3)', borderRadius: 4, background: 'rgba(22, 109, 224, .06)'},
     error: {borderColor: 'rgba(194, 48, 48, .4)', background: 'rgba(194, 48, 48, .06)'},
-    category: {margin: '16px 16px 12px', paddingLeft: 12, borderLeft: '2px solid #ddd'},
-    list: {listStyle: 'none', padding: 0, margin: '4px 0 0'},
     channel: {display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '4px 0'},
     name: {minWidth: 0},
     meta: {opacity: 0.7},

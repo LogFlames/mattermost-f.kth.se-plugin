@@ -239,60 +239,89 @@ MatrixEntry.propTypes = {
 };
 
 const FieldInput = ({field, value, onChange}) => {
+    const [inputValue, setInputValue] = React.useState('');
     const commonProps = {
         className: 'form-control',
         id: field.name,
         placeholder: field.placeholder || field.label || field.name,
     };
 
-    if (field.type === 'strings') {
-        return (
-            <div className={field.className || 'col-xs-12 col-sm-3'}>
+    if (field.type === 'strings' || SELECT_TYPES.has(field.type)) {
+        let input;
+        if (field.type === 'strings') {
+            input = (
                 <StringsInput
                     value={asArray(value)}
                     onChange={onChange}
+                    onInputChange={setInputValue}
+                    wrapContent={true}
                     isValidValue={field.isValidValue}
                     placeholder={commonProps.placeholder}
                 />
-            </div>
-        );
-    }
-
-    if (field.type === 'channels' || field.type === 'channel') {
-        return (
-            <div className={field.className || 'col-xs-12 col-sm-3'}>
+            );
+        } else if (field.type === 'channels' || field.type === 'channel') {
+            input = (
                 <ChannelsInput
                     {...commonProps}
                     channels={asArray(value)}
                     isMulti={field.isMulti}
                     onChange={onChange}
+                    onInputChange={setInputValue}
+                    wrapContent={true}
                 />
-            </div>
-        );
-    }
-
-    if (field.type === 'teams' || field.type === 'team') {
-        return (
-            <div className={field.className || 'col-xs-12 col-sm-3'}>
+            );
+        } else if (field.type === 'teams' || field.type === 'team') {
+            input = (
                 <TeamsInput
                     {...commonProps}
                     teams={asArray(value)}
                     isMulti={field.isMulti}
                     onChange={onChange}
+                    onInputChange={setInputValue}
+                    wrapContent={true}
                 />
-            </div>
-        );
-    }
-
-    if (field.type === 'users' || field.type === 'user') {
-        return (
-            <div className={field.className || 'col-xs-12 col-sm-3'}>
+            );
+        } else {
+            input = (
                 <UsersInput
                     {...commonProps}
                     users={asArray(value)}
                     isMulti={field.isMulti}
                     onChange={onChange}
+                    onInputChange={setInputValue}
+                    wrapContent={true}
                 />
+            );
+        }
+        const labels = asArray(value).map((item) => {
+            if (!item || typeof item !== 'object') {
+                return item || '';
+            }
+            if (field.type === 'channels' || field.type === 'channel') {
+                return `${item.team_display_name || ''}/${item.display_name || ''}`;
+            }
+            if (field.type === 'users' || field.type === 'user') {
+                return `@${item.username || ''}`;
+            }
+            return item.display_name || '';
+        });
+        return (
+            <div
+                className={field.className || 'col-xs-12 col-sm-3'}
+                style={{flexShrink: 0, minWidth: 0, maxWidth: '400px', ...(!field.className && {width: 'max-content'})}}
+            >
+                <div style={styles.selectorGrid}>
+                    {[commonProps.placeholder, inputValue, ...labels].map((label, index) => (
+                        <span
+                            key={index}
+                            aria-hidden='true'
+                            style={styles.selectorMeasure}
+                        >
+                            {label}
+                        </span>
+                    ))}
+                    <div style={{gridArea: '1 / 1'}}>{input}</div>
+                </div>
             </div>
         );
     }
@@ -485,6 +514,20 @@ const styles = {
         margin: '8px 0',
         opacity: '0.6',
         padding: '12px',
+    },
+    selectorGrid: {
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr)',
+        minWidth: '220px',
+    },
+    selectorMeasure: {
+        gridArea: '1 / 1',
+        visibility: 'hidden',
+        height: 0,
+        overflow: 'hidden',
+        whiteSpace: 'pre',
+        width: 'max-content',
+        paddingRight: '72px',
     },
 };
 
