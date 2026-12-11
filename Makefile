@@ -1,4 +1,4 @@
-PLUGINS := statistics google-groups identity team-channels translator message-utilities moderation notifications admin-dashboard
+PLUGINS := statistics google-groups identity team-channels translator message-utilities moderation notifications fohseriet admin-dashboard
 
 .PHONY: all dist test test-ci check-style
 

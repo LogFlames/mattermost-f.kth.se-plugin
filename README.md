@@ -6,6 +6,8 @@ Independent customizations for Mattermost 11.11 or later:
 - [Translator](plugins/translator/README.md)
 - [Message utilities](plugins/message-utilities/README.md)
 - [Moderation](plugins/moderation/README.md)
+- [Notifications](plugins/notifications/README.md)
+- [Föhseriet](plugins/fohseriet/README.md)
 - [Google Groups](plugins/google-groups/README.md)
 - [Identity and onboarding](plugins/identity/README.md)
 - [Teams and channels](plugins/team-channels/README.md)
@@ -26,8 +28,7 @@ Fresh installations only: configuration, state, bots, and URLs are not
 migrated. Do not run these plugins alongside the older monolith, which has
 overlapping commands, hooks, and scheduled jobs.
 
-The old notification-free and website-publisher settings were not implemented
-and are not included in these plugins.
+The old website-publisher settings are not included in these plugins.
 
 Run `npm ci --prefix webapp` once, then `make dist` to build every bundle or
 `make -C plugins/<name> dist` for one plugin. Upload each tarball from that
@@ -41,10 +42,10 @@ Mattermost URL directly: redirects from HTTP can break API requests. Run
 The script temporarily raises the server's maximum upload size and restores it
 afterward.
 
-Each plugin's frontend lives in `plugins/<name>/webapp/src` alongside its
-server. The root `webapp/` workspace provides a single dependency lockfile,
-build and test tooling, and shared admin controls and factories; each plugin
-still builds its own independent webapp bundle. `plugins/package.json` defines
+Each plugin's frontend lives in `plugins/<name>/webapp/src`. The root `webapp/`
+workspace provides a single dependency lockfile, build and test tooling, and
+shared admin controls and factories; each frontend plugin builds its own
+independent webapp bundle. `plugins/package.json` defines
 the frontend package boundary used by the shared lint tooling; dependencies
 are installed only in `webapp/`.
 

@@ -1,0 +1,53 @@
+{
+    "id": "se.fysiksektionen.mattermost.fohseriet",
+    "name": "Fysiksektionen Föhseriet",
+    "description": "Föhsare emoji protection and online status",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {
+        "bundle_path": "webapp/dist/main.js"
+    },
+    "settings_schema": {
+        "header": "Föhseriet settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {
+                "key": "general",
+                "title": "General",
+                "settings": [
+                    {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
+                    {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for emoji enforcement reports."},
+                    {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Report emoji replacements and removed reactions. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "Emoji replacements", "value": "all"}], "default": "none"},
+                    {"key": "Fohsare", "display_name": "Föhsare", "type": "custom", "help_text": "Users allowed to use the protected emoji and whose status can be kept online."}
+                ]
+            },
+            {
+                "key": "emoji",
+                "title": "Protected emoji",
+                "settings": [
+                    {"key": "EmojiEnabled", "display_name": "Protect selected emoji", "type": "bool", "default": false, "help_text": "Replace unauthorized uses in messages and remove unauthorized reactions."},
+                    {"key": "EmojiRules", "display_name": "Emoji rules", "type": "custom", "default": [{"emojis": [":fohserietserdig:"], "replacement": ":eyes:"}], "help_text": "For each rule, select protected emoji names and enter their replacement in :name: format. Reactions are removed rather than replaced."},
+                    {"key": "Teams", "display_name": "Teams", "type": "custom", "help_text": "Teams where the emoji is protected. Leave empty for all teams."},
+                    {"key": "IncludeDirectMessages", "display_name": "Include direct and group messages", "type": "bool", "default": false, "help_text": "Also protect the emoji in direct and group messages, regardless of selected teams."}
+                ]
+            },
+            {
+                "key": "status",
+                "title": "Online status",
+                "settings": [
+                    {"key": "StatusEnabled", "display_name": "Keep Föhsare online", "type": "bool", "default": false, "help_text": "Set selected users online every 30 seconds, overriding away, do not disturb, and offline statuses."}
+                ]
+            }
+        ]
+    }
+}
