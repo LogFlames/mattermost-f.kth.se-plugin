@@ -24,7 +24,7 @@
             {"key": "general", "title": "General", "settings": [
             {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for moderation audits."},
-            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record moderator reminders in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All supported events", "value": "all"}], "default": "none"}
+            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record moderator reminders and reaction channel joins in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All supported events", "value": "all"}], "default": "none"}
             ]},
             {
                 "key": "text-emojis",
@@ -99,6 +99,26 @@
                         "type": "bool",
                         "default": false,
                         "help_text": "When enabled, typing @reactions in a thread reply will be expanded to mention all users who reacted to the root post."
+                    }
+                ]
+            },
+            {
+                "key": "reaction-channels",
+                "title": "Reaction channel joins",
+                "subtitle": "Add users to channels when they react to a configured post.",
+                "settings": [
+                    {
+                        "key": "ReactionChannelsEnabled",
+                        "display_name": "Enable reaction channel joins",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "Reacting grants the user access to the configured channels, including private channels."
+                    },
+                    {
+                        "key": "ReactionChannels",
+                        "display_name": "Reaction channel rules",
+                        "type": "custom",
+                        "help_text": "Enter a post ID, select emoji names in :name: format and destination channels for each rule. Repeat a post ID to map different reactions to different channels."
                     }
                 ]
             }

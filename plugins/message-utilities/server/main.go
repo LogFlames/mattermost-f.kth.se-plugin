@@ -22,6 +22,8 @@ type configuration struct {
 	ModeratorBot_OnOffBool  bool
 	ModeratorBot_Channels   []string
 	Reactions_OnOffBool     bool
+	ReactionChannelsEnabled bool
+	ReactionChannels        []reactionChannelRule
 }
 
 type Plugin struct {
@@ -54,6 +56,9 @@ func (p *Plugin) OnConfigurationChange() error {
 		return fmt.Errorf("load message utilities configuration: %w", err)
 	}
 	config.ModeratorBot_Channels = slices.Clone(config.ModeratorBot_Channels)
+	if err := prepareReactionChannelRules(config); err != nil {
+		return err
+	}
 	if config.JoinLeaveFree_OnOffBool {
 		if err := p.setupJoinLeaveFreeChannelIDs(config); err != nil {
 			return err
@@ -136,6 +141,12 @@ func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, oldPost *model.Po
 func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 	if config := p.getConfiguration(); config.ModeratorBot_OnOffBool {
 		p.moderatePostedMessage(post, config)
+	}
+}
+
+func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reaction) {
+	if config := p.getConfiguration(); config.ReactionChannelsEnabled && reaction != nil {
+		p.addReactorToChannels(reaction, config)
 	}
 }
 

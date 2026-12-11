@@ -11,6 +11,7 @@ const MessageSettings = createMatrixSetting({
     title: 'Messages',
     fields: [
         {name: 'messageString', type: 'string', placeholder: 'Message'},
+        {name: 'emojiNames', type: 'strings', placeholder: 'Emoji names'},
         {name: 'enabled', type: 'boolean', label: 'Enabled'},
         {name: 'team', type: 'teams', isMulti: false},
         {name: 'channels', type: 'channels', isMulti: true},
@@ -19,7 +20,10 @@ const MessageSettings = createMatrixSetting({
 });
 ```
 
-Supported field types are `string`, `number`, `int`, `boolean`, `bool`, `channels`, `teams`, and `users`.
+Supported field types are `string`, `strings`, `number`, `int`, `boolean`, `bool`, `channels`, `teams`, and `users`.
+`strings` is a multi-value selector for arbitrary strings without whitespace.
+Optionally supply `isValidValue(value)` on a `strings` field to impose additional
+constraints on newly created values.
 Select fields are hydrated for display through Mattermost Redux actions and are emitted as IDs. The generated component calls the Admin Console `onChange(settingID, entries)` callback with the configured field names instead of positional names such as `String1` or `String2`.
 
 Options:

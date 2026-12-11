@@ -12,11 +12,12 @@ import {getChannel} from 'mattermost-redux/actions/channels';
 import ChannelsInput from './inputs/channels_input';
 import TeamsInput from './inputs/teams_input';
 import UsersInput from './inputs/users_input';
+import StringsInput from './inputs/strings_input';
 
 const MULTISELECT_TYPES = new Set(['channels', 'teams', 'users']);
 const SINGLESELECT_TYPES = new Set(['channel', 'team', 'user']);
 const SELECT_TYPES = new Set([...MULTISELECT_TYPES, ...SINGLESELECT_TYPES]);
-const FIELD_TYPES = new Set(['string', 'number', 'int', 'boolean', 'bool', ...SELECT_TYPES]);
+const FIELD_TYPES = new Set(['string', 'strings', 'number', 'int', 'boolean', 'bool', ...SELECT_TYPES]);
 
 const getId = (value) => {
     if (value && typeof value === 'object') {
@@ -72,7 +73,7 @@ const getDefaultValue = (field) => {
         return false;
     }
 
-    if (field.type === 'channels' || field.type === 'users' || (field.type === 'teams' && field.isMulti)) {
+    if (field.type === 'strings' || field.type === 'channels' || field.type === 'users' || (field.type === 'teams' && field.isMulti)) {
         return [];
     }
 
@@ -244,6 +245,19 @@ const FieldInput = ({field, value, onChange}) => {
         placeholder: field.placeholder || field.label || field.name,
     };
 
+    if (field.type === 'strings') {
+        return (
+            <div className={field.className || 'col-xs-12 col-sm-3'}>
+                <StringsInput
+                    value={asArray(value)}
+                    onChange={onChange}
+                    isValidValue={field.isValidValue}
+                    placeholder={commonProps.placeholder}
+                />
+            </div>
+        );
+    }
+
     if (field.type === 'channels' || field.type === 'channel') {
         return (
             <div className={field.className || 'col-xs-12 col-sm-3'}>
@@ -389,24 +403,22 @@ export default function createMatrixSetting({fields, title, sort = false, maxHei
                     <div style={{overflow: 'auto', maxHeight, paddingBottom: '16px'}}>
                         <div style={{minWidth: 'max-content'}}>
                             {this.state.entries.map(this.renderEntry)}
-                            {this.state.showAddEntry ?
-                                <div>
-                                    <Entry
-                                        id={this.state.entries.length}
-                                        value={this.state.draft}
-                                        hideDelete={true}
-                                        onChange={(entry) => this.setState({draft: entry})}
-                                    />
-                                    <button
-                                        className='btn btn-primary'
-                                        onClick={this.addDraft}
-                                    >{'Add Entry'}</button>
-                                    <button
-                                        className='btn btn-link'
-                                        onClick={this.cancelAdding}
-                                    >{'Cancel'}</button>
-                                </div> :
-                                <a onClick={this.startAdding}><strong>{'+ Add Entry'}</strong></a>}
+                            {this.state.showAddEntry ? <div>
+                                <Entry
+                                    id={this.state.entries.length}
+                                    value={this.state.draft}
+                                    hideDelete={true}
+                                    onChange={(entry) => this.setState({draft: entry})}
+                                />
+                                <button
+                                    className='btn btn-primary'
+                                    onClick={this.addDraft}
+                                >{'Add Entry'}</button>
+                                <button
+                                    className='btn btn-link'
+                                    onClick={this.cancelAdding}
+                                >{'Cancel'}</button>
+                            </div> : <a onClick={this.startAdding}><strong>{'+ Add Entry'}</strong></a>}
                         </div>
                     </div>
                 </div>

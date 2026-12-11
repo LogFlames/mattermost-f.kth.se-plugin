@@ -4,10 +4,21 @@ package emoji
 import (
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
+
+// ParseName parses an emoji name written as :name:.
+func ParseName(value string) (string, error) {
+	if len(value) < 3 || value[0] != ':' || value[len(value)-1] != ':' ||
+		strings.ContainsFunc(value[1:len(value)-1], unicode.IsSpace) || strings.Contains(value[1:len(value)-1], ":") {
+		return "", fmt.Errorf("emoji names must use :name: format without whitespace")
+	}
+	return value[1 : len(value)-1], nil
+}
 
 // Require checks that a custom emoji has been created.
 func Require(api plugin.API, name string) error {

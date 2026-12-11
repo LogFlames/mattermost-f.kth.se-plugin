@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
 import {act} from 'react-dom/test-utils';
+import CreatableSelect from 'react-select/creatable';
 
 import createMatrixSetting from './matrix_setting_factory';
 
@@ -15,6 +16,8 @@ jest.mock('react-redux', () => ({
         );
     },
 }));
+
+jest.mock('react-select/creatable', () => jest.fn(() => null));
 
 const containers = [];
 
@@ -71,4 +74,33 @@ test('scrolls vertically past the default or overridden maximum height', async (
     const scroller = (container) => container.querySelector('div[style*="overflow"]');
     expect(scroller(await render({}, entries)).style.maxHeight).toBe('70vh');
     expect(scroller(await render({maxHeight: '300px'}, entries)).style.maxHeight).toBe('300px');
+});
+
+test('multi-string fields reject whitespace and emit selected strings', async () => {
+    const Setting = createMatrixSetting({fields: [{name: 'emojis', type: 'strings'}]});
+    const onChange = jest.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    containers.push(container);
+    await act(async () => {
+        ReactDOM.render(
+            <Setting
+                id='setting'
+                value={[{emojis: ['wave']}]}
+                onChange={onChange}
+                setSaveNeeded={jest.fn()}
+            />,
+            container,
+        );
+    });
+    const props = CreatableSelect.mock.calls[CreatableSelect.mock.calls.length - 1][0];
+    expect(props.value).toEqual([{value: 'wave', label: 'wave'}]);
+    expect(props.isValidNewOption('heart')).toBe(true);
+    expect(props.isValidNewOption('two words')).toBe(false);
+    expect(props.isValidNewOption('with\ttab')).toBe(false);
+    expect(props.isValidNewOption('wave')).toBe(false);
+    await act(async () => {
+        props.onChange([{value: 'wave'}, {value: 'heart'}]);
+    });
+    expect(onChange).toHaveBeenLastCalledWith('setting', [{emojis: ['wave', 'heart']}]);
 });

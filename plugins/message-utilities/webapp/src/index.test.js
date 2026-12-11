@@ -1,4 +1,44 @@
+import React from 'react';
+import ReactDOM from 'react-dom';
+import {act, Simulate} from 'react-dom/test-utils';
+import mockPropTypes from 'prop-types';
+import CreatableSelect from 'react-select/creatable';
+
 import manifest from '../../plugin.json';
+
+jest.mock('react-redux', () => ({
+    connect: () => (Component) => (props) => (
+        <Component
+            {...props}
+            actions={{
+                getChannel: async (id) => ({data: {id, team_id: 'team'}}),
+                getTeams: async () => ({data: []}),
+            }}
+        />
+    ),
+}));
+
+jest.mock('../../../../webapp/src/shared/components/admin_settings/inputs/channels_input', () => {
+    const MockChannels = ({onChange}) => (
+        <button onClick={() => onChange([{id: 'channel-one'}, {id: 'channel-two'}])}>
+            {'Select channels'}
+        </button>
+    );
+    MockChannels.propTypes = {onChange: mockPropTypes.func.isRequired};
+    return MockChannels;
+});
+
+jest.mock('react-select/creatable', () => {
+    const MockStrings = jest.fn(({onChange}) => (
+        <button onClick={() => onChange([{value: ':wave:'}, {value: ':heart:'}])}>
+            {'Select emoji names'}
+        </button>
+    ));
+    MockStrings.propTypes = {onChange: mockPropTypes.func.isRequired};
+    return MockStrings;
+});
+
+const isAddButton = (button) => button.textContent === 'Add Entry';
 
 test('registers message utility settings under their plugin', async () => {
     const registerPlugin = jest.fn();
@@ -13,7 +53,56 @@ test('registers message utility settings under their plugin', async () => {
             'AuditChannelID',
             'ModeratorBot_Channels',
             'JoinLeaveFree_BotUserId',
+            'ReactionChannels',
         ]);
+
+        const Setting = registry.registerAdminConsoleCustomSetting.mock.calls.find(([key]) => key === 'ReactionChannels')[1];
+        const onChange = jest.fn();
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        try {
+            await act(async () => {
+                ReactDOM.render(
+                    <Setting
+                        id='ReactionChannels'
+                        value={[]}
+                        onChange={onChange}
+                        setSaveNeeded={jest.fn()}
+                    />,
+                    container,
+                );
+            });
+            await act(async () => {
+                Simulate.click(container.querySelector('a'));
+            });
+            const selector = CreatableSelect.mock.calls[CreatableSelect.mock.calls.length - 1][0];
+            expect(selector.isValidNewOption(':wave:')).toBe(true);
+            for (const invalid of ['wave', ':wave', 'wave:', '::', ':two words:', ':two:parts:']) {
+                expect(selector.isValidNewOption(invalid)).toBe(false);
+            }
+            const input = container.querySelector('input');
+            await act(async () => {
+                Simulate.change(input, {target: {value: 'post-id'}});
+            });
+            await act(async () => {
+                Simulate.click(container.querySelectorAll('button')[0]);
+            });
+            await act(async () => {
+                Simulate.click(container.querySelectorAll('button')[1]);
+            });
+            await act(async () => {
+                const add = [...container.querySelectorAll('button')].find(isAddButton);
+                Simulate.click(add);
+            });
+            expect(onChange).toHaveBeenLastCalledWith('ReactionChannels', [{
+                post_id: 'post-id',
+                emojis: [':wave:', ':heart:'],
+                channel_ids: ['channel-one', 'channel-two'],
+            }]);
+        } finally {
+            ReactDOM.unmountComponentAtNode(container);
+            container.remove();
+        }
     } finally {
         delete window.registerPlugin;
     }
