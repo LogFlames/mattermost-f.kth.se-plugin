@@ -5,6 +5,11 @@ notification-free channels feature. It
 requires Mattermost 11.11 or later. Install webapp dependencies, build with `make -C plugins/notifications dist`,
 upload the bundle, and enable the plugin in Mattermost.
 
+The plugin creates `@f.kth.se-notifications-bot` for operational error and
+audit reports. Add it to the configured reporting channels so it can post
+there. The separate `@notification-free-bot` identifies channels and receives
+channel events; it does not post reports.
+
 ## New user notifications
 
 This feature is off by default. When enabled, it sets notification defaults
@@ -29,14 +34,14 @@ The feature is off by default. Enable it in the System Console, then add
 `@notification-free-bot` to each desired channel and make it a channel admin.
 An existing active bot with that username is reused without changing its owner
 or profile; otherwise the plugin creates it. To receive operational reports,
-configure an error channel and ensure that the bot can post there.
+configure an error channel and ensure that `@f.kth.se-notifications-bot` can post there.
 
 Optionally configure an audit channel and set the audit level to **Channel
 transitions**. The plugin records when channels become or stop being
 notification-free, not individual member changes. Each entry describes the
 bot's role transition; member notification updates may still be pending or
-fail. The bot must be able to post to the audit channel; audit delivery failures
-are reported separately.
+fail. The reporting bot must be able to post to the audit channel; audit
+delivery failures are reported separately.
 
 For human members joining an eligible channel, or when the bot becomes a
 channel admin, desktop and push channel notifications are set to `mention`

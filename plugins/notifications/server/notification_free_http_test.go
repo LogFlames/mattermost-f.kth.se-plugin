@@ -22,7 +22,7 @@ func (*notificationFreeHTTPTestAPI) GetTeamsForUser(string) ([]*model.Team, *mod
 
 func TestNotificationFreeHTTPRoute(t *testing.T) {
 	api := &notificationFreeHTTPTestAPI{}
-	p := &Plugin{notificationFree: notificationfree.New(api, notificationfree.Config{Enabled: true}, "bot")}
+	p := &Plugin{notificationFree: notificationfree.New(api, notificationfree.Config{Enabled: true}, "bot", "reporter")}
 	request := httptest.NewRequest(http.MethodGet, "/notification-free-channels", nil)
 	request.Header.Set("Mattermost-User-Id", "admin")
 	response := httptest.NewRecorder()

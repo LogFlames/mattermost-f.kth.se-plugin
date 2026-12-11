@@ -19,6 +19,8 @@ type configuration struct {
 	ConvertToTextEmojies    bool
 	JoinLeaveFree_OnOffBool bool
 	JoinLeaveFree_BotUserId string
+	JoinLeaveFree_Cleanup   bool
+	JoinLeaveFree_Admin     bool
 	ModeratorBot_OnOffBool  bool
 	ModeratorBot_Channels   []string
 	Reactions_OnOffBool     bool
@@ -152,7 +154,9 @@ func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reactio
 
 func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
 	if config := p.getConfiguration(); member != nil && config.JoinLeaveFree_OnOffBool {
-		p.handleJoinLeaveFreeUserJoinedChannel(member)
+		if p.handleJoinLeaveFreeUserJoinedChannel(member) && (config.JoinLeaveFree_Cleanup || config.JoinLeaveFree_Admin) {
+			go p.handleJoinLeaveFreeJoinActions(member.ChannelId, member.UserId)
+		}
 	}
 }
 

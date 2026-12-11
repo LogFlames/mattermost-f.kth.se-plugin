@@ -12,6 +12,18 @@ represented by the `reactions` bot. The plugin reuses an existing active bot
 with that username, including one owned by a user or another plugin; otherwise
 it creates its own.
 
+The external bot process is not required for membership selection; retain its
+account and channel memberships if stopping it. On Mattermost 11, rejecting a
+join/leave post can cause a membership operation to report an error after the
+membership changed, and asynchronous membership hooks can leave the filter
+briefly out of date. Optional settings, disabled by default, delete historical
+join, leave, add and remove posts or promote the selected bot to channel admin
+when it joins a channel. These actions run only on new joins while filtering is
+enabled, not for existing memberships when settings are enabled or on startup.
+Promotion uses Mattermost's channel-member role API and may fail for custom
+channel or team schemes; failures are reported. Cleanup can be partial if an
+operation fails or the feature is disabled while it runs.
+
 Reaction channel joins are disabled by default. Enable them and add a rule for
 each post ID, selecting one or more emoji names in `:name:` format and
 destination channels. Repeat the post ID to map different

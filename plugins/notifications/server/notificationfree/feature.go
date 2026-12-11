@@ -19,19 +19,20 @@ type Config struct {
 }
 
 type Feature struct {
-	api        plugin.API
-	configLock sync.RWMutex
-	config     Config
-	botID      string
-	reporter   reporting.Reporter
-	worker     *worker.Group
-	wake       chan struct{}
-	eventLock  sync.Mutex
-	lastEvent  int64
+	api            plugin.API
+	configLock     sync.RWMutex
+	config         Config
+	botID          string
+	reportingBotID string
+	reporter       reporting.Reporter
+	worker         *worker.Group
+	wake           chan struct{}
+	eventLock      sync.Mutex
+	lastEvent      int64
 }
 
-func New(api plugin.API, config Config, botID string) *Feature {
-	return &Feature{api: api, config: config, botID: botID}
+func New(api plugin.API, config Config, selectorBotID, reportingBotID string) *Feature {
+	return &Feature{api: api, config: config, botID: selectorBotID, reportingBotID: reportingBotID}
 }
 
 func (p *Feature) Configure(config Config) {
@@ -74,7 +75,7 @@ func (p *Feature) signal() {
 }
 
 func (p *Feature) reportError(message string, fields ...any) {
-	p.reporter.Error(p.api, p.botID, p.getConfiguration().ErrorChannelID, message, fields...)
+	p.reporter.Error(p.api, p.reportingBotID, p.getConfiguration().ErrorChannelID, message, fields...)
 }
 
 func (p *Feature) auditChannelTransition(channel *model.Channel, admin bool) {
@@ -88,7 +89,7 @@ func (p *Feature) auditChannelTransition(channel *model.Channel, admin bool) {
 		action = "is no longer"
 	}
 	message := fmt.Sprintf("Channel `%s` %s notification-free; member notification updates may still be pending.", channel.Id, action)
-	if err := reporting.Audit(p.api, p.botID, config.AuditChannelID, message); err != nil {
+	if err := reporting.Audit(p.api, p.reportingBotID, config.AuditChannelID, message); err != nil {
 		p.reportError("Could not write notification-free audit", "channel_id", channel.Id, "error", err)
 	}
 }

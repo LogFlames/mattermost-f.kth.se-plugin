@@ -25,8 +25,8 @@
                 "key": "general",
                 "title": "General",
                 "settings": [
-                    {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
-                    {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for notification-free channel transitions."},
+                    {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors. Add @f.kth.se-notifications-bot so it can post there."},
+                    {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for notification-free channel transitions. Add @f.kth.se-notifications-bot so it can post there."},
                     {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record when channels become or stop being notification-free. Individual member updates are not audited.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "Channel transitions", "value": "all"}], "default": "none"}
                 ]
             },

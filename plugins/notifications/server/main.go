@@ -55,7 +55,14 @@ func (p *Plugin) OnConfigurationChange() error {
 func (p *Plugin) OnActivate() error {
 	p.lifecycleMu.Lock()
 	defer p.lifecycleMu.Unlock()
-	account, err := bot.EnsureAllowExisting(p.API, model.Bot{
+	account, err := bot.Ensure(p.API, model.Bot{
+		Username: "f.kth.se-notifications-bot", DisplayName: "f.kth.se-plugin",
+		Description: "Reports notifications plugin errors and audit events.",
+	})
+	if err != nil {
+		return err
+	}
+	selector, err := bot.EnsureAllowExisting(p.API, model.Bot{
 		Username: "notification-free-bot", DisplayName: "Notification-free channels",
 		Description: "Controls channel notification preferences.",
 	})
@@ -64,7 +71,7 @@ func (p *Plugin) OnActivate() error {
 	}
 	p.mu.Lock()
 	p.botID = account.UserId
-	p.notificationFree = notificationfree.New(p.API, p.config.notificationFree(), p.botID)
+	p.notificationFree = notificationfree.New(p.API, p.config.notificationFree(), selector.UserId, p.botID)
 	p.mu.Unlock()
 	if err := p.notificationFree.Start(); err != nil {
 		p.mu.Lock()

@@ -124,11 +124,7 @@ func notificationFreeTestPlugin() (*Feature, *notificationFreeTestAPI, *model.Ch
 		},
 		updates: make(map[string]map[string]string),
 	}
-	p := &Feature{
-		botID:  "selector",
-		config: Config{Enabled: true, IncludeTownSquare: true},
-	}
-	p.api = api
+	p := New(api, Config{Enabled: true, IncludeTownSquare: true}, "selector", "reporter")
 	return p, api, &model.Channel{Id: "channel", Name: "general"}
 }
 

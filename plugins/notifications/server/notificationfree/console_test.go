@@ -64,7 +64,7 @@ func consoleRequest(p *Feature, method, user string) *httptest.ResponseRecorder 
 
 func TestConsoleAuthorizationAndReadOnly(t *testing.T) {
 	api := &consoleTestAPI{}
-	p := New(api, Config{}, "bot")
+	p := New(api, Config{}, "bot", "reporter")
 	for _, tc := range []struct {
 		method, user string
 		status       int
@@ -102,7 +102,7 @@ func TestConsoleCurrentChannelsAndSettings(t *testing.T) {
 			"two": {{ChannelId: "private", SchemeAdmin: true}},
 		},
 	}
-	p := New(api, Config{Enabled: true, IncludeTownSquare: true}, "bot")
+	p := New(api, Config{Enabled: true, IncludeTownSquare: true}, "bot", "reporter")
 	check := func(wantIDs string, enabled bool) {
 		t.Helper()
 		res := consoleRequest(p, http.MethodGet, "admin")
@@ -144,7 +144,7 @@ func TestConsoleReadsAllMembershipPagesAndReportsErrors(t *testing.T) {
 		api.members["team"] = append(api.members["team"], &model.ChannelMember{ChannelId: "other"})
 	}
 	api.members["team"] = append(api.members["team"], &model.ChannelMember{ChannelId: "last", SchemeAdmin: true})
-	p := New(api, Config{}, "bot")
+	p := New(api, Config{}, "bot", "reporter")
 	res := consoleRequest(p, http.MethodGet, "admin")
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"id":"last"`) {
 		t.Fatalf("second page omitted: %d %s", res.Code, res.Body)
