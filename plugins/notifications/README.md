@@ -1,0 +1,59 @@
+# Notifications
+
+The notifications plugin contains new-user notification defaults and the
+notification-free channels feature. It
+requires Mattermost 11.11 or later. Install webapp dependencies, build with `make -C plugins/notifications dist`,
+upload the bundle, and enable the plugin in Mattermost.
+
+## New user notifications
+
+This feature is off by default. When enabled, it sets notification defaults
+once for newly created human users (including guests): desktop, desktop threads,
+push and push threads to `all`, push status to `online`, and channel mentions
+and first-name mentions to enabled. Other user notification preferences are
+preserved. Existing users are not changed, and users can subsequently change
+their settings.
+
+The user-created hook runs asynchronously after account creation; a team
+membership is not required. The feature does not join or leave channels or
+modify channel-specific preferences. Channel-specific settings, including
+notification-free channels, can override the user-wide defaults. Failures are
+reported to the server log and configured error channel; they are not retried.
+
+## Notification-free channels
+
+The feature's server implementation lives in
+[`server/notificationfree`](server/notificationfree/).
+
+The feature is off by default. Enable it in the System Console, then add
+`@notification-free-bot` to each desired channel and make it a channel admin.
+An existing active bot with that username is reused without changing its owner
+or profile; otherwise the plugin creates it. To receive operational reports,
+configure an error channel and ensure that the bot can post there.
+
+Optionally configure an audit channel and set the audit level to **Channel
+transitions**. The plugin records when channels become or stop being
+notification-free, not individual member changes. Each entry describes the
+bot's role transition; member notification updates may still be pending or
+fail. The bot must be able to post to the audit channel; audit delivery failures
+are reported separately.
+
+For human members joining an eligible channel, or when the bot becomes a
+channel admin, desktop and push channel notifications are set to `mention`
+and both channel thread notification settings to `all`. When the bot loses
+channel-admin status, all four settings are set to `all` for the other human
+members. These settings overwrite existing channel preferences. Other
+notification properties and user-wide preferences are not changed.
+Mattermost's user-wide settings can still affect delivery.
+
+The town-square option defaults to on. When off, notification-free handling
+skips town-square in every team.
+
+The first enablement establishes a baseline without changing existing
+members. The feature uses an authenticated bot WebSocket and persists events
+and membership snapshots to reconcile net changes after interruptions and
+restarts. Rapid changes superseded before processing, including changes that
+reverse during a disconnect, cannot be recovered. Work is paused while the
+feature is disabled and pending updates are revalidated when it resumes. The
+configured Mattermost SiteURL must be
+reachable by the plugin over HTTPS (HTTP is permitted only on loopback).

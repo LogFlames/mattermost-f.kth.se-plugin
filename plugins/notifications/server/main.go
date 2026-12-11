@@ -1,0 +1,113 @@
+package main
+
+import (
+	"fmt"
+	"sync"
+
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/notifications/server/notificationfree"
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/plugin"
+)
+
+type configuration struct {
+	NotificationFreeEnabled           bool
+	NotificationFreeIncludeTownSquare bool
+	NewUserNotificationsEnabled       bool
+	ErrorChannelID                    string
+	AuditChannelID                    string
+	AuditLevel                        string
+}
+
+func (c configuration) notificationFree() notificationfree.Config {
+	return notificationfree.Config{
+		Enabled: c.NotificationFreeEnabled, IncludeTownSquare: c.NotificationFreeIncludeTownSquare,
+		ErrorChannelID: c.ErrorChannelID, AuditChannelID: c.AuditChannelID, AuditLevel: c.AuditLevel,
+	}
+}
+
+type Plugin struct {
+	plugin.MattermostPlugin
+	lifecycleMu      sync.Mutex
+	mu               sync.RWMutex
+	config           configuration
+	botID            string
+	notificationFree *notificationfree.Feature
+	reporter         reporting.Reporter
+}
+
+func (p *Plugin) OnConfigurationChange() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var config configuration
+	if err := p.API.LoadPluginConfiguration(&config); err != nil {
+		return fmt.Errorf("load notifications configuration: %w", err)
+	}
+	p.config = config
+	if p.notificationFree != nil {
+		p.notificationFree.Configure(config.notificationFree())
+	}
+	return nil
+}
+
+func (p *Plugin) OnActivate() error {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+	account, err := bot.EnsureAllowExisting(p.API, model.Bot{
+		Username: "notification-free-bot", DisplayName: "Notification-free channels",
+		Description: "Controls channel notification preferences.",
+	})
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.botID = account.UserId
+	p.notificationFree = notificationfree.New(p.API, p.config.notificationFree(), p.botID)
+	p.mu.Unlock()
+	if err := p.notificationFree.Start(); err != nil {
+		p.mu.Lock()
+		p.botID = ""
+		p.notificationFree = nil
+		p.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (p *Plugin) OnDeactivate() error {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+	if p.notificationFree != nil {
+		p.notificationFree.Stop()
+	}
+	p.mu.Lock()
+	p.botID = ""
+	p.notificationFree = nil
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
+	p.handleNewUserNotifications(user)
+}
+
+func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, _ *model.ChannelMember, _ *model.User) {
+	p.membershipChanged()
+}
+
+func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, _ *model.ChannelMember, _ *model.User) {
+	p.membershipChanged()
+}
+
+func (p *Plugin) membershipChanged() {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.notificationFree != nil {
+		p.notificationFree.MembershipChanged()
+	}
+}
+
+func main() {
+	plugin.ClientMain(&Plugin{})
+}

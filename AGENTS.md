@@ -6,6 +6,12 @@
 - Share reusable worker mechanics and Mistral code, but keep schedules and
   feature-specific behavior independent. Reuse shared frontend libraries and
   factories rather than duplicating controls.
+- When a feature spans many related files, prefer a dedicated,
+  idiomatically named subpackage where feasible. Refer to owned components by
+  their specific names rather than masking them with generic local aliases.
+- Follow surrounding plugin manifest conventions: group general reporting
+  settings separately from feature settings, and register shared channel
+  selectors for reporting channels instead of requiring raw IDs.
 - Identity's default-channel and category features depend on team/channels.
   Preserve their versioned inter-plugin contract, explicit failure handling,
   and durable, idempotent retries.
@@ -18,6 +24,8 @@
 - Provide error reporting and, where applicable, audit logging through the
   owning plugin. Never include credentials in channel posts; distinguish
   partial or unknown outcomes from success.
+- Where audit levels are applicable, include a disabled option and only levels
+  for meaningful operations.
 - Error-channel reports should include actionable, safe context by default,
   such as the affected configuration entry, identifiers, and HTTP status.
   Keep full diagnostics in the server log; never post raw API errors or
