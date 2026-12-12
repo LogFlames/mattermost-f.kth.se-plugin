@@ -44,17 +44,17 @@
             },
             {
                 "key": "join-leave-free",
-                "title": "Join and leave message filtering",
-                "subtitle": "Prevents join/leave messages in configured channels.",
+                "title": "Join and leave message filtering (legacy Mattermost 11)",
+                "subtitle": "On Mattermost 12, use Channel Settings > Configuration > Join/Leave System Messages instead.",
                 "header": null,
                 "footer": null,
                 "settings": [
                     {
                         "key": "JoinLeaveFree_OnOffBool",
-                        "display_name": "Enable join and leave message filtering",
+                        "display_name": "Enable legacy join and leave message filtering",
                         "type": "bool",
                         "default": false,
-                        "help_text": "This module is active in channels where the selected bot is a member."
+                        "help_text": "Legacy Mattermost 11 support. Active in channels where the selected bot is a member. On Mattermost 12, configure join/leave messages in each channel instead."
                     },
                     {
                         "key": "JoinLeaveFree_BotUserId",
