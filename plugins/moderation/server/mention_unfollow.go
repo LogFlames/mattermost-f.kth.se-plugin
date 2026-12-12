@@ -502,22 +502,6 @@ func (p *Plugin) runUnfollowJob(ctx context.Context, rest *unfollowREST, job *un
 		p.reportError("Unfollow job target changed; protection may be incomplete", "root_id", root.Id, "channel_id", job.ChannelID, "team_id", job.TeamID)
 		return true, nil
 	}
-	if !p.API.HasPermissionToChannel(job.AuthorID, job.ChannelID, model.PermissionCreatePost) {
-		p.reportError("Unfollow job stopped because the author can no longer post", "root_id", root.Id, "channel_id", job.ChannelID, "user_id", job.AuthorID)
-		return true, nil
-	}
-	config := p.getConfiguration()
-	decision := p.evaluateThresholdMentions(root, config)
-	if decision.Layer == "unverified" {
-		return false, errors.New("could not recheck mention policy")
-	}
-	if decision.Action == mentionReject {
-		p.reportError("Unfollow protection stopped because the mention policy now denies the post", "root_id", root.Id, "channel_id", root.ChannelId, "team_id", job.TeamID)
-		return true, nil
-	}
-	if decision.TeamID != job.TeamID || decision.Action != mentionLock {
-		return true, nil
-	}
 	thread, appErr := p.API.GetPostThread(root.Id)
 	if appErr != nil || thread == nil {
 		return false, fmt.Errorf("load thread: %v", appErr)
@@ -544,7 +528,7 @@ func (p *Plugin) runUnfollowJob(ctx context.Context, rest *unfollowREST, job *un
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		config = p.getConfiguration()
+		config := p.getConfiguration()
 		if !config.MentionLimits_OnOffBool || !config.limits.autoUnfollow(job.TeamID) {
 			return true, nil
 		}
@@ -575,9 +559,6 @@ func (p *Plugin) runUnfollowJob(ctx context.Context, rest *unfollowREST, job *un
 		config = p.getConfiguration()
 		if !config.MentionLimits_OnOffBool || !config.limits.autoUnfollow(job.TeamID) {
 			return true, nil
-		}
-		if !p.API.HasPermissionToChannel(job.AuthorID, job.ChannelID, model.PermissionCreatePost) {
-			return false, errors.New("author lost posting permission during unfollowing")
 		}
 		currentMember, appErr := p.API.GetChannelMember(job.ChannelID, member.UserId)
 		if appErr != nil {

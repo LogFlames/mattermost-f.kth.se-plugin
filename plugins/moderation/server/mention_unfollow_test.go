@@ -418,16 +418,42 @@ func TestUnfollowSessionIsAuthenticatedAndRevoked(t *testing.T) {
 	}
 }
 
-func TestUnfollowRechecksAuthorizationAndPolicy(t *testing.T) {
-	p, api, job := newUnfollowTest()
-	api.denyPosting = true
-	if done, err := p.runUnfollowJob(context.Background(), &unfollowREST{plugin: p}, job); err != nil || !done {
-		t.Fatalf("revoked posting permission must cancel the job: done=%t err=%v", done, err)
+func TestUnfollowContinuesAfterPostOrPolicyChanges(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*unfollowTestAPI)
+	}{
+		{"author cannot post", func(api *unfollowTestAPI) { api.denyPosting = true }},
+		{"channel now exceeds deny threshold", func(api *unfollowTestAPI) { api.mentionTestAPI.members = 101 }},
+		{"channel below protection threshold", func(api *unfollowTestAPI) { api.mentionTestAPI.members = 1 }},
+		{"mention removed by edit", func(api *unfollowTestAPI) { api.root.Message = "edited" }},
 	}
-	api.denyPosting = false
-	api.mentionTestAPI.members = 101
-	if done, err := p.runUnfollowJob(context.Background(), &unfollowREST{plugin: p}, job); err != nil || !done || api.logged == 0 {
-		t.Fatalf("new deny rule must stop and report: done=%t err=%v", done, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, api, job := newUnfollowTest()
+			tt.change(api)
+			target := model.NewId()
+			api.members = model.ChannelMembers{{UserId: target, ChannelId: job.ChannelID}}
+			api.users[target] = &model.User{Id: target, Username: "ordinary"}
+			var targets []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					http.NotFound(w, r)
+					return
+				}
+				if r.Method != http.MethodDelete {
+					t.Errorf("unexpected method %s", r.Method)
+				}
+				targets = append(targets, r.URL.Path)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+			rest := &unfollowREST{plugin: p, client: model.NewAPIv4Client(server.URL), session: &model.Session{ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}}
+			done, err := p.runUnfollowJob(context.Background(), rest, job)
+			if err != nil || !done || len(targets) != 1 || !strings.Contains(targets[0], target) || !job.Handled[target] {
+				t.Fatalf("unfollow did not complete: done=%t err=%v targets=%v", done, err, targets)
+			}
+		})
 	}
 }
 
