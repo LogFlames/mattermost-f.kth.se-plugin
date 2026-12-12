@@ -54,7 +54,6 @@ func (p *Plugin) serveGoogleGroupSyncOverview(w http.ResponseWriter, r *http.Req
 		fail(http.StatusInternalServerError, "Could not load Google Group syncs. Check server logs and try again.")
 		return
 	}
-	p.auditAt(auditUsers, fmt.Sprintf("User `%s` viewed the Google Group sync overview.", userID))
 	_ = json.NewEncoder(w).Encode(overview)
 }
 

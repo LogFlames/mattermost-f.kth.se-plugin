@@ -156,7 +156,7 @@ func TestGoogleAuditConsoleEvents(t *testing.T) {
 			if w.Code != http.StatusOK {
 				t.Fatalf("manual run: %d %s", w.Code, w.Body)
 			}
-			want := 3
+			want := 2
 			if level == auditNone || level == auditLarge {
 				want = 0
 			} else if level == auditSyncs {
