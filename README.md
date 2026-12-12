@@ -199,12 +199,7 @@ channel ID. The plugin bot posts one report per channel and updates it only
 when its contents change. A separate `@channel` alert is posted whenever a
 nonempty report changes, replacing the previous alert. When no changes remain,
 the existing report is updated and the alert is deleted; no new report or
-alert is created. Before posting a nonempty report, the plugin joins its bot
-to the report channel if necessary and grants it channel admin to use
-`@channel`. Mattermost channel permissions and the Moderation plugin's mention
-limits must allow the bot's mentions. Changing the report channel does not
-remove the bot's membership or channel-admin role from the old channel.
-If calculating changes fails, the previous report and alert
+alert is created. If calculating changes fails, the previous report and alert
 are left intact. Report and alert errors are logged, and scheduled or setup
 runs are retried. Changing the destination leaves the previous report and
 alert in their old channel. A server interruption between posting an alert and

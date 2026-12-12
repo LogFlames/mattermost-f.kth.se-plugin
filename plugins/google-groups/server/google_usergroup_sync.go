@@ -174,7 +174,7 @@ func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
 	if len(config.GoogleGroupsUsergroupSyncs) == 0 {
 		if config.GoogleGroupsUsergroupSyncReportOnly {
 			if err := p.updateUsergroupReport(ctx, config, nil); err != nil {
-				p.reportError("Google usergroup report failed", "channel_id", config.GoogleGroupsUsergroupSyncReportChannelID, "error", err)
+				p.reportError("Google usergroup report failed", "error", err)
 				return err
 			}
 		}
@@ -216,7 +216,7 @@ func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
 	}
 	if result == nil && config.GoogleGroupsUsergroupSyncReportOnly {
 		if err := p.updateUsergroupReport(ctx, config, changes); err != nil {
-			p.reportError("Google usergroup report failed", "channel_id", config.GoogleGroupsUsergroupSyncReportChannelID, "error", err)
+			p.reportError("Google usergroup report failed", "error", err)
 			return err
 		}
 	}
@@ -330,63 +330,6 @@ func (p *Plugin) googleUsergroupChanges(sync googleUsergroupSync, adminEmail str
 	return change, nil
 }
 
-func (p *Plugin) ensureUsergroupReportBot(ctx context.Context, config *configuration) error {
-	channelID, botID := config.GoogleGroupsUsergroupSyncReportChannelID, p.pluginBot.UserId
-	checkActive := func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if p.getConfiguration() != config {
-			return fmt.Errorf("configuration changed during sync")
-		}
-		return nil
-	}
-	if botID == "" {
-		return fmt.Errorf("usergroup report bot is unavailable")
-	}
-	channel, appErr := p.API.GetChannel(channelID)
-	if appErr != nil {
-		return fmt.Errorf("get usergroup report channel %s: %w", channelID, appErr)
-	}
-	if channel == nil || channel.DeleteAt != 0 || (channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate) {
-		return fmt.Errorf("usergroup report channel %s must be an active public or private channel", channelID)
-	}
-	member, appErr := p.API.GetChannelMember(channelID, botID)
-	if appErr != nil && appErr.StatusCode == http.StatusNotFound {
-		if err := checkActive(); err != nil {
-			return err
-		}
-		member, appErr = p.API.AddChannelMember(channelID, botID)
-	}
-	if appErr != nil {
-		return fmt.Errorf("ensure usergroup report bot membership in channel %s: %w", channelID, appErr)
-	}
-	if member == nil {
-		return fmt.Errorf("ensure usergroup report bot membership in channel %s: no membership returned", channelID)
-	}
-	if !member.SchemeAdmin {
-		roles := member.GetRoles()
-		if !slices.Contains(roles, model.ChannelAdminRoleId) {
-			roles = append(roles, model.ChannelAdminRoleId)
-		}
-		if err := checkActive(); err != nil {
-			return err
-		}
-		member, appErr = p.API.UpdateChannelMemberRoles(channelID, botID, strings.Join(roles, " "))
-		if appErr != nil {
-			return fmt.Errorf("grant usergroup report bot channel admin in channel %s: %w", channelID, appErr)
-		}
-		if member == nil || !member.SchemeAdmin {
-			return fmt.Errorf("grant usergroup report bot channel admin in channel %s: role update not confirmed", channelID)
-		}
-		p.auditAt(auditAll, fmt.Sprintf("Granted Google Groups bot `%s` channel admin in usergroup report channel `%s`.", botID, channelID))
-	}
-	if !p.API.HasPermissionToChannel(botID, channelID, model.PermissionUseChannelMentions) {
-		return fmt.Errorf("Google Groups bot cannot use channel mentions in usergroup report channel %s", channelID)
-	}
-	return nil
-}
-
 func (p *Plugin) updateUsergroupReport(ctx context.Context, config *configuration, changes []usergroupChanges) error {
 	if !model.IsValidId(config.GoogleGroupsUsergroupSyncReportChannelID) {
 		return fmt.Errorf("usergroup report channel must be a valid channel ID")
@@ -396,11 +339,6 @@ func (p *Plugin) updateUsergroupReport(ctx context.Context, config *configuratio
 	}
 	if p.getConfiguration() != config {
 		return fmt.Errorf("configuration changed during sync")
-	}
-	if len(changes) > 0 {
-		if err := p.ensureUsergroupReportBot(ctx, config); err != nil {
-			return err
-		}
 	}
 	message := "No User Groups need updating."
 	if len(changes) > 0 {
