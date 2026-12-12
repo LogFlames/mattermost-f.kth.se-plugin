@@ -33,6 +33,7 @@ type usergroupSyncTestAPI struct {
 	failSaveKey       string
 	failAlertSaveOnce bool
 	failAfterAlert    bool
+	onListMembers     func()
 }
 
 type usergroupWorkerTestAPI struct {
@@ -43,6 +44,18 @@ type usergroupWorkerTestAPI struct {
 type usergroupReportWorkerTestAPI struct {
 	*categoryTestAPI
 	reports chan struct{}
+}
+
+type usergroupReportReloadTestAPI struct {
+	*usergroupSyncTestAPI
+	onReportRead func()
+}
+
+func (a *usergroupReportReloadTestAPI) KVGet(key string) ([]byte, *model.AppError) {
+	if strings.HasPrefix(key, usergroupReportKeyPrefix) && a.onReportRead != nil {
+		a.onReportRead()
+	}
+	return a.usergroupSyncTestAPI.KVGet(key)
 }
 
 func (a *usergroupReportWorkerTestAPI) KVGet(key string) ([]byte, *model.AppError) {
@@ -130,6 +143,30 @@ func TestGoogleUsergroupWorkerStartupAndConfiguration(t *testing.T) {
 	waitAttempt()
 }
 
+func TestGoogleUsergroupSyncSettingsEmptySlices(t *testing.T) {
+	initial := &configuration{UsergroupSyncEnabled: true}
+	p := &Plugin{configuration: initial}
+	snapshot := p.getUsergroupSyncConfiguration()
+	reloaded := initial.Clone()
+	reloaded.GoogleGroupsUsergroupSyncs = []googleUsergroupSync{}
+	p.setConfiguration(reloaded)
+	if !p.usergroupSyncConfigurationCurrent(snapshot) {
+		t.Fatal("empty sync list invalidated an unchanged configuration")
+	}
+
+	initial = &configuration{UsergroupSyncEnabled: true, GoogleGroupsUsergroupSyncs: []googleUsergroupSync{
+		{Usergroup: "@target", GroupEmail: "team@fysiksektionen.se"},
+	}}
+	p.setConfiguration(initial)
+	snapshot = p.getUsergroupSyncConfiguration()
+	reloaded = initial.Clone()
+	reloaded.GoogleGroupsUsergroupSyncs[0].ExcludedUsers = []string{}
+	p.setConfiguration(reloaded)
+	if !p.usergroupSyncConfigurationCurrent(snapshot) {
+		t.Fatal("empty exclusions invalidated an unchanged configuration")
+	}
+}
+
 func TestGoogleUsergroupWorkerRunsDailyDeadline(t *testing.T) {
 	location, err := time.LoadLocation("Europe/Stockholm")
 	if err != nil {
@@ -182,6 +219,9 @@ func (a *usergroupSyncTestAPI) GetUserByEmail(email string) (*model.User, *model
 }
 
 func (a *usergroupSyncTestAPI) GetGroupMemberUsers(_ string, page, perPage int) ([]*model.User, *model.AppError) {
+	if a.onListMembers != nil {
+		a.onListMembers()
+	}
 	if a.listFail {
 		return nil, testAppError(http.StatusInternalServerError)
 	}
@@ -285,17 +325,48 @@ func TestGoogleUsergroupReportSaveFailure(t *testing.T) {
 	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
 	p.SetAPI(api)
 	changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "user", Username: "user"}}}}
-	if err := p.updateUsergroupReport(context.Background(), config, changes); err == nil || len(api.posts) != 0 {
+	if err := p.updateUsergroupReport(context.Background(), p.getUsergroupSyncConfiguration(), changes); err == nil || len(api.posts) != 0 {
 		t.Fatalf("unsaved report was not removed: err=%v posts=%v", err, api.posts)
 	}
 	api.failSave = false
 	api.failSaveKey = usergroupReportKeyPrefix + config.GoogleGroupsUsergroupSyncReportChannelID
-	if err := p.updateUsergroupReport(context.Background(), config, changes); err == nil || len(api.posts) != 0 {
+	if err := p.updateUsergroupReport(context.Background(), p.getUsergroupSyncConfiguration(), changes); err == nil || len(api.posts) != 0 {
 		t.Fatalf("unsaved report was not removed: err=%v posts=%v", err, api.posts)
 	}
 	api.failSaveKey = ""
-	if err := p.updateUsergroupReport(context.Background(), config, changes); err != nil || len(api.posts) != 2 {
+	if err := p.updateUsergroupReport(context.Background(), p.getUsergroupSyncConfiguration(), changes); err != nil || len(api.posts) != 2 {
 		t.Fatalf("retry failed: err=%v posts=%v", err, api.posts)
+	}
+}
+
+func TestGoogleUsergroupReportConfigurationReloadDuringUpdate(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changed=%t", changed), func(t *testing.T) {
+			config := &configuration{UsergroupSyncEnabled: true, GoogleGroupsUsergroupSyncReportChannelID: model.NewId()}
+			api := &usergroupReportReloadTestAPI{usergroupSyncTestAPI: &usergroupSyncTestAPI{
+				googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}},
+				posts:                  map[string]*model.Post{},
+			}}
+			p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
+			p.SetAPI(api)
+			api.onReportRead = func() {
+				api.onReportRead = nil
+				next := config.Clone()
+				if changed {
+					next.UsergroupSyncEnabled = false
+				}
+				p.setConfiguration(next)
+			}
+			changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "user", Username: "user"}}}}
+			err := p.updateUsergroupReport(context.Background(), p.getUsergroupSyncConfiguration(), changes)
+			if changed {
+				if err == nil || len(api.posts) != 0 {
+					t.Fatalf("changed configuration: err=%v posts=%v", err, api.posts)
+				}
+			} else if err != nil || len(api.posts) != 2 {
+				t.Fatalf("unchanged configuration: err=%v posts=%v", err, api.posts)
+			}
+		})
 	}
 }
 
@@ -477,7 +548,9 @@ func TestGoogleUsergroupAlertRecovery(t *testing.T) {
 	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
 	p.SetAPI(api)
 	changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "a", Username: "a"}}}}
-	run := func() error { return p.updateUsergroupReport(context.Background(), config, changes) }
+	run := func() error {
+		return p.updateUsergroupReport(context.Background(), p.getUsergroupSyncConfiguration(), changes)
+	}
 
 	api.createFail = true
 	if err := run(); err == nil {
@@ -531,7 +604,9 @@ func TestGoogleUsergroupAlertLegacyAndOwnership(t *testing.T) {
 	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
 	p.SetAPI(api)
 	changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "a", Username: "a"}}}}
-	run := func() error { return p.updateUsergroupReport(context.Background(), config, changes) }
+	run := func() error {
+		return p.updateUsergroupReport(context.Background(), p.getUsergroupSyncConfiguration(), changes)
+	}
 	if err := run(); err != nil {
 		t.Fatal(err)
 	}
@@ -599,6 +674,61 @@ func TestGoogleUsergroupSync(t *testing.T) {
 	excluded := model.NewId()
 	sync := googleUsergroupSync{Usergroup: "@target", GroupEmail: "team@fysiksektionen.se", ExcludedUsers: []string{excluded}}
 	config.GoogleGroupsUsergroupSyncs = []googleUsergroupSync{sync}
+	for _, reportOnly := range []bool{false, true} {
+		for _, change := range []string{"reload", "unrelated", "disabled", "changed and restored"} {
+			t.Run(fmt.Sprintf("configuration/%t/%s", reportOnly, change), func(t *testing.T) {
+				initial := config.Clone()
+				initial.GoogleGroupsUsergroupSyncReportOnly = reportOnly
+				initial.GoogleGroupsUsergroupSyncReportChannelID = model.NewId()
+				api := &usergroupSyncTestAPI{
+					googleGroupSyncTestAPI: &googleGroupSyncTestAPI{
+						categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
+						users: map[string]*model.User{
+							"add@fysiksektionen.se": {Id: "add", Username: "add"},
+						},
+					},
+					members: []*model.User{{Id: "old", Username: "old"}},
+					posts:   map[string]*model.Post{},
+				}
+				p := &Plugin{configuration: initial, pluginBot: model.Bot{UserId: "bot"}}
+				p.SetAPI(api)
+				api.onListMembers = func() {
+					api.onListMembers = nil
+					next := initial.Clone()
+					switch change {
+					case "unrelated":
+						next.AuditLevel = auditAll
+					case "disabled", "changed and restored":
+						next.UsergroupSyncEnabled = false
+					}
+					p.setConfiguration(next)
+					if change == "changed and restored" {
+						p.setConfiguration(initial.Clone())
+					}
+				}
+				err := p.runGoogleUsergroupSyncs(context.Background())
+				wantSuccess := change == "reload" || change == "unrelated"
+				if (err == nil) != wantSuccess {
+					t.Fatalf("sync error = %v, want success %t", err, wantSuccess)
+				}
+				if !wantSuccess {
+					if len(api.added) != 0 || len(api.removed) != 0 || len(api.posts) != 0 {
+						t.Fatalf("stale sync produced effects: added=%v removed=%v posts=%v", api.added, api.removed, api.posts)
+					}
+				} else if reportOnly {
+					report := api.posts["post-1"]
+					if len(api.posts) != 2 || report == nil ||
+						report.ChannelId != initial.GoogleGroupsUsergroupSyncReportChannelID ||
+						!strings.Contains(report.Message, "@target") || !strings.Contains(report.Message, "@add") ||
+						!strings.Contains(report.Message, "@old") || len(api.added) != 0 || len(api.removed) != 0 {
+						t.Fatalf("report sync effects: added=%v removed=%v posts=%v", api.added, api.removed, api.posts)
+					}
+				} else if !reflect.DeepEqual(api.added, []string{"add"}) || !reflect.DeepEqual(api.removed, []string{"old"}) {
+					t.Fatalf("sync effects: added=%v removed=%v", api.added, api.removed)
+				}
+			})
+		}
+	}
 	for _, failure := range []string{"", "google", "lookup", "list", "add"} {
 		t.Run(failure, func(t *testing.T) {
 			googleFailure = failure == "google"
@@ -616,7 +746,7 @@ func TestGoogleUsergroupSync(t *testing.T) {
 			api.members = append(api.members, &model.User{Id: "kept"}, &model.User{Id: excluded})
 			p := &Plugin{configuration: config}
 			p.SetAPI(api)
-			err := p.syncGoogleUsergroup(context.Background(), config, sync, config.GoogleGroupsSyncAdminEmail)
+			err := p.syncGoogleUsergroup(context.Background(), p.getUsergroupSyncConfiguration(), sync, config.GoogleGroupsSyncAdminEmail)
 			if failure != "" {
 				if err == nil || len(api.removed) != 0 {
 					t.Fatalf("failure %s: error=%v, removals=%v", failure, err, api.removed)
@@ -646,7 +776,7 @@ func TestGoogleUsergroupSync(t *testing.T) {
 				auditConfig.AuditChannelID = "audit"
 				auditConfig.AuditLevel = level
 				p.setConfiguration(auditConfig)
-				if err := p.syncGoogleUsergroup(context.Background(), auditConfig, sync, auditConfig.GoogleGroupsSyncAdminEmail); err != nil {
+				if err := p.syncGoogleUsergroup(context.Background(), p.getUsergroupSyncConfiguration(), sync, auditConfig.GoogleGroupsSyncAdminEmail); err != nil {
 					t.Fatal(err)
 				}
 				if want := 0; level == auditAll {

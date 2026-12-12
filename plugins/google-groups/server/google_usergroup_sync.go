@@ -23,6 +23,27 @@ type googleUsergroupSync struct {
 	ExcludedUsers []string `json:"excluded_users"`
 }
 
+type usergroupSyncConfiguration struct {
+	*configuration
+	generation uint64
+}
+
+func (p *Plugin) getUsergroupSyncConfiguration() usergroupSyncConfiguration {
+	p.configurationLock.RLock()
+	defer p.configurationLock.RUnlock()
+	config := p.configuration
+	if config == nil {
+		config = &configuration{}
+	}
+	return usergroupSyncConfiguration{configuration: config, generation: p.usergroupSyncGeneration}
+}
+
+func (p *Plugin) usergroupSyncConfigurationCurrent(config usergroupSyncConfiguration) bool {
+	p.configurationLock.RLock()
+	defer p.configurationLock.RUnlock()
+	return p.usergroupSyncGeneration == config.generation
+}
+
 type usergroupChanges struct {
 	usergroup string
 	groupID   string
@@ -167,7 +188,7 @@ func validateGoogleUsergroupSyncs(syncs []googleUsergroupSync) error {
 }
 
 func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
-	config := p.getConfiguration()
+	config := p.getUsergroupSyncConfiguration()
 	if !config.UsergroupSyncEnabled {
 		return fmt.Errorf("Google usergroup sync is disabled")
 	}
@@ -196,7 +217,7 @@ func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(result, err)
 		}
-		if p.getConfiguration() != config {
+		if !p.usergroupSyncConfigurationCurrent(config) {
 			return errors.Join(result, fmt.Errorf("configuration changed during sync"))
 		}
 		var err error
@@ -214,6 +235,9 @@ func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
 			result = errors.Join(result, fmt.Errorf("%s: %w", sync.Usergroup, err))
 		}
 	}
+	if !p.usergroupSyncConfigurationCurrent(config) {
+		return errors.Join(result, fmt.Errorf("configuration changed during sync"))
+	}
 	if result == nil && config.GoogleGroupsUsergroupSyncReportOnly {
 		if err := p.updateUsergroupReport(ctx, config, changes); err != nil {
 			p.reportError("Google usergroup report failed", "error", err)
@@ -223,7 +247,7 @@ func (p *Plugin) runGoogleUsergroupSyncs(ctx context.Context) error {
 	return result
 }
 
-func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config *configuration, sync googleUsergroupSync, adminEmail string) (result error) {
+func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config usergroupSyncConfiguration, sync googleUsergroupSync, adminEmail string) (result error) {
 	changes, err := p.googleUsergroupChanges(sync, adminEmail)
 	if err != nil {
 		return err
@@ -238,10 +262,13 @@ func (p *Plugin) syncGoogleUsergroup(ctx context.Context, config *configuration,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if p.getConfiguration() != config {
+		if !p.usergroupSyncConfigurationCurrent(config) {
 			return fmt.Errorf("configuration changed during sync")
 		}
 		return nil
+	}
+	if err := checkActive(); err != nil {
+		return err
 	}
 	for _, user := range changes.add {
 		if err := checkActive(); err != nil {
@@ -330,14 +357,14 @@ func (p *Plugin) googleUsergroupChanges(sync googleUsergroupSync, adminEmail str
 	return change, nil
 }
 
-func (p *Plugin) updateUsergroupReport(ctx context.Context, config *configuration, changes []usergroupChanges) error {
+func (p *Plugin) updateUsergroupReport(ctx context.Context, config usergroupSyncConfiguration, changes []usergroupChanges) error {
 	if !model.IsValidId(config.GoogleGroupsUsergroupSyncReportChannelID) {
 		return fmt.Errorf("usergroup report channel must be a valid channel ID")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if p.getConfiguration() != config {
+	if !p.usergroupSyncConfigurationCurrent(config) {
 		return fmt.Errorf("configuration changed during sync")
 	}
 	message := "No User Groups need updating."
@@ -379,7 +406,7 @@ func (p *Plugin) updateUsergroupReport(ctx context.Context, config *configuratio
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if p.getConfiguration() != config {
+		if !p.usergroupSyncConfigurationCurrent(config) {
 			return fmt.Errorf("configuration changed during sync")
 		}
 		return nil

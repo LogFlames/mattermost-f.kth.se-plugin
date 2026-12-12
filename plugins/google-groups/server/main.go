@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -74,6 +73,7 @@ type Plugin struct {
 	plugin.MattermostPlugin
 	configurationLock       sync.RWMutex
 	configuration           *configuration
+	usergroupSyncGeneration uint64
 	googleSyncWake          chan struct{}
 	googleHourlyWake        chan struct{}
 	googleUsergroupSyncWake chan struct{}
@@ -98,6 +98,10 @@ func (p *Plugin) setConfiguration(config *configuration) {
 		panic("setConfiguration called with the existing configuration")
 	}
 	old := p.configuration
+	usergroupSettingsChanged := !sameGoogleUsergroupSyncSettings(old, config)
+	if usergroupSettingsChanged {
+		p.usergroupSyncGeneration++
+	}
 	p.configuration = config
 	if p.googleSyncWake != nil {
 		select {
@@ -105,7 +109,7 @@ func (p *Plugin) setConfiguration(config *configuration) {
 		default:
 		}
 	}
-	if p.googleUsergroupSyncWake != nil && !sameGoogleUsergroupSyncSettings(old, config) {
+	if p.googleUsergroupSyncWake != nil && usergroupSettingsChanged {
 		select {
 		case p.googleUsergroupSyncWake <- struct{}{}:
 		default:
@@ -132,7 +136,9 @@ func sameGoogleUsergroupSyncSettings(a, b *configuration) bool {
 		a.GoogleGroupsSyncAlternateDomain == b.GoogleGroupsSyncAlternateDomain &&
 		a.GoogleGroupsUsergroupSyncReportOnly == b.GoogleGroupsUsergroupSyncReportOnly &&
 		a.GoogleGroupsUsergroupSyncReportChannelID == b.GoogleGroupsUsergroupSyncReportChannelID &&
-		reflect.DeepEqual(a.GoogleGroupsUsergroupSyncs, b.GoogleGroupsUsergroupSyncs)
+		slices.EqualFunc(a.GoogleGroupsUsergroupSyncs, b.GoogleGroupsUsergroupSyncs, func(a, b googleUsergroupSync) bool {
+			return a.Usergroup == b.Usergroup && a.GroupEmail == b.GroupEmail && slices.Equal(a.ExcludedUsers, b.ExcludedUsers)
+		})
 }
 
 func (p *Plugin) wakeGoogleGroupSync() {
