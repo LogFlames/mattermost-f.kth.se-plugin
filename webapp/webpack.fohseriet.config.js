@@ -7,6 +7,7 @@ module.exports = {
     entry: ['../plugins/fohseriet/webapp/src/index.js'],
     output: {
         ...base.output,
+        uniqueName: 'se.fysiksektionen.mattermost.fohseriet',
         path: path.resolve(__dirname, '../plugins/fohseriet/dist/webapp/dist'),
     },
 };

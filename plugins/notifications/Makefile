@@ -11,8 +11,7 @@ dist:
 	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-darwin-amd64 ./server
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-darwin-arm64 ./server
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-windows-amd64.exe ./server
-	cd ../../webapp && npm exec -- webpack --config webpack.notifications.config.js --mode=production
-	cp dist/webapp/dist/main.js $(STAGING)/webapp/dist/main.js
+	cd ../../webapp && npm exec -- webpack --config webpack.notifications.config.js --mode=production --output-path "$(CURDIR)/$(STAGING)/webapp/dist"
 	cp plugin.json $(STAGING)/plugin.json
 	COPYFILE_DISABLE=1 tar -C dist -czf dist/$(PLUGIN_ID)-$(VERSION).tar.gz $(PLUGIN_ID)/plugin.json $(PLUGIN_ID)/server $(PLUGIN_ID)/webapp
 

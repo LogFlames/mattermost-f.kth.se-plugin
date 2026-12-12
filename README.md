@@ -45,9 +45,16 @@ afterward.
 Each plugin's frontend lives in `plugins/<name>/webapp/src`. The root `webapp/`
 workspace provides a single dependency lockfile, build and test tooling, and
 shared admin controls and factories; each frontend plugin builds its own
-independent webapp bundle. `plugins/package.json` defines
+independent webapp bundle and on-demand chunks. Keep all files in the packaged
+`webapp/dist` directory together. Webpack tree-shakes the TypeScript source
+shipped with `mattermost-redux` rather than its CommonJS output.
+`plugins/package.json` defines
 the frontend package boundary used by the shared lint tooling; dependencies
 are installed only in `webapp/`.
+
+To test packaged chunk loading locally, build the identity and moderation
+plugins, then run `npm run test:plugin-bundles --prefix webapp`. The test serves
+both archives under a Mattermost subpath and loads their settings together.
 
 Feature switches default to off. Enable each plugin in Mattermost and the
 desired features in its System Console settings. The server plugins provide an

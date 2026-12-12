@@ -1,10 +1,11 @@
 import manifest from '../../plugin.json';
 import {SelectChannel, SelectChannels} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
 
-import TranslatorChannels from './components/translator_channels';
-import {createMistralModelSetting} from './components/mistral_model';
-
-const MistralModelSetting = createMistralModelSetting(manifest.id);
+const TranslatorChannels = lazyComponent(() => import('./components/translator_channels'));
+const MistralModelSetting = lazyComponent(
+    () => import('./components/mistral_model').then(({createMistralModelSetting}) => ({default: createMistralModelSetting(manifest.id)})),
+);
 
 class Plugin {
     initialize(registry) {

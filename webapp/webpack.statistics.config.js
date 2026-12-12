@@ -7,6 +7,7 @@ module.exports = {
     entry: ['../plugins/statistics/webapp/src/index.js'],
     output: {
         ...base.output,
+        uniqueName: 'se.fysiksektionen.mattermost.statistics',
         path: path.resolve(__dirname, '../plugins/statistics/dist/webapp/dist'),
     },
 };

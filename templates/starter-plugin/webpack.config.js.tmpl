@@ -8,6 +8,7 @@ module.exports = {
     entry: ['../plugins/starter/webapp/src/index.js'],
     output: {
         ...base.output,
+        uniqueName: 'se.fysiksektionen.mattermost.starter',
         path: path.resolve(__dirname, '../plugins/starter/dist/webapp/dist'),
     },
 };

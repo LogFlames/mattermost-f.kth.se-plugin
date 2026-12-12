@@ -61,7 +61,7 @@ test('registers message utility settings under their plugin', async () => {
         const container = document.createElement('div');
         document.body.appendChild(container);
         try {
-            await act(async () => {
+            act(() => {
                 ReactDOM.render(
                     <Setting
                         id='ReactionChannels'
@@ -72,6 +72,21 @@ test('registers message utility settings under their plugin', async () => {
                     container,
                 );
             });
+            const deadline = Date.now() + 2000;
+            const waitForEntry = async () => {
+                if (container.querySelector('a')) {
+                    return;
+                }
+                if (Date.now() >= deadline) {
+                    throw new Error(`Reaction channel settings did not load: ${container.textContent}`);
+                }
+                await act(async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                });
+                await waitForEntry();
+            };
+            await waitForEntry();
+            expect(container.textContent).toContain('+ Add Entry');
             await act(async () => {
                 Simulate.click(container.querySelector('a'));
             });

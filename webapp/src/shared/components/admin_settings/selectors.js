@@ -1,4 +1,8 @@
-import createSelectSetting from './select_setting_factory';
+import lazyComponent from '../lazy_component';
+
+const createSelectSetting = (options) => lazyComponent(
+    () => import('./select_setting_factory').then(({default: create}) => ({default: create(options)})),
+);
 
 export const SelectChannel = createSelectSetting({
     type: 'channels',

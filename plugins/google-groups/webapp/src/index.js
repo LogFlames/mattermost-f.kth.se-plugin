@@ -1,9 +1,10 @@
 import manifest from '../../plugin.json';
 import {SelectChannel, SelectUsers} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
 
-import GoogleGroupsSyncOverview from './components/google_groups_sync_overview';
-import GoogleGroupAliases from './components/google_group_aliases';
-import GoogleUsergroupSyncs from './components/google_usergroup_syncs';
+const GoogleGroupsSyncOverview = lazyComponent(() => import('./components/google_groups_sync_overview'));
+const GoogleGroupAliases = lazyComponent(() => import('./components/google_group_aliases'));
+const GoogleUsergroupSyncs = lazyComponent(() => import('./components/google_usergroup_syncs'));
 
 class Plugin {
     initialize(registry) {

@@ -7,6 +7,7 @@ module.exports = {
     entry: ['../plugins/message-utilities/webapp/src/index.js'],
     output: {
         ...base.output,
+        uniqueName: 'se.fysiksektionen.mattermost.message-utilities',
         path: path.resolve(__dirname, '../plugins/message-utilities/dist/webapp/dist'),
     },
 };

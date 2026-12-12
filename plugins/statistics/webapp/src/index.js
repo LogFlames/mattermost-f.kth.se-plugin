@@ -3,8 +3,9 @@ import PropTypes from 'prop-types';
 
 import manifest from '../../plugin.json';
 import {SelectChannel} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
 
-import StatsPage from './components/stats_page';
+const StatsPage = lazyComponent(() => import('./components/stats_page'));
 
 function StatisticsLink({config}) {
     const siteURL = (config?.ServiceSettings?.SiteURL || '').replace(/\/$/, '');

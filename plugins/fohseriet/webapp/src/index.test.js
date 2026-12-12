@@ -46,7 +46,7 @@ test('registers Föhseriet settings', async () => {
         const container = document.createElement('div');
         document.body.appendChild(container);
         try {
-            await act(async () => {
+            act(() => {
                 ReactDOM.render(
                     <Setting
                         id='EmojiRules'
@@ -57,6 +57,21 @@ test('registers Föhseriet settings', async () => {
                     container,
                 );
             });
+            const deadline = Date.now() + 2000;
+            const waitForEntry = async () => {
+                if (container.querySelector('a')) {
+                    return;
+                }
+                if (Date.now() >= deadline) {
+                    throw new Error(`Emoji settings did not load: ${container.textContent}`);
+                }
+                await act(async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                });
+                await waitForEntry();
+            };
+            await waitForEntry();
+            expect(container.textContent).toContain('+ Add Entry');
             await act(async () => {
                 Simulate.click(container.querySelector('a'));
             });

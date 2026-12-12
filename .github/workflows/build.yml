@@ -73,3 +73,11 @@ jobs:
 
       - name: Build plugin
         run: make -C plugins/${{ matrix.plugin }} dist
+
+      - name: Build second plugin for bundle loading test
+        if: matrix.plugin == 'identity'
+        run: make -C plugins/moderation dist
+
+      - name: Test packaged plugin chunk loading
+        if: matrix.plugin == 'identity'
+        run: npm run test:plugin-bundles --prefix webapp

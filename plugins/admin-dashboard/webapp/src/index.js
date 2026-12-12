@@ -2,8 +2,9 @@ import React from 'react';
 import PropTypes from 'prop-types';
 
 import manifest from '../../plugin.json';
+import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
 
-import AdminPage from './components/admin_page';
+const AdminPage = lazyComponent(() => import('./components/admin_page'));
 
 function DashboardLink({config}) {
     const siteURL = (config?.ServiceSettings?.SiteURL || '').replace(/\/$/, '');

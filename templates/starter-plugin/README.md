@@ -22,7 +22,8 @@ Then replace the placeholders:
 - `plugins/<name>/plugin.json`: `id`, `name`, `description`, and the settings
   header.
 - `plugins/<name>/Makefile`: `PLUGIN_ID` and `PLUGIN_NAME` (must equal `<name>`).
-- `webapp/webpack.<name>.config.js`: both `starter` paths become `<name>`.
+- `webapp/webpack.<name>.config.js`: replace `starter` in both paths and set
+  `uniqueName` to the plugin ID so its lazy chunks cannot collide with others.
 - `plugins/<name>/server/main.go`: the bot username, display name
   and description.
 - Add the plugin to `PLUGINS` in the root `Makefile`, the `plugins` array in

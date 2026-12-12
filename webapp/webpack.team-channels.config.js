@@ -7,6 +7,7 @@ module.exports = {
     entry: ['../plugins/team-channels/webapp/src/index.js'],
     output: {
         ...base.output,
+        uniqueName: 'se.fysiksektionen.mattermost.team-channels',
         path: path.resolve(__dirname, '../plugins/team-channels/dist/webapp/dist'),
     },
 };

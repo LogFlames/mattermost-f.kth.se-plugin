@@ -1,8 +1,9 @@
 import manifest from '../../plugin.json';
 
 import {SelectChannel} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
 
-import MentionLimits from './components/mention_limits';
+const MentionLimits = lazyComponent(() => import('./components/mention_limits'));
 
 class Plugin {
     initialize(registry) {
