@@ -2,9 +2,11 @@ package notificationfree
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -47,8 +49,11 @@ func (a *notificationFreeSocketAPI) KVGet(key string) ([]byte, *model.AppError) 
 }
 func (a *notificationFreeSocketAPI) KVSet(key string, value []byte) *model.AppError {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.values[key] = append([]byte(nil), value...)
+	a.mu.Unlock()
+	if strings.HasPrefix(key, eventPrefix) {
+		a.received <- string(value)
+	}
 	return nil
 }
 func (a *notificationFreeSocketAPI) KVDelete(key string) *model.AppError {
@@ -75,16 +80,9 @@ func (a *notificationFreeSocketAPI) KVList(page, perPage int) ([]string, *model.
 	}
 	return keys[start:end], nil
 }
-func (a *notificationFreeSocketAPI) GetTeamsForUser(string) ([]*model.Team, *model.AppError) {
-	return nil, nil
-}
-func (a *notificationFreeSocketAPI) GetChannel(id string) (*model.Channel, *model.AppError) {
-	a.received <- id
-	return nil, &model.AppError{StatusCode: http.StatusNotFound}
-}
 func (a *notificationFreeSocketAPI) LogError(string, ...any) {}
 
-func TestNotificationFreeWebSocketJoin(t *testing.T) {
+func TestNotificationFreeWebSocketRoleEvent(t *testing.T) {
 	ready := make(chan struct{})
 	send := make(chan struct{})
 	stop := make(chan struct{})
@@ -118,24 +116,33 @@ func TestNotificationFreeWebSocketJoin(t *testing.T) {
 		case <-stop:
 			return
 		}
-		event := model.NewWebSocketEvent(model.WebsocketEventUserAdded, "", "channel", "", nil, "")
-		event.Add("user_id", "bob")
-		payload, err := event.ToJSON()
+		member, err := json.Marshal(model.ChannelMember{UserId: "selector", ChannelId: "channel", SchemeAdmin: true})
 		if err != nil {
-			t.Errorf("encode event: %v", err)
+			t.Errorf("encode member: %v", err)
 			return
 		}
-		if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
-			t.Errorf("write event: %v", err)
-			return
+		event := model.NewWebSocketEvent(model.WebsocketEventChannelMemberUpdated, "", "channel", "", nil, "")
+		event.Add("channelMember", string(member))
+		joined := model.NewWebSocketEvent(model.WebsocketEventUserAdded, "", "channel", "", nil, "")
+		joined.Add("user_id", "bob")
+		for _, e := range []*model.WebSocketEvent{joined, event} {
+			payload, err := e.ToJSON()
+			if err != nil {
+				t.Errorf("encode event: %v", err)
+				return
+			}
+			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+				t.Errorf("write event: %v", err)
+				return
+			}
 		}
 		_, _, _ = conn.ReadMessage()
 	}))
 	defer server.Close()
 	defer close(stop)
 	api := &notificationFreeSocketAPI{
-		siteURL: server.URL, values: map[string][]byte{indexKey: []byte("{}")},
-		received: make(chan string, 1), revoked: make(chan string, 1),
+		siteURL: server.URL, values: map[string][]byte{},
+		received: make(chan string, 4), revoked: make(chan string, 1),
 	}
 	p := &Feature{
 		botID: "selector", wake: make(chan struct{}, 1),
@@ -153,12 +160,21 @@ func TestNotificationFreeWebSocketJoin(t *testing.T) {
 	}
 	close(send)
 	select {
-	case id := <-api.received:
-		if id != "channel" {
-			t.Fatalf("unexpected channel %q", id)
+	case raw := <-api.received:
+		var queued queuedEvent
+		if err := json.Unmarshal([]byte(raw), &queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued.Kind != "role" || queued.ChannelID != "channel" || !queued.Admin {
+			t.Fatalf("unexpected queued event %#v", queued)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("join event was not processed")
+		t.Fatal("role event was not queued")
+	}
+	select {
+	case raw := <-api.received:
+		t.Fatalf("membership WebSocket event was queued: %s", raw)
+	case <-time.After(100 * time.Millisecond):
 	}
 	cancel()
 	select {

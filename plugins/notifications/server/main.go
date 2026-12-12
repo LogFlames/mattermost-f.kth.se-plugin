@@ -63,8 +63,8 @@ func (p *Plugin) OnActivate() error {
 		return err
 	}
 	selector, err := bot.EnsureAllowExisting(p.API, model.Bot{
-		Username: "notification-free-bot", DisplayName: "Notification-free channels",
-		Description: "Controls channel notification preferences.",
+		Username: "notification-free-bot", DisplayName: "Notification-free channel 🔕 (if I am admin)",
+		Description: "If I am a channel admin here, all notifications are disabled for this channel. Recommended channel suffix: (🔕)",
 	})
 	if err != nil {
 		return err
@@ -100,20 +100,22 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 	p.handleNewUserNotifications(user)
 }
 
-func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, _ *model.ChannelMember, _ *model.User) {
-	p.membershipChanged()
+func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
+	if feature := p.feature(); feature != nil && member != nil {
+		feature.MemberJoined(member.ChannelId, member.UserId)
+	}
 }
 
-func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, _ *model.ChannelMember, _ *model.User) {
-	p.membershipChanged()
+func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
+	if feature := p.feature(); feature != nil && member != nil {
+		feature.MemberLeft(member.ChannelId, member.UserId)
+	}
 }
 
-func (p *Plugin) membershipChanged() {
+func (p *Plugin) feature() *notificationfree.Feature {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	if p.notificationFree != nil {
-		p.notificationFree.MembershipChanged()
-	}
+	return p.notificationFree
 }
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {

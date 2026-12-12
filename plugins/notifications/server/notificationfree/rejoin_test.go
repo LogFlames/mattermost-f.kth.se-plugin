@@ -2,8 +2,6 @@ package notificationfree
 
 import (
 	"testing"
-
-	"github.com/mattermost/mattermost/server/public/model"
 )
 
 func TestNotificationFreeRapidRejoin(t *testing.T) {
@@ -12,14 +10,10 @@ func TestNotificationFreeRapidRejoin(t *testing.T) {
 	if err := p.reconcileChannel(channel, true); err != nil {
 		t.Fatal(err)
 	}
-	leave := model.NewWebSocketEvent(model.WebsocketEventUserRemoved, "", channel.Id, "", nil, "")
-	leave.Add("user_id", "alice")
-	join := model.NewWebSocketEvent(model.WebsocketEventUserAdded, "", channel.Id, "", nil, "")
-	join.Add("user_id", "alice")
-	if err := p.recordEvent(leave, false); err != nil {
+	if err := p.recordMembership("leave", channel.Id, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.recordEvent(join, false); err != nil {
+	if err := p.recordMembership("join", channel.Id, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.processEvents(); err != nil {

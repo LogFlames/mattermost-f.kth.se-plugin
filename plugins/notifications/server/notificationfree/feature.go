@@ -3,6 +3,8 @@ package notificationfree
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
@@ -29,10 +31,19 @@ type Feature struct {
 	wake           chan struct{}
 	eventLock      sync.Mutex
 	lastEvent      int64
+	// batchDelay lets a burst of membership events accumulate before a pass.
+	batchDelay      time.Duration
+	baselined       atomic.Bool
+	reconcileNeeded atomic.Bool
 }
 
+const defaultBatchDelay = 250 * time.Millisecond
+
 func New(api plugin.API, config Config, selectorBotID, reportingBotID string) *Feature {
-	return &Feature{api: api, config: config, botID: selectorBotID, reportingBotID: reportingBotID}
+	return &Feature{
+		api: api, config: config, botID: selectorBotID, reportingBotID: reportingBotID,
+		batchDelay: defaultBatchDelay,
+	}
 }
 
 func (p *Feature) Configure(config Config) {
@@ -58,7 +69,30 @@ func (p *Feature) Stop() {
 	}
 }
 
-func (p *Feature) MembershipChanged() {
+// MemberJoined and MemberLeft durably queue channel membership changes
+// reported by Mattermost hooks; the worker processes them in batches.
+func (p *Feature) MemberJoined(channelID, userID string) {
+	p.memberChanged("join", channelID, userID)
+}
+
+func (p *Feature) MemberLeft(channelID, userID string) {
+	p.memberChanged("leave", channelID, userID)
+}
+
+func (p *Feature) memberChanged(kind, channelID, userID string) {
+	if !p.getConfiguration().Enabled || channelID == "" || userID == "" {
+		return
+	}
+	if userID == p.botID {
+		// The selector bot's own membership changes which channels are eligible.
+		p.reconcileNeeded.Store(true)
+		p.signal()
+		return
+	}
+	if err := p.recordMembership(kind, channelID, userID); err != nil {
+		p.reconcileNeeded.Store(true)
+		p.reportError("Could not queue notification-free membership change", "channel_id", channelID, "user_id", userID, "error", err)
+	}
 	p.signal()
 }
 

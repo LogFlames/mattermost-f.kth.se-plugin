@@ -14,7 +14,8 @@ type activationTestAPI struct {
 	teamsForUser string
 }
 
-func (a *activationTestAPI) GetPluginID() string { return "notifications" }
+func (a *activationTestAPI) GetPluginID() string                         { return "notifications" }
+func (a *activationTestAPI) KVList(int, int) ([]string, *model.AppError) { return nil, nil }
 func (a *activationTestAPI) KVSetWithOptions(string, []byte, model.PluginKVSetOptions) (bool, *model.AppError) {
 	return true, nil
 }

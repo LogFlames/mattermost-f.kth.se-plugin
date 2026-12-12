@@ -62,10 +62,19 @@ The list is read-only: change the bot's membership or channel-admin role to
 change which channels are eligible.
 
 The first enablement establishes a baseline without changing existing
-members. The feature uses an authenticated bot WebSocket and persists events
-and membership snapshots to reconcile net changes after interruptions and
-restarts. Rapid changes superseded before processing, including changes that
-reverse during a disconnect, cannot be recovered. Work is paused while the
-feature is disabled and pending updates are revalidated when it resumes. The
+members. Channel joins and leaves are reported by Mattermost's channel
+membership hooks and durably queued; a worker processes them in batches,
+reading each channel's state once and saving it once per bounded chunk of
+members rather than once per member. Only the notification-free bot's
+channel-admin changes arrive over an authenticated bot WebSocket. The worker
+also compares every channel's saved state with its current members at least
+once a minute, which retries failed updates and recovers net membership and
+role changes missed by hooks or during WebSocket interruptions. The plugin
+assumes a single server node. A membership change
+whose hook could not be queued, including a rapid leave and rejoin, cannot be
+recovered unless the net membership differs. Updates whose outcome is unknown
+after a restart may be repeated, which can overwrite a preference the member
+changed in the meantime. Work is paused while the feature is disabled and queued events are
+discarded; re-enabling reconciles net changes. The
 configured Mattermost SiteURL must be
 reachable by the plugin over HTTPS (HTTP is permitted only on loopback).

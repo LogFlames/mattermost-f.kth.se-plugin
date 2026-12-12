@@ -21,7 +21,7 @@ func TestNotificationFreeRoleEvent(t *testing.T) {
 	}
 	event := model.NewWebSocketEvent(model.WebsocketEventChannelMemberUpdated, "", "", p.botID, nil, "")
 	event.Add("channelMember", string(memberJSON))
-	if err := p.recordEvent(event, false); err != nil {
+	if err := p.recordEvent(event); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.processEvents(); err != nil {
@@ -31,7 +31,7 @@ func TestNotificationFreeRoleEvent(t *testing.T) {
 		t.Fatalf("admin event updates: %#v", api.updates)
 	}
 	api.updates = make(map[string]map[string]string)
-	if err := p.recordEvent(event, false); err != nil {
+	if err := p.recordEvent(event); err != nil {
 		t.Fatal(err)
 	}
 	api.members[0].SchemeAdmin = false

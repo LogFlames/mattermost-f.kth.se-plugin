@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -21,12 +22,19 @@ type notificationFreeTestAPI struct {
 	auditErr    *model.AppError
 	posts       []*model.Post
 	logs        []string
+	stateSaves  int
+	listings    int
+	// leftUsers makes updates fail as if the user had already left the channel.
+	leftUsers map[string]bool
 }
 
 func (a *notificationFreeTestAPI) KVGet(key string) ([]byte, *model.AppError) {
 	return a.values[key], nil
 }
 func (a *notificationFreeTestAPI) KVSet(key string, value []byte) *model.AppError {
+	if strings.HasPrefix(key, channelPrefix) {
+		a.stateSaves++
+	}
 	a.values[key] = append([]byte(nil), value...)
 	return nil
 }
@@ -72,6 +80,7 @@ func (a *notificationFreeTestAPI) GetChannelMembersForUser(_, _ string, page, _ 
 	return []*model.ChannelMember{&member}, nil
 }
 func (a *notificationFreeTestAPI) GetChannelMembers(_ string, page, _ int) (model.ChannelMembers, *model.AppError) {
+	a.listings++
 	if page > 0 {
 		return nil, nil
 	}
@@ -94,6 +103,9 @@ func (a *notificationFreeTestAPI) GetUser(id string) (*model.User, *model.AppErr
 func (a *notificationFreeTestAPI) UpdateChannelMemberNotifications(_, id string, props map[string]string) (*model.ChannelMember, *model.AppError) {
 	if a.fail == id {
 		return nil, &model.AppError{StatusCode: http.StatusInternalServerError}
+	}
+	if a.leftUsers[id] {
+		return nil, &model.AppError{StatusCode: http.StatusNotFound}
 	}
 	a.updates[id] = props
 	return &model.ChannelMember{UserId: id}, nil
@@ -244,9 +256,7 @@ func TestNotificationFreeJoinWithoutAdmin(t *testing.T) {
 func TestNotificationFreeJoinDuringInitialBaseline(t *testing.T) {
 	p, api, channel := notificationFreeTestPlugin()
 	api.members[0].SchemeAdmin = true
-	event := model.NewWebSocketEvent(model.WebsocketEventUserAdded, "", channel.Id, "", nil, "")
-	event.Add("user_id", "bob")
-	if err := p.recordEvent(event, true); err != nil {
+	if err := p.recordMembership("join", channel.Id, "bob"); err != nil {
 		t.Fatal(err)
 	}
 	api.members = append(api.members, model.ChannelMember{UserId: "bob"})
@@ -260,7 +270,8 @@ func TestNotificationFreeJoinDuringInitialBaseline(t *testing.T) {
 		t.Fatalf("baseline join updates: %#v", api.updates)
 	}
 	api.updates = make(map[string]map[string]string)
-	if err := p.recordEvent(event, false); err != nil {
+	api.values[indexKey] = []byte("{}")
+	if err := p.recordMembership("join", channel.Id, "bob"); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.processEvents(); err != nil {

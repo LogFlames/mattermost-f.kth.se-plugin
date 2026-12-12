@@ -7,44 +7,74 @@ import (
 	"net"
 	"net/url"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
-	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 )
 
 func (p *Feature) startWorker() error {
-	lock, err := cluster.NewMutex(p.api, "notification_free_worker")
-	if err != nil {
-		return err
-	}
 	p.configLock.Lock()
 	p.wake = make(chan struct{}, 1)
 	p.configLock.Unlock()
 	p.worker = worker.Start(context.Background(), func(ctx context.Context) {
-		if err := lock.LockWithContext(ctx); err != nil {
-			return
-		}
-		defer lock.Unlock()
 		p.run(ctx)
 	})
 	return nil
 }
 
+const (
+	// reconcileInterval is the longest time between snapshot comparisons, so
+	// continuous traffic cannot postpone recovery indefinitely. It also
+	// bounds how soon failed work is retried.
+	reconcileInterval = time.Minute
+)
+
 func (p *Feature) run(ctx context.Context) {
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		p.maintainRoleStream(ctx)
+	}()
+	defer func() { <-streamDone }()
+	var initialRoles map[string]bool
+	var lastReconcile time.Time
+	ticker := time.NewTicker(reconcileInterval)
+	defer ticker.Stop()
 	for ctx.Err() == nil {
-		if !p.getConfiguration().Enabled {
-			if _, ok := worker.Wait(ctx, p.wake, 10*time.Second); !ok {
+		if p.getConfiguration().Enabled {
+			p.runPass(&initialRoles, &lastReconcile)
+		} else {
+			// Re-enabling reconciles net changes, so nothing is kept meanwhile.
+			p.reconcileNeeded.Store(true)
+			p.discardEvents()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-p.wake:
+			if _, ok := worker.Wait(ctx, nil, p.batchDelay); !ok {
 				return
 			}
-			continue
 		}
-		if err := p.listen(ctx); err != nil && ctx.Err() == nil {
-			p.reportError("Notifications event connection failed", "error", err)
+	}
+}
+
+// maintainRoleStream keeps the WebSocket connection used for the selector
+// bot's role changes alive, independently of queue processing.
+func (p *Feature) maintainRoleStream(ctx context.Context) {
+	for ctx.Err() == nil {
+		if p.getConfiguration().Enabled {
+			err := p.listen(ctx)
+			if err == nil {
+				continue
+			}
+			if ctx.Err() == nil {
+				p.reportError("Notifications event connection failed", "error", err)
+			}
 		}
-		if _, ok := worker.Wait(ctx, p.wake, 10*time.Second); !ok {
+		if _, ok := worker.Wait(ctx, nil, 10*time.Second); !ok {
 			return
 		}
 	}
@@ -75,20 +105,6 @@ func (p *Feature) websocketURL() (string, error) {
 }
 
 func (p *Feature) listen(ctx context.Context) error {
-	index, appErr := p.api.KVGet(indexKey)
-	if appErr != nil {
-		return appErr
-	}
-	var initializing atomic.Bool
-	initializing.Store(index == nil)
-	var initialRoles map[string]bool
-	if initializing.Load() {
-		var err error
-		initialRoles, err = p.initialRoles()
-		if err != nil {
-			return fmt.Errorf("load initial notification-free roles: %w", err)
-		}
-	}
 	endpoint, err := p.websocketURL()
 	if err != nil {
 		return err
@@ -147,13 +163,10 @@ func (p *Feature) listen(ctx context.Context) error {
 					readerErrors <- errors.New("notification-free WebSocket closed")
 					return
 				}
-				switch event.EventType() {
-				case model.WebsocketEventUserAdded, model.WebsocketEventUserRemoved, model.WebsocketEventChannelMemberUpdated:
-					if p.getConfiguration().Enabled {
-						if err := p.recordEvent(event, initializing.Load()); err != nil {
-							readerErrors <- err
-							return
-						}
+				if event.EventType() == model.WebsocketEventChannelMemberUpdated && p.getConfiguration().Enabled {
+					if err := p.recordEvent(event); err != nil {
+						readerErrors <- err
+						return
 					}
 					p.signal()
 				}
@@ -179,7 +192,6 @@ func (p *Feature) listen(ctx context.Context) error {
 		return errors.New("notification-free WebSocket authentication timed out")
 	case <-authenticated:
 	}
-	p.runPass(&initializing, initialRoles)
 	for {
 		select {
 		case <-ctx.Done():
@@ -187,32 +199,45 @@ func (p *Feature) listen(ctx context.Context) error {
 		case <-renew.C:
 			return nil
 		case <-ticker.C:
-		case <-p.wake:
+			if !p.getConfiguration().Enabled {
+				return nil
+			}
 		case err := <-readerErrors:
 			return err
 		}
-		if !p.getConfiguration().Enabled {
-			return nil
-		}
-		p.runPass(&initializing, initialRoles)
 	}
 }
 
-func (p *Feature) runPass(initializing *atomic.Bool, initialRoles map[string]bool) {
-	if !initializing.Load() {
-		if err := p.processEvents(); err != nil {
-			p.reportError("Could not process notification-free events", "error", err)
-			return
-		}
-	}
-	if err := p.reconcileWithInitialRoles(initialRoles); err != nil {
-		p.reportError("Could not reconcile notification-free channels", "error", err)
+func (p *Feature) runPass(initialRoles *map[string]bool, lastReconcile *time.Time) {
+	index, appErr := p.api.KVGet(indexKey)
+	if appErr != nil {
+		p.reportError("Could not read notification-free channel index", "error", appErr)
 		return
 	}
-
-	initializing.Store(false)
+	if index == nil {
+		if *initialRoles == nil {
+			roles, err := p.initialRoles()
+			if err != nil {
+				p.reportError("Could not load initial notification-free roles", "error", err)
+				return
+			}
+			*initialRoles = roles
+		}
+		*lastReconcile = time.Now()
+		if err := p.reconcileWithInitialRoles(*initialRoles); err != nil {
+			p.reportError("Could not reconcile notification-free channels", "error", err)
+			return
+		}
+		*initialRoles = nil
+	}
 	if err := p.processEvents(); err != nil {
 		p.reportError("Could not process notification-free events", "error", err)
+	}
+	if p.reconcileNeeded.Swap(false) || lastReconcile.IsZero() || time.Since(*lastReconcile) >= reconcileInterval {
+		*lastReconcile = time.Now()
+		if err := p.reconcileWithInitialRoles(nil); err != nil {
+			p.reportError("Could not reconcile notification-free channels", "error", err)
+		}
 	}
 }
 

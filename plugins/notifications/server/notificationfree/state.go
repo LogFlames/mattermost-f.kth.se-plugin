@@ -180,18 +180,11 @@ func (p *Feature) updateMember(channel *model.Channel, userID string, admin bool
 		}
 		return err
 	}
-	level := model.ChannelNotifyAll
-	if admin {
-		level = model.ChannelNotifyMention
-	}
 	config = p.getConfiguration()
 	if !config.Enabled || (channel.Name == model.DefaultChannelName && !config.IncludeTownSquare) {
 		return errors.New("notification-free channel handling disabled")
 	}
-	_, err = p.api.UpdateChannelMemberNotifications(channel.Id, userID, map[string]string{
-		model.DesktopNotifyProp: level, model.PushNotifyProp: level,
-		model.DesktopThreadsNotifyProp: model.ChannelNotifyAll, model.PushThreadsNotifyProp: model.ChannelNotifyAll,
-	})
+	_, err = p.api.UpdateChannelMemberNotifications(channel.Id, userID, notificationProps(admin))
 	if err != nil {
 		return err
 	}
