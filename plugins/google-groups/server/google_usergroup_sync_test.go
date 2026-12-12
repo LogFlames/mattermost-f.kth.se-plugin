@@ -33,6 +33,12 @@ type usergroupSyncTestAPI struct {
 	failSaveKey       string
 	failAlertSaveOnce bool
 	failAfterAlert    bool
+	reportMembers     map[string]*model.ChannelMember
+	reportRoleUpdates int
+	reportJoinFail    bool
+	reportRoleFail    bool
+	reportRoleUnknown bool
+	reportMentionDeny bool
 }
 
 type usergroupWorkerTestAPI struct {
@@ -174,11 +180,126 @@ func (a *usergroupSyncTestAPI) GetGroupByName(name string) (*model.Group, *model
 	return &model.Group{Id: name}, nil
 }
 
+func (a *usergroupSyncTestAPI) GetChannel(id string) (*model.Channel, *model.AppError) {
+	return &model.Channel{Id: id, Type: model.ChannelTypePrivate}, nil
+}
+
+func (a *usergroupSyncTestAPI) GetChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError) {
+	member := a.reportMembers[channelID]
+	if member == nil || member.UserId != userID {
+		return nil, testAppError(http.StatusNotFound)
+	}
+	copy := *member
+	return &copy, nil
+}
+
+func (a *usergroupSyncTestAPI) AddChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError) {
+	if a.reportJoinFail {
+		return nil, testAppError(http.StatusInternalServerError)
+	}
+	if a.reportMembers == nil {
+		a.reportMembers = make(map[string]*model.ChannelMember)
+	}
+	member := &model.ChannelMember{ChannelId: channelID, UserId: userID, Roles: model.ChannelUserRoleId}
+	a.reportMembers[channelID] = member
+	copy := *member
+	return &copy, nil
+}
+
+func (a *usergroupSyncTestAPI) UpdateChannelMemberRoles(channelID, userID, roles string) (*model.ChannelMember, *model.AppError) {
+	a.reportRoleUpdates++
+	if a.reportRoleFail {
+		return nil, testAppError(http.StatusInternalServerError)
+	}
+	if a.reportRoleUnknown {
+		return nil, nil
+	}
+	member := a.reportMembers[channelID]
+	if member == nil || member.UserId != userID {
+		return nil, testAppError(http.StatusNotFound)
+	}
+	member.Roles = roles
+	member.SchemeAdmin = true
+	copy := *member
+	return &copy, nil
+}
+
+func (a *usergroupSyncTestAPI) HasPermissionToChannel(userID, channelID string, permission *model.Permission) bool {
+	if permission == model.PermissionUseChannelMentions {
+		member := a.reportMembers[channelID]
+		return !a.reportMentionDeny && member != nil && member.UserId == userID && member.SchemeAdmin
+	}
+	return a.googleGroupSyncTestAPI.HasPermissionToChannel(userID, channelID, permission)
+}
+
 func (a *usergroupSyncTestAPI) GetUserByEmail(email string) (*model.User, *model.AppError) {
 	if a.lookupFail {
 		return nil, testAppError(http.StatusInternalServerError)
 	}
 	return a.googleGroupSyncTestAPI.GetUserByEmail(email)
+}
+
+func TestGoogleUsergroupReportBotChannelAdmin(t *testing.T) {
+	channelID := model.NewId()
+	api := &usergroupSyncTestAPI{
+		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}}},
+		posts:                  map[string]*model.Post{},
+		reportMembers: map[string]*model.ChannelMember{
+			channelID: {ChannelId: channelID, UserId: "bot", Roles: "channel_user custom_role"},
+		},
+	}
+	config := &configuration{GoogleGroupsUsergroupSyncReportChannelID: channelID}
+	p := &Plugin{configuration: config, pluginBot: model.Bot{UserId: "bot"}}
+	p.SetAPI(api)
+	changes := []usergroupChanges{{usergroup: "@target", add: []*model.User{{Id: "user", Username: "user"}}}}
+	run := func() error { return p.updateUsergroupReport(context.Background(), config, changes) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := p.updateUsergroupReport(ctx, config, changes); err == nil || api.reportRoleUpdates != 0 {
+		t.Fatalf("cancelled run changed permissions: err=%v updates=%d", err, api.reportRoleUpdates)
+	}
+	if err := p.updateUsergroupReport(context.Background(), config.Clone(), changes); err == nil || api.reportRoleUpdates != 0 {
+		t.Fatalf("stale configuration changed permissions: err=%v updates=%d", err, api.reportRoleUpdates)
+	}
+	api.reportRoleFail = true
+	if err := run(); err == nil || len(api.posts) != 0 {
+		t.Fatalf("role failure must prevent posting: err=%v posts=%v", err, api.posts)
+	}
+	api.reportRoleFail = false
+	api.reportRoleUnknown = true
+	if err := run(); err == nil || len(api.posts) != 0 {
+		t.Fatalf("unconfirmed role must prevent posting: err=%v posts=%v", err, api.posts)
+	}
+	api.reportRoleUnknown = false
+	api.reportMentionDeny = true
+	if err := run(); err == nil || len(api.posts) != 0 {
+		t.Fatalf("denied mention permission must prevent posting: err=%v posts=%v", err, api.posts)
+	}
+	api.reportMentionDeny = false
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	member := api.reportMembers[channelID]
+	if member.Roles != "channel_user custom_role channel_admin" || !member.SchemeAdmin || api.reportRoleUpdates != 3 {
+		t.Fatalf("roles not preserved or promotion not idempotent: member=%+v updates=%d", member, api.reportRoleUpdates)
+	}
+	if err := run(); err != nil || api.reportRoleUpdates != 3 || api.creates != 2 {
+		t.Fatalf("unchanged run repeated promotion or posts: err=%v updates=%d creates=%d", err, api.reportRoleUpdates, api.creates)
+	}
+	other := config.Clone()
+	other.GoogleGroupsUsergroupSyncReportChannelID = model.NewId()
+	p.setConfiguration(other)
+	config = other
+	api.reportJoinFail = true
+	if err := run(); err == nil || api.creates != 2 {
+		t.Fatalf("join failure must prevent posting: err=%v creates=%d", err, api.creates)
+	}
+	api.reportJoinFail = false
+	if err := run(); err != nil || !api.reportMembers[other.GoogleGroupsUsergroupSyncReportChannelID].SchemeAdmin ||
+		!api.reportMembers[channelID].SchemeAdmin {
+		t.Fatalf("new channel was not joined and promoted: err=%v members=%+v", err, api.reportMembers)
+	}
 }
 
 func (a *usergroupSyncTestAPI) GetGroupMemberUsers(_ string, page, perPage int) ([]*model.User, *model.AppError) {
