@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"encoding/json"
@@ -11,9 +11,7 @@ import (
 )
 
 const (
-	indexKey      = "notification_free_channels"
-	channelPrefix = "notification_free_channel_"
-	pageSize      = 200
+	pageSize = 200
 )
 
 type channelState struct {
@@ -23,7 +21,7 @@ type channelState struct {
 }
 
 func (p *Feature) loadState(channelID string) (*channelState, error) {
-	data, err := p.api.KVGet(channelPrefix + channelID)
+	data, err := p.api.KVGet(p.definition.ChannelPrefix + channelID)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +43,7 @@ func (p *Feature) saveState(channelID string, state *channelState) error {
 	if err != nil {
 		return err
 	}
-	if appErr := p.api.KVSet(channelPrefix+channelID, data); appErr != nil {
+	if appErr := p.api.KVSet(p.definition.ChannelPrefix+channelID, data); appErr != nil {
 		return appErr
 	}
 	return nil
@@ -95,7 +93,8 @@ func (p *Feature) reconcileChannelWithInitialRole(channel *model.Channel, baseli
 	if err != nil {
 		return err
 	}
-	if baseline {
+	firstBackfill := baseline && state == nil && initialRole != nil
+	if baseline && state == nil {
 		initialAdmin := admin
 		if initialRole != nil {
 			initialAdmin = *initialRole
@@ -112,6 +111,10 @@ func (p *Feature) reconcileChannelWithInitialRole(channel *model.Channel, baseli
 	if roleChanged {
 		for id := range members {
 			state.Pending[id] = admin
+		}
+	} else if firstBackfill && admin {
+		for id := range members {
+			state.Pending[id] = true
 		}
 	} else if admin {
 		for id := range members {
@@ -137,7 +140,7 @@ func (p *Feature) reconcileChannelWithInitialRole(channel *model.Channel, baseli
 			return nil
 		}
 		if err := p.updateMember(channel, userID, targetAdmin); err != nil {
-			p.reportError("Could not update channel notification preferences", "channel_id", channel.Id, "user_id", userID, "error", err)
+			p.reportError("Could not update "+p.definition.Name+" channel preferences", "channel_id", channel.Id, "user_id", userID, "error", err)
 			continue
 		}
 		delete(state.Pending, userID)
@@ -182,9 +185,9 @@ func (p *Feature) updateMember(channel *model.Channel, userID string, admin bool
 	}
 	config = p.getConfiguration()
 	if !config.Enabled || (channel.Name == model.DefaultChannelName && !config.IncludeTownSquare) {
-		return errors.New("notification-free channel handling disabled")
+		return errors.New("channel selector handling disabled")
 	}
-	_, err = p.api.UpdateChannelMemberNotifications(channel.Id, userID, notificationProps(admin))
+	err = p.definition.UpdateMember(p.api, channel.Id, userID, admin)
 	if err != nil {
 		return err
 	}
@@ -196,7 +199,7 @@ func (p *Feature) reconcile() error {
 }
 
 func (p *Feature) reconcileWithInitialRoles(initialRoles map[string]bool) error {
-	data, appErr := p.api.KVGet(indexKey)
+	data, appErr := p.api.KVGet(p.definition.IndexKey)
 	if appErr != nil {
 		return appErr
 	}
@@ -236,7 +239,7 @@ func (p *Feature) reconcileWithInitialRoles(initialRoles map[string]bool) error 
 				initialRole = &role
 			}
 			if err := p.reconcileChannelWithInitialRole(channel, channelBaseline, initialRole); err != nil {
-				p.reportError("Could not reconcile notification-free channel", "channel_id", channel.Id, "error", err)
+				p.reportError("Could not reconcile "+p.definition.Name+" channel", "channel_id", channel.Id, "error", err)
 				return err
 			}
 		}
@@ -250,12 +253,12 @@ func (p *Feature) reconcileWithInitialRoles(initialRoles map[string]bool) error 
 	}
 	for channelID := range known {
 		if !current[channelID] && strings.TrimSpace(channelID) != "" {
-			if appErr := p.api.KVDelete(channelPrefix + channelID); appErr != nil {
+			if appErr := p.api.KVDelete(p.definition.ChannelPrefix + channelID); appErr != nil {
 				return appErr
 			}
 		}
 	}
-	if appErr := p.api.KVSet(indexKey, encoded); appErr != nil {
+	if appErr := p.api.KVSet(p.definition.IndexKey, encoded); appErr != nil {
 		return appErr
 	}
 	return nil

@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"net/http"
@@ -18,6 +18,8 @@ type notificationFreeTestAPI struct {
 	users       map[string]*model.User
 	updates     map[string]map[string]string
 	fail        string
+	failIndex   bool
+	updateCalls map[string]int
 	channelName string
 	auditErr    *model.AppError
 	posts       []*model.Post
@@ -32,6 +34,9 @@ func (a *notificationFreeTestAPI) KVGet(key string) ([]byte, *model.AppError) {
 	return a.values[key], nil
 }
 func (a *notificationFreeTestAPI) KVSet(key string, value []byte) *model.AppError {
+	if key == indexKey && a.failIndex {
+		return &model.AppError{StatusCode: http.StatusInternalServerError}
+	}
 	if strings.HasPrefix(key, channelPrefix) {
 		a.stateSaves++
 	}
@@ -101,6 +106,7 @@ func (a *notificationFreeTestAPI) GetUser(id string) (*model.User, *model.AppErr
 	return nil, &model.AppError{StatusCode: http.StatusNotFound}
 }
 func (a *notificationFreeTestAPI) UpdateChannelMemberNotifications(_, id string, props map[string]string) (*model.ChannelMember, *model.AppError) {
+	a.updateCalls[id]++
 	if a.fail == id {
 		return nil, &model.AppError{StatusCode: http.StatusInternalServerError}
 	}
@@ -134,9 +140,10 @@ func notificationFreeTestPlugin() (*Feature, *notificationFreeTestAPI, *model.Ch
 			"bob":         {Id: "bob"},
 			"another-bot": {Id: "another-bot", IsBot: true},
 		},
-		updates: make(map[string]map[string]string),
+		updates:     make(map[string]map[string]string),
+		updateCalls: make(map[string]int),
 	}
-	p := New(api, Config{Enabled: true, IncludeTownSquare: true}, "selector", "reporter")
+	p := newTestFeature(api, Config{Enabled: true, IncludeTownSquare: true}, "selector", "reporter")
 	return p, api, &model.Channel{Id: "channel", Name: "general"}
 }
 
@@ -223,7 +230,7 @@ func TestNotificationFreeReconcilesAfterRestart(t *testing.T) {
 	api.members[0].SchemeAdmin = true
 	api.members = append(api.members, model.ChannelMember{UserId: "bob"})
 	restarted := &Feature{
-		botID:  "selector",
+		botID: "selector", definition: testDefinition(),
 		config: Config{Enabled: true, IncludeTownSquare: true},
 	}
 	restarted.api = api

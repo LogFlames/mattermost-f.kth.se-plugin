@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"context"
@@ -71,7 +71,7 @@ func (p *Feature) maintainRoleStream(ctx context.Context) {
 				continue
 			}
 			if ctx.Err() == nil {
-				p.reportError("Notifications event connection failed", "error", err)
+				p.reportError(p.definition.Name+" event connection failed", "error", err)
 			}
 		}
 		if _, ok := worker.Wait(ctx, nil, 10*time.Second); !ok {
@@ -147,11 +147,11 @@ func (p *Feature) listen(ctx context.Context) error {
 			select {
 			case response, ok := <-ws.ResponseChannel:
 				if !ok {
-					readerErrors <- errors.New("notification-free WebSocket closed")
+					readerErrors <- errors.New("channel selector WebSocket closed")
 					return
 				}
 				if response.Status != model.StatusOk {
-					readerErrors <- errors.New("notification-free WebSocket authentication failed")
+					readerErrors <- errors.New("channel selector WebSocket authentication failed")
 					return
 				}
 				select {
@@ -160,7 +160,7 @@ func (p *Feature) listen(ctx context.Context) error {
 				}
 			case event, ok := <-ws.EventChannel:
 				if !ok {
-					readerErrors <- errors.New("notification-free WebSocket closed")
+					readerErrors <- errors.New("channel selector WebSocket closed")
 					return
 				}
 				if event.EventType() == model.WebsocketEventChannelMemberUpdated && p.getConfiguration().Enabled {
@@ -189,7 +189,7 @@ func (p *Feature) listen(ctx context.Context) error {
 	case err := <-readerErrors:
 		return err
 	case <-authTimeout.C:
-		return errors.New("notification-free WebSocket authentication timed out")
+		return errors.New("channel selector WebSocket authentication timed out")
 	case <-authenticated:
 	}
 	for {
@@ -209,34 +209,34 @@ func (p *Feature) listen(ctx context.Context) error {
 }
 
 func (p *Feature) runPass(initialRoles *map[string]bool, lastReconcile *time.Time) {
-	index, appErr := p.api.KVGet(indexKey)
+	index, appErr := p.api.KVGet(p.definition.IndexKey)
 	if appErr != nil {
-		p.reportError("Could not read notification-free channel index", "error", appErr)
+		p.reportError("Could not read "+p.definition.Name+" channel index", "error", appErr)
 		return
 	}
 	if index == nil {
 		if *initialRoles == nil {
 			roles, err := p.initialRoles()
 			if err != nil {
-				p.reportError("Could not load initial notification-free roles", "error", err)
+				p.reportError("Could not load initial "+p.definition.Name+" roles", "error", err)
 				return
 			}
 			*initialRoles = roles
 		}
 		*lastReconcile = time.Now()
 		if err := p.reconcileWithInitialRoles(*initialRoles); err != nil {
-			p.reportError("Could not reconcile notification-free channels", "error", err)
+			p.reportError("Could not reconcile "+p.definition.Name+" channels", "error", err)
 			return
 		}
 		*initialRoles = nil
 	}
 	if err := p.processEvents(); err != nil {
-		p.reportError("Could not process notification-free events", "error", err)
+		p.reportError("Could not process "+p.definition.Name+" events", "error", err)
 	}
 	if p.reconcileNeeded.Swap(false) || lastReconcile.IsZero() || time.Since(*lastReconcile) >= reconcileInterval {
 		*lastReconcile = time.Now()
 		if err := p.reconcileWithInitialRoles(nil); err != nil {
-			p.reportError("Could not reconcile notification-free channels", "error", err)
+			p.reportError("Could not reconcile "+p.definition.Name+" channels", "error", err)
 		}
 	}
 }

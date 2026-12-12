@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"context"
@@ -146,7 +146,7 @@ func TestNotificationFreeWebSocketRoleEvent(t *testing.T) {
 	}
 	p := &Feature{
 		botID: "selector", wake: make(chan struct{}, 1),
-		config: Config{Enabled: true, IncludeTownSquare: true},
+		config: Config{Enabled: true, IncludeTownSquare: true}, definition: testDefinition(),
 	}
 	p.api = api
 	ctx, cancel := context.WithCancel(context.Background())

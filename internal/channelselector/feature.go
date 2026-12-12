@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"fmt"
@@ -20,12 +20,21 @@ type Config struct {
 	AuditLevel        string
 }
 
+type Definition struct {
+	Name          string
+	IndexKey      string
+	ChannelPrefix string
+	EventPrefix   string
+	UpdateMember  func(api plugin.API, channelID, userID string, admin bool) *model.AppError
+}
+
 type Feature struct {
 	api            plugin.API
 	configLock     sync.RWMutex
 	config         Config
 	botID          string
 	reportingBotID string
+	definition     Definition
 	reporter       reporting.Reporter
 	worker         *worker.Group
 	wake           chan struct{}
@@ -39,10 +48,10 @@ type Feature struct {
 
 const defaultBatchDelay = 250 * time.Millisecond
 
-func New(api plugin.API, config Config, selectorBotID, reportingBotID string) *Feature {
+func New(api plugin.API, config Config, selectorBotID, reportingBotID string, definition Definition) *Feature {
 	return &Feature{
 		api: api, config: config, botID: selectorBotID, reportingBotID: reportingBotID,
-		batchDelay: defaultBatchDelay,
+		batchDelay: defaultBatchDelay, definition: definition,
 	}
 }
 
@@ -91,7 +100,7 @@ func (p *Feature) memberChanged(kind, channelID, userID string) {
 	}
 	if err := p.recordMembership(kind, channelID, userID); err != nil {
 		p.reconcileNeeded.Store(true)
-		p.reportError("Could not queue notification-free membership change", "channel_id", channelID, "user_id", userID, "error", err)
+		p.reportError("Could not queue "+p.definition.Name+" membership change", "channel_id", channelID, "user_id", userID, "error", err)
 	}
 	p.signal()
 }
@@ -122,8 +131,8 @@ func (p *Feature) auditChannelTransition(channel *model.Channel, admin bool) {
 	if !admin {
 		action = "is no longer"
 	}
-	message := fmt.Sprintf("Channel `%s` %s notification-free; member notification updates may still be pending.", channel.Id, action)
+	message := fmt.Sprintf("Channel `%s` %s %s; member notification updates may still be pending.", channel.Id, action, p.definition.Name)
 	if err := reporting.Audit(p.api, p.reportingBotID, config.AuditChannelID, message); err != nil {
-		p.reportError("Could not write notification-free audit", "channel_id", channel.Id, "error", err)
+		p.reportError("Could not write "+p.definition.Name+" audit", "channel_id", channel.Id, "error", err)
 	}
 }

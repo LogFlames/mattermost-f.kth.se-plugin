@@ -67,6 +67,10 @@ func TestActivationSeparatesReportingAndSelectorBots(t *testing.T) {
 	if selector.OwnerId != "other" || selector.DisplayName != "Original" {
 		t.Fatalf("existing selector bot was modified: %+v", selector)
 	}
+	muted := api.bots["muted-channel-bot"]
+	if muted == nil || muted.DisplayName != "Muted channel (if I am admin)" || muted.OwnerId != api.GetPluginID() {
+		t.Fatalf("muted-channel bot was not created: %+v", muted)
+	}
 	request := httptest.NewRequest(http.MethodGet, "/notification-free-channels", nil)
 	request.Header.Set("Mattermost-User-Id", "admin")
 	response := httptest.NewRecorder()

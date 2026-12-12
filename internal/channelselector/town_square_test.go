@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"testing"

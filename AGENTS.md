@@ -6,6 +6,8 @@
 - Share reusable worker mechanics and Mistral code, but keep schedules and
   feature-specific behavior independent. Reuse shared frontend libraries and
   factories rather than duplicating controls.
+- When deduplicating code, rename the shared files, tests, and symbols to
+  reflect their shared purpose rather than retaining a feature-specific name.
 - When a feature spans many related files, prefer a dedicated,
   idiomatically named subpackage where feasible. Refer to owned components by
   their specific names rather than masking them with generic local aliases.

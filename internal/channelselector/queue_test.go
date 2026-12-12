@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"fmt"
@@ -196,7 +196,7 @@ func TestNotificationFreeRunPassBaselinesThenProcessesJoins(t *testing.T) {
 	var roles map[string]bool
 	var last time.Time
 	p.runPass(&roles, &last)
-	if api.values[indexKey] == nil || len(api.updates) != 0 || roles != nil {
+	if api.values[indexKey] == nil || api.updates["alice"]["desktop"] != "mention" || roles != nil {
 		t.Fatalf("baseline pass: index %q updates %#v", api.values[indexKey], api.updates)
 	}
 	api.members = append(api.members, model.ChannelMember{UserId: "bob"})

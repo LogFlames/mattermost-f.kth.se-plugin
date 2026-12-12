@@ -6,8 +6,8 @@ import (
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/channelselector"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/notifications/server/notificationfree"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -15,15 +15,24 @@ import (
 type configuration struct {
 	NotificationFreeEnabled           bool
 	NotificationFreeIncludeTownSquare bool
+	MutedChannelEnabled               bool
+	MutedChannelIncludeTownSquare     bool
 	NewUserNotificationsEnabled       bool
 	ErrorChannelID                    string
 	AuditChannelID                    string
 	AuditLevel                        string
 }
 
-func (c configuration) notificationFree() notificationfree.Config {
-	return notificationfree.Config{
+func (c configuration) notificationFree() channelselector.Config {
+	return channelselector.Config{
 		Enabled: c.NotificationFreeEnabled, IncludeTownSquare: c.NotificationFreeIncludeTownSquare,
+		ErrorChannelID: c.ErrorChannelID, AuditChannelID: c.AuditChannelID, AuditLevel: c.AuditLevel,
+	}
+}
+
+func (c configuration) mutedChannel() channelselector.Config {
+	return channelselector.Config{
+		Enabled: c.MutedChannelEnabled, IncludeTownSquare: c.MutedChannelIncludeTownSquare,
 		ErrorChannelID: c.ErrorChannelID, AuditChannelID: c.AuditChannelID, AuditLevel: c.AuditLevel,
 	}
 }
@@ -34,7 +43,9 @@ type Plugin struct {
 	mu               sync.RWMutex
 	config           configuration
 	botID            string
-	notificationFree *notificationfree.Feature
+	notificationFree *channelselector.Feature
+	mutedChannel     *channelselector.Feature
+	notificationMu   sync.Mutex
 	reporter         reporting.Reporter
 }
 
@@ -48,6 +59,9 @@ func (p *Plugin) OnConfigurationChange() error {
 	p.config = config
 	if p.notificationFree != nil {
 		p.notificationFree.Configure(config.notificationFree())
+	}
+	if p.mutedChannel != nil {
+		p.mutedChannel.Configure(config.mutedChannel())
 	}
 	return nil
 }
@@ -69,14 +83,32 @@ func (p *Plugin) OnActivate() error {
 	if err != nil {
 		return err
 	}
+	mutedSelector, err := bot.EnsureAllowExisting(p.API, model.Bot{
+		Username: "muted-channel-bot", DisplayName: "Muted channel (if I am admin)",
+		Description: "If I am a channel admin here, this channel is muted for its members.",
+	})
+	if err != nil {
+		return err
+	}
 	p.mu.Lock()
 	p.botID = account.UserId
-	p.notificationFree = notificationfree.New(p.API, p.config.notificationFree(), selector.UserId, p.botID)
+	p.notificationFree = channelselector.New(p.API, p.config.notificationFree(), selector.UserId, p.botID, p.notificationFreeDefinition())
+	p.mutedChannel = channelselector.New(p.API, p.config.mutedChannel(), mutedSelector.UserId, p.botID, p.mutedChannelDefinition())
 	p.mu.Unlock()
 	if err := p.notificationFree.Start(); err != nil {
 		p.mu.Lock()
 		p.botID = ""
 		p.notificationFree = nil
+		p.mutedChannel = nil
+		p.mu.Unlock()
+		return err
+	}
+	if err := p.mutedChannel.Start(); err != nil {
+		p.notificationFree.Stop()
+		p.mu.Lock()
+		p.botID = ""
+		p.notificationFree = nil
+		p.mutedChannel = nil
 		p.mu.Unlock()
 		return err
 	}
@@ -89,9 +121,13 @@ func (p *Plugin) OnDeactivate() error {
 	if p.notificationFree != nil {
 		p.notificationFree.Stop()
 	}
+	if p.mutedChannel != nil {
+		p.mutedChannel.Stop()
+	}
 	p.mu.Lock()
 	p.botID = ""
 	p.notificationFree = nil
+	p.mutedChannel = nil
 	p.mu.Unlock()
 	return nil
 }
@@ -101,36 +137,53 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 }
 
 func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if feature := p.feature(); feature != nil && member != nil {
-		feature.MemberJoined(member.ChannelId, member.UserId)
+	if member != nil {
+		for _, feature := range p.features() {
+			feature.MemberJoined(member.ChannelId, member.UserId)
+		}
 	}
 }
 
 func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if feature := p.feature(); feature != nil && member != nil {
-		feature.MemberLeft(member.ChannelId, member.UserId)
+	if member != nil {
+		for _, feature := range p.features() {
+			feature.MemberLeft(member.ChannelId, member.UserId)
+		}
 	}
 }
 
-func (p *Plugin) feature() *notificationfree.Feature {
+func (p *Plugin) features() []*channelselector.Feature {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.notificationFree
+	var features []*channelselector.Feature
+	if p.notificationFree != nil {
+		features = append(features, p.notificationFree)
+	}
+	if p.mutedChannel != nil {
+		features = append(features, p.mutedChannel)
+	}
+	return features
 }
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/notification-free-channels" {
+	p.mu.RLock()
+	var feature *channelselector.Feature
+	switch r.URL.Path {
+	case "/notification-free-channels":
+		feature = p.notificationFree
+	case "/muted-channels":
+		feature = p.mutedChannel
+	default:
+		p.mu.RUnlock()
 		http.NotFound(w, r)
 		return
 	}
-	p.mu.RLock()
-	notificationFree := p.notificationFree
 	p.mu.RUnlock()
-	if notificationFree == nil {
-		http.Error(w, "Notification-free channels are unavailable.", http.StatusServiceUnavailable)
+	if feature == nil {
+		http.Error(w, "Channel settings are unavailable.", http.StatusServiceUnavailable)
 		return
 	}
-	notificationFree.ServeHTTP(w, r)
+	feature.ServeHTTP(w, r)
 }
 
 func main() {

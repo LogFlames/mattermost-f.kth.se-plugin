@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"encoding/json"
@@ -16,11 +16,11 @@ func (p *Feature) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	userID := r.Header.Get("Mattermost-User-Id")
 	if userID == "" {
-		fail(http.StatusUnauthorized, "Sign in to view notification-free channels.")
+		fail(http.StatusUnauthorized, "Sign in to view "+p.definition.Name+" channels.")
 		return
 	}
 	if !p.api.HasPermissionTo(userID, model.PermissionManageSystem) {
-		fail(http.StatusForbidden, "Only system admins can view notification-free channels across teams.")
+		fail(http.StatusForbidden, "Only system admins can view "+p.definition.Name+" channels across teams.")
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -31,7 +31,7 @@ func (p *Feature) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	config := p.getConfiguration()
 	channels, err := p.channelsForConsole(config.IncludeTownSquare)
 	if err != nil {
-		fail(http.StatusInternalServerError, "Could not load notification-free channels. Refresh to try again.")
+		fail(http.StatusInternalServerError, "Could not load "+p.definition.Name+" channels. Refresh to try again.")
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"channels": channels, "enabled": config.Enabled})
@@ -41,20 +41,20 @@ func (p *Feature) channelsForConsole(includeTownSquare bool) ([]*model.ChannelWi
 	channels := []*model.ChannelWithTeamData{}
 	teams, appErr := p.api.GetTeamsForUser(p.botID)
 	if appErr != nil {
-		p.reportError("Could not load notification-free channel teams", "error", appErr)
+		p.reportError("Could not load "+p.definition.Name+" channel teams", "error", appErr)
 		return nil, appErr
 	}
 	for _, team := range teams {
 		teamChannels, err := p.api.GetChannelsForTeamForUser(team.Id, p.botID, false)
 		if err != nil {
-			p.reportError("Could not load notification-free team channels", "team_id", team.Id, "error", err)
+			p.reportError("Could not load "+p.definition.Name+" team channels", "team_id", team.Id, "error", err)
 			return nil, err
 		}
 		adminChannels := make(map[string]bool)
 		for page := 0; ; page++ {
 			members, err := p.api.GetChannelMembersForUser(team.Id, p.botID, page, pageSize)
 			if err != nil {
-				p.reportError("Could not load notification-free bot channel roles", "team_id", team.Id, "error", err)
+				p.reportError("Could not load "+p.definition.Name+" bot channel roles", "team_id", team.Id, "error", err)
 				return nil, err
 			}
 			for _, member := range members {

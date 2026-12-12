@@ -1,4 +1,4 @@
-package notificationfree
+package channelselector
 
 import (
 	"encoding/json"
@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	eventPrefix = "notification_free_event_"
 	// membershipChunkSize bounds the work replayed after a crash and how often
 	// a channel snapshot is rewritten while a large burst is processed.
 	membershipChunkSize = 100
@@ -39,21 +38,21 @@ func (e queuedEvent) valid() bool {
 // recordEvent queues a role change of the selector bot received over the WebSocket.
 func (p *Feature) recordEvent(event *model.WebSocketEvent) error {
 	if event.EventType() != model.WebsocketEventChannelMemberUpdated {
-		return errors.New("unsupported notification-free event")
+		return errors.New("unsupported channel selector event")
 	}
 	raw, ok := event.GetData()["channelMember"].(string)
 	if !ok {
-		return errors.New("invalid notification-free channel-member event")
+		return errors.New("invalid channel selector member event")
 	}
 	var member model.ChannelMember
 	if err := json.Unmarshal([]byte(raw), &member); err != nil {
-		return fmt.Errorf("decode notification-free channel-member event: %w", err)
+		return fmt.Errorf("decode channel selector member event: %w", err)
 	}
 	if member.UserId != p.botID {
 		return nil
 	}
 	if member.ChannelId == "" {
-		return errors.New("notification-free channel-member event has no channel")
+		return errors.New("channel selector member event has no channel")
 	}
 	return p.enqueue(queuedEvent{Kind: "role", ChannelID: member.ChannelId, Admin: member.SchemeAdmin})
 }
@@ -74,7 +73,7 @@ func (p *Feature) baselineInProgress() (bool, error) {
 	if p.baselined.Load() {
 		return false, nil
 	}
-	data, appErr := p.api.KVGet(indexKey)
+	data, appErr := p.api.KVGet(p.definition.IndexKey)
 	if appErr != nil {
 		return false, appErr
 	}
@@ -97,7 +96,7 @@ func (p *Feature) enqueue(queued queuedEvent) error {
 		now = p.lastEvent + 1
 	}
 	p.lastEvent = now
-	key := fmt.Sprintf("%s%020d_%s", eventPrefix, now, model.NewId())
+	key := fmt.Sprintf("%s%020d_%s", p.definition.EventPrefix, now, model.NewId())
 	if appErr := p.api.KVSet(key, data); appErr != nil {
 		return appErr
 	}
@@ -112,7 +111,7 @@ func (p *Feature) pendingEvents() ([]eventRecord, error) {
 			return nil, appErr
 		}
 		for _, key := range batch {
-			if strings.HasPrefix(key, eventPrefix) {
+			if strings.HasPrefix(key, p.definition.EventPrefix) {
 				keys = append(keys, key)
 			}
 		}
@@ -132,7 +131,7 @@ func (p *Feature) pendingEvents() ([]eventRecord, error) {
 		}
 		var event queuedEvent
 		if err := json.Unmarshal(data, &event); err != nil || !event.valid() {
-			p.reportError("Could not decode notification-free event", "error", fmt.Errorf("invalid event %q", key))
+			p.reportError("Could not decode "+p.definition.Name+" event", "error", fmt.Errorf("invalid event %q", key))
 			if appErr := p.api.KVDelete(key); appErr != nil {
 				return nil, appErr
 			}
@@ -166,7 +165,7 @@ func (p *Feature) processEvents() error {
 			return nil
 		}
 		if err := p.processChannelEvents(channelID, groups[channelID]); err != nil {
-			p.reportError("Could not process notification-free events", "channel_id", channelID, "error", err)
+			p.reportError("Could not process "+p.definition.Name+" events", "channel_id", channelID, "error", err)
 		}
 	}
 	return nil
@@ -179,7 +178,7 @@ func (p *Feature) discardEvents() {
 		err = p.deleteEvents(records)
 	}
 	if err != nil {
-		p.reportError("Could not discard notification-free events", "error", err)
+		p.reportError("Could not discard "+p.definition.Name+" events", "error", err)
 	}
 }
 
@@ -285,7 +284,7 @@ func (p *Feature) applyMembershipChunk(channel *model.Channel, state *channelSta
 					return false, nil
 				}
 				if err := p.notifyJoinedMember(channel, userID, admin); err != nil {
-					p.reportError("Could not update channel notification preferences", "channel_id", channel.Id, "user_id", userID, "error", err)
+					p.reportError("Could not update "+p.definition.Name+" channel preferences", "channel_id", channel.Id, "user_id", userID, "error", err)
 					continue
 				}
 				delete(state.Pending, userID)
@@ -303,7 +302,7 @@ func (p *Feature) applyMembershipChunk(channel *model.Channel, state *channelSta
 func (p *Feature) notifyJoinedMember(channel *model.Channel, userID string, admin bool) error {
 	config := p.getConfiguration()
 	if !config.Enabled || (channel.Name == model.DefaultChannelName && !config.IncludeTownSquare) {
-		return errors.New("notification-free channel handling disabled")
+		return errors.New("channel selector handling disabled")
 	}
 	user, appErr := p.api.GetUser(userID)
 	if appErr != nil {
@@ -318,7 +317,7 @@ func (p *Feature) notifyJoinedMember(channel *model.Channel, userID string, admi
 	if user.IsBot {
 		return nil
 	}
-	if _, appErr := p.api.UpdateChannelMemberNotifications(channel.Id, userID, notificationProps(admin)); appErr != nil {
+	if appErr := p.definition.UpdateMember(p.api, channel.Id, userID, admin); appErr != nil {
 		// A member who has left already is handled by the queued leave event.
 		if appErr.StatusCode == http.StatusNotFound {
 			return nil
@@ -326,15 +325,4 @@ func (p *Feature) notifyJoinedMember(channel *model.Channel, userID string, admi
 		return appErr
 	}
 	return nil
-}
-
-func notificationProps(admin bool) map[string]string {
-	level := model.ChannelNotifyAll
-	if admin {
-		level = model.ChannelNotifyMention
-	}
-	return map[string]string{
-		model.DesktopNotifyProp: level, model.PushNotifyProp: level,
-		model.DesktopThreadsNotifyProp: model.ChannelNotifyAll, model.PushThreadsNotifyProp: model.ChannelNotifyAll,
-	}
 }

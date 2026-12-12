@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom';
 import {act} from 'react-dom/test-utils';
 import Client4 from 'mattermost-redux/client/client4';
 
-import NotificationFreeChannels from './notification_free_channels';
+import {NotificationFreeChannels, MutedChannels} from './selector_bot_channels';
 
 jest.mock('mattermost-redux/client/client4');
 
@@ -90,6 +90,7 @@ it('reports failures without showing stale channels and supports empty results',
     await act(async () => {
         container.querySelector('button').click();
     });
+
     expect(container.querySelector('[role="alert"]').textContent).toContain('Unavailable');
     expect(container.textContent).not.toContain('PRIVATE');
     client.doFetch.mockResolvedValue({enabled: true, channels: []});
@@ -98,4 +99,14 @@ it('reports failures without showing stale channels and supports empty results',
     });
     expect(container.textContent).toContain('No eligible notification-free channels');
     expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('shows muted channels through the same read-only control', async () => {
+    await act(async () => {
+        ReactDOM.render(<MutedChannels config={{}}/>, container);
+    });
+    expect(container.textContent).toContain('Muted channels');
+    expect(container.textContent).toContain('PRIVATE');
+    expect(container.querySelector('input')).toBeNull();
+    expect(client.doFetch).toHaveBeenCalledWith(expect.stringContaining('/muted-channels'), {method: 'get'});
 });

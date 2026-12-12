@@ -5,17 +5,18 @@ import Client4 from 'mattermost-redux/client/client4';
 import ChannelHierarchy from '../../../../webapp/src/shared/components/admin_settings/channel_hierarchy';
 import manifest from '../../plugin.json';
 
-export default class NotificationFreeChannels extends React.PureComponent {
+class SelectorBotChannels extends React.PureComponent {
     static propTypes = {
         config: PropTypes.object.isRequired,
         pluginId: PropTypes.string,
+        muted: PropTypes.bool,
     };
 
     constructor(props) {
         super(props);
         this.client = new Client4();
         this.client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
-        this.url = `${this.client.getUrl()}/plugins/${props.pluginId || manifest.id}/notification-free-channels`;
+        this.url = `${this.client.getUrl()}/plugins/${props.pluginId || manifest.id}/${props.muted ? 'muted-channels' : 'notification-free-channels'}`;
         this.state = {channels: [], enabled: false, busy: true, error: ''};
     }
 
@@ -36,7 +37,7 @@ export default class NotificationFreeChannels extends React.PureComponent {
             }
         } catch (error) {
             if (!this.unmounted) {
-                this.setState({channels: [], error: error.message || 'Could not load notification-free channels. Refresh to try again.'});
+                this.setState({channels: [], error: error.message || `Could not load ${this.props.muted ? 'muted' : 'notification-free'} channels. Refresh to try again.`});
             }
         } finally {
             if (!this.unmounted) {
@@ -57,10 +58,11 @@ export default class NotificationFreeChannels extends React.PureComponent {
 
     render() {
         const {channels, enabled, busy, error} = this.state;
+        const label = this.props.muted ? 'Muted' : 'Notification-free';
         return (
             <div aria-busy={busy}>
                 <div style={styles.heading}>
-                    <strong>{'Notification-free channels'}</strong>
+                    <strong>{`${label} channels`}</strong>
                     <button
                         type='button'
                         className='btn btn-link'
@@ -79,7 +81,7 @@ export default class NotificationFreeChannels extends React.PureComponent {
                         role='status'
                         style={styles.notice}
                     >
-                        {'Notification-free handling is disabled. These channels are eligible when it is enabled.'}
+                        {`${label} handling is disabled. These channels are eligible when it is enabled.`}
                     </p>
                 )}
                 {error && (
@@ -90,7 +92,7 @@ export default class NotificationFreeChannels extends React.PureComponent {
                         {error}
                     </p>
                 )}
-                {!busy && !error && channels.length === 0 && <p>{'No eligible notification-free channels.'}</p>}
+                {!busy && !error && channels.length === 0 && <p>{`No eligible ${label.toLowerCase()} channels.`}</p>}
                 <ChannelHierarchy
                     channels={channels}
                     renderChannel={this.renderChannel}
@@ -98,6 +100,24 @@ export default class NotificationFreeChannels extends React.PureComponent {
             </div>
         );
     }
+}
+
+export function NotificationFreeChannels(props) {
+    return (
+        <SelectorBotChannels
+            {...props}
+            muted={false}
+        />
+    );
+}
+
+export function MutedChannels(props) {
+    return (
+        <SelectorBotChannels
+            {...props}
+            muted={true}
+        />
+    );
 }
 
 const styles = {
