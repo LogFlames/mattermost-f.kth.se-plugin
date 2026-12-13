@@ -1,4 +1,5 @@
 import manifest from '../../plugin.json';
+import {SelectTeams} from '../../../../webapp/src/shared/components/admin_settings/selectors';
 
 test('registers team and channel settings and cleanup under its plugin', async () => {
     const registerPlugin = jest.fn();
@@ -11,9 +12,11 @@ test('registers team and channel settings and cleanup under its plugin', async (
         expect(registry.registerAdminConsoleCustomSetting.mock.calls.map(([key]) => key)).toEqual([
             'ErrorChannelID',
             'AuditChannelID',
+            'DefaultChannels_JoinLeaveFreeTeams',
             'DefaultChannels_Custom',
         ]);
-        const setting = registry.registerAdminConsoleCustomSetting.mock.calls[2][1]({
+        expect(registry.registerAdminConsoleCustomSetting).toHaveBeenCalledWith('DefaultChannels_JoinLeaveFreeTeams', SelectTeams, {showTitle: true});
+        const setting = registry.registerAdminConsoleCustomSetting.mock.calls[3][1]({
             id: 'defaults', config: {}, onChange: jest.fn(), registerSaveAction: jest.fn(), unRegisterSaveAction: jest.fn(),
         });
         expect(setting.props.pluginId).toBe(manifest.id);

@@ -31,6 +31,7 @@ func (p *Plugin) startWorkers() error {
 					}
 					p.runCategoryJobs(ctx)
 					lock.Unlock()
+					p.runDefaultChannelSettings(ctx)
 					p.runDefaultChannelJobs(ctx)
 				}
 			}

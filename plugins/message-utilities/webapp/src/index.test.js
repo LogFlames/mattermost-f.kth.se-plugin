@@ -52,7 +52,6 @@ test('registers message utility settings under their plugin', async () => {
             'ErrorChannelID',
             'AuditChannelID',
             'ModeratorBot_Channels',
-            'JoinLeaveFree_BotUserId',
             'ReactionChannels',
         ]);
 

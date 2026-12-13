@@ -1,6 +1,7 @@
 # Fysiksektionen Mattermost plugins
 
-Independent customizations for Mattermost 11.11 or later:
+Independent customizations for Mattermost 11.11 or later (Teams and channels
+requires Mattermost 12.0 or later):
 
 - [Statistics](plugins/statistics/README.md)
 - [Translator](plugins/translator/README.md)
@@ -374,6 +375,15 @@ apply; failed additions are logged and remain pending rather than reporting succ
 Disabling the module pauses pending work and ignores new join events. Members may
 leave channels after being added; membership is not continuously enforced.
 
+Select teams under **Hide join and leave messages in default channels** to enable
+Mattermost 12's native setting for their default channels, including Town Square.
+The setting is applied when a team is selected or a channel becomes a default
+in a selected team. Failures are reported and retried, including after restarts;
+pending updates pause while default channels are disabled. Removing a team or
+default channel leaves its native setting unchanged. Later manual changes are
+not overridden unless the team or channel is selected again. Mattermost hides
+existing membership messages rather than deleting them.
+
 In the System Console, Add and Remove only edit the draft. Press **Save** to
 persist the channel list and queue a backfill for newly added defaults. Leaving
 without saving discards the draft. If queueing fails after the config is saved,
@@ -387,7 +397,7 @@ since the server's configuration API does not support compare-and-swap updates.
 
 ## Default channel category synchronization
 
-Requires Mattermost 11.11.0+, a reachable `ServiceSettings.SiteURL`, and the Go version in `go.mod`.
+Requires Mattermost 12.0.0+, a reachable `ServiceSettings.SiteURL`, and the Go version in `go.mod`.
 
 **Enable category placement on team join** under **Category synchronization** is disabled by default
 and requires **Enable category synchronization**. When a user joins a team, their

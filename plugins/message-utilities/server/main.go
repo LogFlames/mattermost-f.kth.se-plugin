@@ -17,10 +17,6 @@ type configuration struct {
 	AuditChannelID          string
 	AuditLevel              string
 	ConvertToTextEmojies    bool
-	JoinLeaveFree_OnOffBool bool
-	JoinLeaveFree_BotUserId string
-	JoinLeaveFree_Cleanup   bool
-	JoinLeaveFree_Admin     bool
 	ModeratorBot_OnOffBool  bool
 	ModeratorBot_Channels   []string
 	Reactions_OnOffBool     bool
@@ -33,9 +29,6 @@ type Plugin struct {
 	configurationUpdateLock sync.Mutex
 	configurationLock       sync.RWMutex
 	configuration           *configuration
-	channelsLock            sync.RWMutex
-	joinLeaveFreeChannelIDs map[string]bool
-	joinLeaveFreeSelector   string
 	pluginBot               model.Bot
 	emojiRegexes            []*regexp.Regexp
 	reporter                reporting.Reporter
@@ -60,16 +53,6 @@ func (p *Plugin) OnConfigurationChange() error {
 	config.ModeratorBot_Channels = slices.Clone(config.ModeratorBot_Channels)
 	if err := prepareReactionChannelRules(config); err != nil {
 		return err
-	}
-	if config.JoinLeaveFree_OnOffBool {
-		if err := p.setupJoinLeaveFreeChannelIDs(config); err != nil {
-			return err
-		}
-	} else {
-		p.channelsLock.Lock()
-		p.joinLeaveFreeSelector = ""
-		p.joinLeaveFreeChannelIDs = nil
-		p.channelsLock.Unlock()
 	}
 	p.configurationLock.Lock()
 	p.configuration = config
@@ -96,11 +79,6 @@ func (p *Plugin) OnActivate() error {
 	if err != nil {
 		return err
 	}
-	if config := p.getConfiguration(); config.JoinLeaveFree_OnOffBool {
-		if err := p.setupJoinLeaveFreeChannelIDs(config); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -115,13 +93,6 @@ func (p *Plugin) filterPost(post *model.Post, config *configuration) (*model.Pos
 	if config.ConvertToTextEmojies {
 		var reason string
 		post, reason = p.InsertZeroWidthSpaces(post, config)
-		if reason != "" {
-			return post, reason
-		}
-	}
-	if config.JoinLeaveFree_OnOffBool {
-		var reason string
-		post, reason = p.filterJoinLeaveMessages(post, config)
 		if reason != "" {
 			return post, reason
 		}
@@ -149,20 +120,6 @@ func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reaction) {
 	if config := p.getConfiguration(); config.ReactionChannelsEnabled && reaction != nil {
 		p.addReactorToChannels(reaction, config)
-	}
-}
-
-func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if config := p.getConfiguration(); member != nil && config.JoinLeaveFree_OnOffBool {
-		if p.handleJoinLeaveFreeUserJoinedChannel(member) && (config.JoinLeaveFree_Cleanup || config.JoinLeaveFree_Admin) {
-			go p.handleJoinLeaveFreeJoinActions(member.ChannelId, member.UserId)
-		}
-	}
-}
-
-func (p *Plugin) UserHasLeftChannel(_ *plugin.Context, member *model.ChannelMember, _ *model.User) {
-	if config := p.getConfiguration(); member != nil && config.JoinLeaveFree_OnOffBool {
-		p.handleJoinLeaveFreeUserLeftChannel(member)
 	}
 }
 

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
@@ -13,21 +15,23 @@ import (
 )
 
 type configuration struct {
-	ErrorChannelID               string
-	AuditChannelID               string
-	AuditLevel                   string
-	TeamCommandsEnabled          bool
-	MassAddEnabled               bool
-	CategoriesEnabled            bool
-	TeamLeaveCleanupEnabled      bool
-	TeamJoinCategories_OnOffBool bool
-	DefaultChannels_OnOffBool    bool
-	DefaultChannels_Custom       defaultChannelList
+	ErrorChannelID                     string
+	AuditChannelID                     string
+	AuditLevel                         string
+	TeamCommandsEnabled                bool
+	MassAddEnabled                     bool
+	CategoriesEnabled                  bool
+	TeamLeaveCleanupEnabled            bool
+	TeamJoinCategories_OnOffBool       bool
+	DefaultChannels_OnOffBool          bool
+	DefaultChannels_Custom             defaultChannelList
+	DefaultChannels_JoinLeaveFreeTeams []string
 }
 
 func (c *configuration) Clone() *configuration {
 	clone := *c
 	clone.DefaultChannels_Custom = slices.Clone(c.DefaultChannels_Custom)
+	clone.DefaultChannels_JoinLeaveFreeTeams = slices.Clone(c.DefaultChannels_JoinLeaveFreeTeams)
 	return &clone
 }
 
@@ -35,6 +39,7 @@ type Plugin struct {
 	plugin.MattermostPlugin
 	configurationLock sync.RWMutex
 	configuration     *configuration
+	settingsBaseline  *configuration
 	pluginBot         model.Bot
 	workers           *worker.Group
 	reporter          reporting.Reporter
@@ -59,11 +64,34 @@ func (p *Plugin) setConfiguration(config *configuration) {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	p.configurationLock.RLock()
+	previous := p.configuration
+	if p.settingsBaseline != nil {
+		previous = p.settingsBaseline
+	}
+	p.configurationLock.RUnlock()
 	config := &configuration{}
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
 		return fmt.Errorf("load team and channels configuration: %w", err)
 	}
 	p.setConfiguration(config.Clone())
+	if len(config.DefaultChannels_JoinLeaveFreeTeams) == 0 &&
+		(previous == nil || len(previous.DefaultChannels_JoinLeaveFreeTeams) == 0) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.queueDefaultChannelSettings(ctx, previous); err != nil {
+		p.configurationLock.Lock()
+		if p.settingsBaseline == nil {
+			p.settingsBaseline = previous
+		}
+		p.configurationLock.Unlock()
+		return fmt.Errorf("queue default channel settings: %w", err)
+	}
+	p.configurationLock.Lock()
+	p.settingsBaseline = nil
+	p.configurationLock.Unlock()
 	return nil
 }
 
@@ -108,7 +136,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	}
 	switch command {
 	case "mass_add":
-		return p.executeMassAddCommand(c, args)
+		return p.executeMassAddCommand(args)
 	case "force_sync_categories":
 		return p.forceSyncCategories(args)
 	case "default_channel":

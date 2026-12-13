@@ -3,7 +3,7 @@
     "name": "Fysiksektionen Teams and Channels",
     "description": "Default channels, sidebar categories, and team membership commands",
     "version": "0.1.0",
-    "min_server_version": "11.11.0",
+    "min_server_version": "12.0.0",
     "server": {
         "executables": {
             "linux-amd64": "server/dist/plugin-linux-amd64",
@@ -56,6 +56,7 @@
                 "footer": null,
                 "settings": [
                     {"key": "DefaultChannels_OnOffBool", "display_name": "Enable default channels", "type": "bool", "default": false, "help_text": "Automatically add new team members to configured channels. Team admins can use /default_channel set, unset, and list."},
+                    {"key": "DefaultChannels_JoinLeaveFreeTeams", "display_name": "Hide join and leave messages in default channels", "type": "custom", "help_text": "Select teams whose default channels, including Town Square, use Mattermost's native setting to hide membership messages. Removing a team or default channel does not reset that setting."},
                     {
                         "key": "DefaultChannels_Custom",
                         "display_name": "Default channel configuration",

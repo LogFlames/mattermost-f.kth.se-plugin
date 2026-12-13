@@ -1,11 +1,5 @@
-import createSelectSetting from '../../../../webapp/src/shared/components/admin_settings/select_setting_factory';
 import {createValidatedMatrixSetting} from '../../../../webapp/src/shared/components/admin_settings/matrix_setting_factory';
 import {isEmojiName} from '../../../../webapp/src/shared/components/admin_settings/inputs/strings_input';
-
-export const JoinLeaveFreeBotUser = createSelectSetting({
-    type: 'users',
-    placeholder: 'Select bot user id',
-});
 
 export const ReactionChannels = createValidatedMatrixSetting({
     title: 'Reaction channel rules',
