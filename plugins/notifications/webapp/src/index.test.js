@@ -1,6 +1,5 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
 
 import manifest from '../../plugin.json';
 import {SelectChannel} from '../../../../webapp/src/shared/components/admin_settings/selectors';
@@ -27,13 +26,13 @@ test('registers notification reporting channel settings', async () => {
             const Setting = registration[1];
             const container = document.createElement('div');
             act(() => {
-                ReactDOM.render(<Setting/>, container);
+                render(<Setting/>, container);
             });
             await act(async () => {
                 await new Promise((resolve) => setTimeout(resolve, 30));
             });
             expect(container.textContent).toContain(text);
-            ReactDOM.unmountComponentAtNode(container);
+            unmount(container);
         };
         await checkSetting('NotificationFreeChannels', 'Notification-free channels');
         await checkSetting('MutedChannels', 'Muted channels');

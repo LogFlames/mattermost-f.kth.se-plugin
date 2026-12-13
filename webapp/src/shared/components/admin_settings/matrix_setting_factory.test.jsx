@@ -1,8 +1,9 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
+import React, {act} from 'react';
+
 import CreatableSelect from 'react-select/creatable';
 import AsyncSelect from 'react-select/async';
+
+import {render, unmount} from 'test_utils/react_dom';
 
 import createMatrixSetting from './matrix_setting_factory';
 
@@ -34,7 +35,7 @@ const containers = [];
 afterEach(() => {
     for (const container of containers) {
         act(() => {
-            ReactDOM.unmountComponentAtNode(container);
+            unmount(container);
         });
         container.remove();
     }
@@ -46,13 +47,13 @@ const fields = [
     {name: 'group', type: 'string'},
 ];
 
-const render = async (options, value) => {
+const renderSetting = async (options, value) => {
     const Setting = createMatrixSetting({title: 'Test', fields, ...options});
     const container = document.createElement('div');
     document.body.appendChild(container);
     containers.push(container);
     await act(async () => {
-        ReactDOM.render(
+        render(
             <Setting
                 id='setting'
                 onChange={jest.fn()}
@@ -71,19 +72,19 @@ const aliases = (container) => Array.from(container.querySelectorAll('input')).m
 const entries = [{alias: 'b', group: '1'}, {alias: 'a', group: '2'}, {alias: 'c', group: '0'}];
 
 test('keeps entry order unless sorting is enabled', async () => {
-    expect(aliases(await render({}, entries))).toEqual(['b', 'a', 'c']);
+    expect(aliases(await renderSetting({}, entries))).toEqual(['b', 'a', 'c']);
 });
 
 test('sorts entries by field order, named fields or a comparator', async () => {
-    expect(aliases(await render({sort: true}, entries))).toEqual(['a', 'b', 'c']);
-    expect(aliases(await render({sort: ['group']}, entries))).toEqual(['c', 'b', 'a']);
-    expect(aliases(await render({sort: (a, b) => b.alias.localeCompare(a.alias)}, entries))).toEqual(['c', 'b', 'a']);
+    expect(aliases(await renderSetting({sort: true}, entries))).toEqual(['a', 'b', 'c']);
+    expect(aliases(await renderSetting({sort: ['group']}, entries))).toEqual(['c', 'b', 'a']);
+    expect(aliases(await renderSetting({sort: (a, b) => b.alias.localeCompare(a.alias)}, entries))).toEqual(['c', 'b', 'a']);
 });
 
 test('scrolls vertically past the default or overridden maximum height', async () => {
     const scroller = (container) => container.querySelector('div[style*="overflow"]');
-    expect(scroller(await render({}, entries)).style.maxHeight).toBe('70vh');
-    expect(scroller(await render({maxHeight: '300px'}, entries)).style.maxHeight).toBe('300px');
+    expect(scroller(await renderSetting({}, entries)).style.maxHeight).toBe('70vh');
+    expect(scroller(await renderSetting({maxHeight: '300px'}, entries)).style.maxHeight).toBe('300px');
 });
 
 test('multi-string fields reject whitespace and emit selected strings', async () => {
@@ -93,7 +94,7 @@ test('multi-string fields reject whitespace and emit selected strings', async ()
     document.body.appendChild(container);
     containers.push(container);
     await act(async () => {
-        ReactDOM.render(
+        render(
             <Setting
                 id='setting'
                 value={[{emojis: ['wave']}]}
@@ -123,7 +124,7 @@ test('selector cells size for placeholders, hydrated labels and typed text', asy
         {name: 'team', type: 'team', placeholder: 'Choose team'},
         {name: 'users', type: 'users', placeholder: 'Choose users'},
     ];
-    const container = await render({fields: selectorFields}, [{
+    const container = await renderSetting({fields: selectorFields}, [{
         emojis: [':long_emoji_name:'], channels: ['channel'], team: 'team', users: ['user'],
     }]);
     const measures = () => [...container.querySelectorAll('span[aria-hidden="true"]')].map((span) => span.textContent);

@@ -1,6 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
 
 import manifest from '../../../plugin.json';
 
@@ -51,7 +51,7 @@ export default function GoogleUsergroupSyncs(props) {
         setMessage('');
         setErrorMessage('');
         try {
-            const client = new Client4();
+            const client = Client4;
             client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
             const result = await client.doFetch(`${client.getUrl()}/plugins/${manifest.id}/google-groups/usergroup-syncs/run`, {method: 'post'});
             if (mounted.current) {

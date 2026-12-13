@@ -1,11 +1,18 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act, Simulate} from 'react-dom/test-utils';
-import Client4 from 'mattermost-redux/client/client4';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+import {fireEvent} from '@testing-library/dom';
+import {Client4} from 'mattermost-redux/client';
 
 import MentionLimits from './mention_limits';
 
-jest.mock('mattermost-redux/client/client4');
+jest.mock('mattermost-redux/client', () => ({
+    Client4: {
+        setUrl: jest.fn(),
+        getUrl: jest.fn(),
+        doFetch: jest.fn(),
+        getTeams: jest.fn(),
+    },
+}));
 
 const teams = [{id: 'b', display_name: 'Beta'}, {id: 'a', display_name: 'Alpha'}, {id: 'c', display_name: 'Gone', delete_at: 5}];
 let container;
@@ -15,20 +22,18 @@ beforeEach(() => {
     container = document.createElement('div');
     document.body.appendChild(container);
     onChange = jest.fn();
-    Client4.mockImplementation(() => ({
-        setUrl: jest.fn(),
-        getTeams: jest.fn().mockResolvedValue(teams),
-    }));
+    Client4.setUrl.mockReset();
+    Client4.getTeams.mockResolvedValue(teams);
 });
 
 afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });
 
 const mount = async (value) => {
     await act(async () => {
-        ReactDOM.render(
+        render(
             <MentionLimits
                 id='MentionLimits_Config'
                 config={{}}
@@ -54,12 +59,10 @@ test('edits thresholds and automatic unfollow independently per team', async () 
     const defaults = {require_lock: {private: {user: 40}}};
     await mount({defaults, teams: {a: {}}});
     const input = container.querySelector('input[aria-label="Alpha Deny Private Users"]');
-    input.value = '80';
-    Simulate.change(input);
+    fireEvent.change(input, {target: {value: '80'}});
     expect(onChange).toHaveBeenLastCalledWith('MentionLimits_Config', {defaults, teams: {a: {deny: {private: {user: 80}}}}});
     const toggle = container.querySelector('select[aria-label="Alpha automatic unfollow"]');
-    toggle.value = 'false';
-    Simulate.change(toggle);
+    fireEvent.change(toggle, {target: {value: 'false'}});
     expect(onChange).toHaveBeenLastCalledWith('MentionLimits_Config', {defaults, teams: {a: {auto_unfollow: false}}});
 });
 
@@ -76,11 +79,10 @@ test('adds and removes teams', async () => {
     await mount({teams: {a: {}}});
     const select = container.querySelector('select[aria-label="Team to add"]');
     expect(Array.from(select.options).map((option) => option.textContent)).toEqual(['Select a team…', 'Beta']);
-    select.value = 'b';
-    Simulate.change(select);
+    act(() => fireEvent.change(select, {target: {value: 'b'}}));
     const addButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Add team');
-    await act(async () => Simulate.click(addButton));
+    await act(async () => fireEvent.click(addButton));
     expect(onChange).toHaveBeenLastCalledWith('MentionLimits_Config', {defaults: {}, teams: {a: {}, b: {}}});
-    Simulate.click(container.querySelector('button[aria-label="Remove Alpha"]'));
+    fireEvent.click(container.querySelector('button[aria-label="Remove Alpha"]'));
     expect(onChange).toHaveBeenLastCalledWith('MentionLimits_Config', {defaults: {}, teams: {}});
 });

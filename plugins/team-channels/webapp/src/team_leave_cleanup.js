@@ -1,6 +1,6 @@
 import {ChannelTypes} from 'mattermost-redux/action_types';
-import {batchActions} from 'mattermost-redux/types/actions';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
+import {batchActions} from 'redux-batched-actions';
 
 import manifest from '../../plugin.json';
 
@@ -14,7 +14,7 @@ export function registerTeamLeaveCleanup(registry, store) {
         }
 
         try {
-            const client = new Client4();
+            const client = Client4;
             client.setUrl((state.entities.general?.config?.SiteURL || '').replace(/\/$/, ''));
             const status = await client.doFetch(`${client.getUrl()}/plugins/${manifest.id}/status`, {method: 'get'});
             if (!status.team_leave_cleanup) {

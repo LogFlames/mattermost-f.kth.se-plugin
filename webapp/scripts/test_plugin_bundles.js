@@ -10,7 +10,7 @@ const React = require('react');
 const ReactRedux = require('react-redux');
 const Redux = require('redux');
 
-const root = path.resolve(__dirname, '../..');
+const repositoryRoot = path.resolve(__dirname, '../..');
 const pluginNames = ['identity', 'moderation'];
 const requests = [];
 const errors = [];
@@ -18,7 +18,7 @@ const errors = [];
 function extractBundles(directory) {
     const bundles = {};
     for (const name of pluginNames) {
-        const pluginDir = path.join(root, 'plugins', name);
+        const pluginDir = path.join(repositoryRoot, 'plugins', name);
         const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'));
         const archive = path.join(pluginDir, 'dist', `${manifest.id}-${manifest.version}.tar.gz`);
         const bundlePath = manifest.webapp.bundle_path;
@@ -72,16 +72,21 @@ async function waitForSelectors(window, containers) {
             throw new Error(`Plugin settings did not load: ${errors.join('; ')} ${window.document.body.textContent}`);
         }
         // eslint-disable-next-line no-await-in-loop
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        await React.act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        });
     }
 }
 
 async function main() {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mattermost-plugin-bundles-'));
+    global.IS_REACT_ACT_ENVIRONMENT = true;
     let server;
     let dom;
     let ReactDOM;
+    let ReactDOMClient;
     const mounted = [];
+    const roots = [];
     try {
         const bundles = extractBundles(directory);
         server = createServer(bundles);
@@ -106,6 +111,8 @@ async function main() {
         // ReactDOM needs a window before it is imported.
         // eslint-disable-next-line global-require
         ReactDOM = require('react-dom');
+        // eslint-disable-next-line global-require
+        ReactDOMClient = require('react-dom/client');
         Object.assign(dom.window, {
             React,
             ReactDOM,
@@ -141,13 +148,15 @@ async function main() {
             const container = dom.window.document.createElement('div');
             dom.window.document.body.appendChild(container);
             mounted.push(container);
-            ReactDOM.render(React.createElement(ReactRedux.Provider, {store},
+            const root = ReactDOMClient.createRoot(container);
+            roots.push(root);
+            React.act(() => root.render(React.createElement(ReactRedux.Provider, {store},
                 React.createElement(settings.ErrorChannelID, {
                     id: 'ErrorChannelID',
                     value: null,
                     onChange: () => null,
                     setSaveNeeded: () => null,
-                })), container);
+                }))));
         }
         await waitForSelectors(dom.window, mounted);
         assert.deepStrictEqual(errors, [], 'Loading plugin chunks must not produce errors');
@@ -158,9 +167,9 @@ async function main() {
         process.stdout.write('Both packaged plugin settings loaded their chunks under a subpath.\n');
     } finally {
         try {
-            if (ReactDOM) {
-                for (const container of mounted) {
-                    ReactDOM.unmountComponentAtNode(container);
+            if (ReactDOM && ReactDOMClient) {
+                for (const root of roots) {
+                    React.act(() => root.unmount());
                 }
             }
             if (dom) {

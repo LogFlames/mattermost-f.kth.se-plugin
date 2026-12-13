@@ -1,11 +1,13 @@
 import {registerTeamLeaveCleanup} from './team_leave_cleanup';
 
 let mockTeamLeaveEnabled = true;
-jest.mock('mattermost-redux/client/client4', () => jest.fn().mockImplementation(() => ({
-    setUrl: jest.fn(),
-    getUrl: () => '',
-    doFetch: jest.fn().mockImplementation(() => Promise.resolve({team_leave_cleanup: mockTeamLeaveEnabled})),
-})));
+jest.mock('mattermost-redux/client', () => ({
+    Client4: {
+        setUrl: jest.fn(),
+        getUrl: () => '',
+        doFetch: jest.fn().mockImplementation(() => Promise.resolve({team_leave_cleanup: mockTeamLeaveEnabled})),
+    },
+}));
 
 function setup(channelsInTeam) {
     const state = {

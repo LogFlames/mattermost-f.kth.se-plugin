@@ -1,6 +1,6 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act, Simulate} from 'react-dom/test-utils';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+import {fireEvent} from '@testing-library/dom';
 import mockPropTypes from 'prop-types';
 import CreatableSelect from 'react-select/creatable';
 
@@ -62,7 +62,7 @@ test('registers message utility settings under their plugin', async () => {
         document.body.appendChild(container);
         try {
             act(() => {
-                ReactDOM.render(
+                render(
                     <Setting
                         id='ReactionChannels'
                         value={[]}
@@ -88,7 +88,7 @@ test('registers message utility settings under their plugin', async () => {
             await waitForEntry();
             expect(container.textContent).toContain('+ Add Entry');
             await act(async () => {
-                Simulate.click(container.querySelector('a'));
+                fireEvent.click(container.querySelector('a'));
             });
             const selector = CreatableSelect.mock.calls[CreatableSelect.mock.calls.length - 1][0];
             expect(selector.isValidNewOption(':wave:')).toBe(true);
@@ -97,17 +97,17 @@ test('registers message utility settings under their plugin', async () => {
             }
             const input = container.querySelector('input');
             await act(async () => {
-                Simulate.change(input, {target: {value: 'post-id'}});
+                fireEvent.change(input, {target: {value: 'post-id'}});
             });
             await act(async () => {
-                Simulate.click(container.querySelectorAll('button')[0]);
+                fireEvent.click(container.querySelectorAll('button')[0]);
             });
             await act(async () => {
-                Simulate.click(container.querySelectorAll('button')[1]);
+                fireEvent.click(container.querySelectorAll('button')[1]);
             });
             await act(async () => {
                 const add = [...container.querySelectorAll('button')].find(isAddButton);
-                Simulate.click(add);
+                fireEvent.click(add);
             });
             expect(onChange).toHaveBeenLastCalledWith('ReactionChannels', [{
                 post_id: 'post-id',
@@ -115,7 +115,7 @@ test('registers message utility settings under their plugin', async () => {
                 channel_ids: ['channel-one', 'channel-two'],
             }]);
         } finally {
-            ReactDOM.unmountComponentAtNode(container);
+            unmount(container);
             container.remove();
         }
     } finally {

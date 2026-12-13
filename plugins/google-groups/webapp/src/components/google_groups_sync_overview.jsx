@@ -1,6 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
 
 import manifest from '../../../plugin.json';
 import ConfirmModal from '../../../../../webapp/src/shared/components/widgets/confirmation_modal';
@@ -20,7 +20,7 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
 
     constructor(props) {
         super(props);
-        this.client = new Client4();
+        this.client = Client4;
         this.client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
         this.url = `${this.client.getUrl()}/plugins/${manifest.id}/google-groups/syncs`;
         this.state = {syncs: [], cycle: '', busy: true, error: '', message: '', selected: null};

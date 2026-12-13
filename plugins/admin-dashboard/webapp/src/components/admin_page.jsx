@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import PropTypes from 'prop-types';
 import {connect} from 'react-redux';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
 import {isCurrentUserSystemAdmin} from 'mattermost-redux/selectors/entities/users';
 
 import teamManifest from '../../../../team-channels/plugin.json';
@@ -22,7 +22,7 @@ const pageSize = 25;
 
 export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const client = useMemo(() => {
-        const instance = new Client4();
+        const instance = Client4;
         instance.setUrl(siteURL.replace(/\/$/, ''));
         return instance;
     }, [siteURL]);

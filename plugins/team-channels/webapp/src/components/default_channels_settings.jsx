@@ -1,7 +1,7 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import debounce from 'lodash/debounce';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
 import {generateId} from 'mattermost-redux/utils/helpers';
 import AsyncSelect from 'react-select/async';
 
@@ -24,7 +24,7 @@ export default class DefaultChannelsSettings extends React.PureComponent {
     constructor(props) {
         super(props);
         this.container = React.createRef();
-        this.client = new Client4();
+        this.client = Client4;
         this.client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
         this.url = `${this.client.getUrl()}/plugins/${props.pluginId || manifest.id}/default-channels`;
         this.state = {channels: [], ids: [], savedIDs: [], enabled: false, busy: true, error: '', message: '', selected: null};

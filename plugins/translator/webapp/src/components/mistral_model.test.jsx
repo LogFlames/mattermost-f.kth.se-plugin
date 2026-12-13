@@ -1,11 +1,18 @@
-import React, {useState} from 'react';
-import ReactDOM from 'react-dom';
-import {act, Simulate} from 'react-dom/test-utils';
-import Client4 from 'mattermost-redux/client/client4';
+import React, {act, useState} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+import {fireEvent} from '@testing-library/dom';
+import {Client4} from 'mattermost-redux/client';
 
 import {createMistralModelSetting} from './mistral_model';
 
-jest.mock('mattermost-redux/client/client4');
+jest.mock('mattermost-redux/client', () => ({
+    Client4: {
+        setUrl: jest.fn(),
+        getUrl: jest.fn(),
+        doFetch: jest.fn(),
+        getTeams: jest.fn(),
+    },
+}));
 
 const models = [
     {id: 'ministral-14b-2512', description: 'Ministral 14B', max_context_length: 262144, capabilities: {}, reasoning_efforts: []},
@@ -36,15 +43,14 @@ async function mount(value = 'ministral-14b-2512', flags = {}, pluginId = 'se.fy
         );
     }
     await act(async () => {
-        ReactDOM.render(<Form/>, container);
+        render(<Form/>, container);
     });
 }
 
 function select(id, value) {
     act(() => {
         const control = container.querySelector(`#${id}`);
-        control.value = value;
-        Simulate.change(control);
+        fireEvent.change(control, {target: {value}});
     });
 }
 
@@ -53,11 +59,13 @@ beforeEach(() => {
     document.body.appendChild(container);
     changes = jest.fn();
     fetchModels = jest.fn().mockResolvedValue({models});
-    Client4.mockImplementation(() => ({setUrl: jest.fn(), getUrl: () => '', doFetch: fetchModels}));
+    Client4.setUrl.mockReset();
+    Client4.getUrl.mockReturnValue('');
+    Client4.doFetch.mockImplementation(fetchModels);
 });
 
 afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });
 

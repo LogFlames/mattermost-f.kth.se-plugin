@@ -1,35 +1,21 @@
 var path = require('path');
 
-var webpack = require('webpack');
-
-var reduxSource = path.resolve(__dirname, 'node_modules/mattermost-redux/src');
-
 module.exports = {
     entry: ['../plugins/admin-dashboard/webapp/src/index.js'],
     resolve: {
         modules: [path.resolve(__dirname, 'src'), 'node_modules', path.resolve(__dirname, 'node_modules'), path.resolve(__dirname)],
         extensions: ['*', '.js', '.jsx', '.ts', '.tsx'],
         alias: {
-            'mattermost-redux': reduxSource,
+
+            // Mattermost Redux's post-list utilities are included by admin selectors; avoid bundling all timezone history.
+            'moment-timezone$': require.resolve('moment-timezone/builds/moment-timezone-with-data-1970-2030'),
         },
     },
-
-    // The published Redux sources use bare internal imports based on their own tsconfig.
-    plugins: [
-        new webpack.NormalModuleReplacementPlugin(
-            /^(action_types|actions|client|constants|selectors|store|types|utils)(\/|$)/,
-            (resource) => {
-                if (resource.context === reduxSource || resource.context.startsWith(reduxSource + path.sep)) {
-                    resource.request = path.join(reduxSource, resource.request);
-                }
-            },
-        ),
-    ],
     module: {
         rules: [
             {
                 test: /\.(js|jsx|ts|tsx)?$/,
-                exclude: (file) => file.includes('node_modules') && !file.startsWith(reduxSource + path.sep),
+                exclude: (file) => file.includes('node_modules'),
                 use: {
                     loader: 'babel-loader',
                     options: {

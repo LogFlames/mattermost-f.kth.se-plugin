@@ -1,6 +1,6 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
+import React, {act} from 'react';
+
+import {render, unmount} from 'test_utils/react_dom';
 
 import ChannelsInput from './channels_input';
 
@@ -25,7 +25,7 @@ it.each([
     const actions = {searchChannels: jest.fn(), getTeams: jest.fn()};
 
     act(() => {
-        ReactDOM.render(
+        render(
             <ChannelsInput
                 actions={actions}
                 channels={[{id: 'channel'}]}
@@ -43,6 +43,6 @@ it.each([
         expect(onChange).toHaveBeenCalledWith(null);
     }
 
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });

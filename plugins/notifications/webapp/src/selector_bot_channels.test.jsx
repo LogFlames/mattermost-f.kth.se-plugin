@@ -1,11 +1,18 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
-import Client4 from 'mattermost-redux/client/client4';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+
+import {Client4} from 'mattermost-redux/client';
 
 import {NotificationFreeChannels, MutedChannels} from './selector_bot_channels';
 
-jest.mock('mattermost-redux/client/client4');
+jest.mock('mattermost-redux/client', () => ({
+    Client4: {
+        setUrl: jest.fn(),
+        getUrl: jest.fn(),
+        doFetch: jest.fn(),
+        getTeams: jest.fn(),
+    },
+}));
 
 let container;
 let client;
@@ -24,7 +31,7 @@ const channel = (id, team, category = '') => ({
 
 async function mount() {
     await act(async () => {
-        ReactDOM.render(
+        render(
             <NotificationFreeChannels
                 config={{}}
                 onChange={onChange}
@@ -40,19 +47,17 @@ beforeEach(() => {
     document.body.appendChild(container);
     onChange = jest.fn();
     registerSaveAction = jest.fn();
-    client = {
-        setUrl: jest.fn(),
-        getUrl: () => '',
-        doFetch: jest.fn().mockResolvedValue({
-            enabled: true,
-            channels: [channel('z', 'Zulu'), channel('b', 'Alpha', 'Info'), channel('a', 'Alpha', 'Info'), {...channel('private', 'Alpha'), type: 'P'}],
-        }),
-    };
-    Client4.mockImplementation(() => client);
+    client = Client4;
+    client.setUrl.mockReset();
+    client.getUrl.mockReturnValue('');
+    client.doFetch.mockResolvedValue({
+        enabled: true,
+        channels: [channel('z', 'Zulu'), channel('b', 'Alpha', 'Info'), channel('a', 'Alpha', 'Info'), {...channel('private', 'Alpha'), type: 'P'}],
+    });
 });
 
 afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });
 
@@ -103,7 +108,7 @@ it('reports failures without showing stale channels and supports empty results',
 
 it('shows muted channels through the same read-only control', async () => {
     await act(async () => {
-        ReactDOM.render(<MutedChannels config={{}}/>, container);
+        render(<MutedChannels config={{}}/>, container);
     });
     expect(container.textContent).toContain('Muted channels');
     expect(container.textContent).toContain('PRIVATE');

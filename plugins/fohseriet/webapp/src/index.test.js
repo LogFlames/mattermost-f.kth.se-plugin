@@ -1,6 +1,6 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act, Simulate} from 'react-dom/test-utils';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+import {fireEvent} from '@testing-library/dom';
 import mockPropTypes from 'prop-types';
 import CreatableSelect from 'react-select/creatable';
 
@@ -47,7 +47,7 @@ test('registers Föhseriet settings', async () => {
         document.body.appendChild(container);
         try {
             act(() => {
-                ReactDOM.render(
+                render(
                     <Setting
                         id='EmojiRules'
                         value={[]}
@@ -73,24 +73,24 @@ test('registers Föhseriet settings', async () => {
             await waitForEntry();
             expect(container.textContent).toContain('+ Add Entry');
             await act(async () => {
-                Simulate.click(container.querySelector('a'));
+                fireEvent.click(container.querySelector('a'));
             });
             const selector = CreatableSelect.mock.calls[CreatableSelect.mock.calls.length - 1][0];
             expect(selector.isValidNewOption(':wave:')).toBe(true);
             expect(selector.isValidNewOption('wave')).toBe(false);
             await act(async () => {
-                Simulate.click(container.querySelector('button'));
+                fireEvent.click(container.querySelector('button'));
             });
             await act(async () => {
-                Simulate.change(container.querySelector('input'), {target: {value: ':eyes:'}});
+                fireEvent.change(container.querySelector('input'), {target: {value: ':eyes:'}});
             });
             await act(async () => {
-                Simulate.click([...container.querySelectorAll('button')].find(isAddButton));
+                fireEvent.click([...container.querySelectorAll('button')].find(isAddButton));
             });
             expect(onChange).toHaveBeenLastCalledWith('EmojiRules', [{emojis: [':wave:', ':heart:'], replacement: ':eyes:'}]);
             expect(setSaveNeeded).toHaveBeenCalled();
             await act(async () => {
-                ReactDOM.render(
+                render(
                     <Setting
                         id='EmojiRules'
                         value={[{emojis: [':wave:'], replacement: ':wave:'}]}
@@ -102,7 +102,7 @@ test('registers Föhseriet settings', async () => {
             });
             expect(container.querySelector('[role="alert"]').textContent).toContain('cannot replace an emoji with itself');
             await act(async () => {
-                ReactDOM.render(
+                render(
                     <Setting
                         id='EmojiRules'
                         value={[
@@ -117,7 +117,7 @@ test('registers Föhseriet settings', async () => {
             });
             expect(container.querySelector('[role="alert"]').textContent).toContain('cannot use a protected emoji');
         } finally {
-            ReactDOM.unmountComponentAtNode(container);
+            unmount(container);
             container.remove();
         }
     } finally {

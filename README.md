@@ -39,6 +39,7 @@ For deployment to the configured server, copy `set_secret.sh.example` to
 `set_secret.sh` and set the SSH host and admin credentials. Use the HTTPS
 Mattermost URL directly: redirects from HTTP can break API requests. Run
 `./deploy.sh <name>` for one plugin or `./deploy.sh all` for all plugins.
+Use the Node.js version in `.nvmrc` and the Go version specified in `go.mod`.
 The script temporarily raises the server's maximum upload size and restores it
 afterward.
 

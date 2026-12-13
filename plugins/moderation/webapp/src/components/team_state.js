@@ -1,11 +1,11 @@
 import {useEffect, useMemo, useState} from 'react';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
 
 const pageSize = 200;
 
 export function useClient(config) {
     return useMemo(() => {
-        const client = new Client4();
+        const client = Client4;
         client.setUrl((config?.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
         return client;
     }, [config?.ServiceSettings?.SiteURL]);

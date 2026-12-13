@@ -1,6 +1,5 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
 
 import manifest from '../../plugin.json';
 
@@ -21,16 +20,16 @@ test('registers the statistics page under the statistics plugin', async () => {
         const Link = registry.registerAdminConsoleCustomSetting.mock.calls[0][1];
         const Route = registry.registerCustomRoute.mock.calls[0][1];
         const container = document.createElement('div');
-        ReactDOM.render(<Link config={{ServiceSettings: {SiteURL: 'https://example.org/mattermost/'}}}/>, container);
+        render(<Link config={{ServiceSettings: {SiteURL: 'https://example.org/mattermost/'}}}/>, container);
         expect(container.querySelector('a').getAttribute('href')).toBe(`https://example.org/mattermost/plug/${manifest.id}/stats`);
         act(() => {
-            ReactDOM.render(<Route/>, container);
+            render(<Route/>, container);
         });
         await act(async () => {
             await new Promise((resolve) => setTimeout(resolve, 30));
         });
         expect(container.textContent).toContain('Statistics route loaded');
-        ReactDOM.unmountComponentAtNode(container);
+        unmount(container);
     } finally {
         delete window.registerPlugin;
     }

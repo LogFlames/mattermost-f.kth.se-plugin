@@ -36,9 +36,9 @@ else
     deploy_plugins=("$target")
 fi
 
-node_version=$(node --version)
-if [ "$node_version" != "v16.16.0" ]; then
-    echo "Please use node v16.16.0" >&2
+required_node_version=$(<.nvmrc)
+if ! command -v node >/dev/null 2>&1 || [ "$(node --version)" != "v$required_node_version" ]; then
+    echo "Please use Node.js v$required_node_version from .nvmrc" >&2
     exit 1
 fi
 

@@ -1,11 +1,18 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
-import Client4 from 'mattermost-redux/client/client4';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+
+import {Client4} from 'mattermost-redux/client';
 
 import GoogleUsergroupSyncs, {validate} from './google_usergroup_syncs';
 
-jest.mock('mattermost-redux/client/client4');
+jest.mock('mattermost-redux/client', () => ({
+    Client4: {
+        setUrl: jest.fn(),
+        getUrl: jest.fn(),
+        doFetch: jest.fn(),
+        getTeams: jest.fn(),
+    },
+}));
 
 jest.mock('react-redux', () => ({
     connect: () => (Component) => (props) => {
@@ -42,7 +49,7 @@ test('emits a mapping with multi-selected user IDs', async () => {
     const onChange = jest.fn();
     const setSaveNeeded = jest.fn();
     await act(async () => {
-        ReactDOM.render(
+        render(
             <GoogleUsergroupSyncs
                 id='GoogleGroupsUsergroupSyncs'
                 config={{ServiceSettings: {}}}
@@ -62,7 +69,7 @@ test('emits a mapping with multi-selected user IDs', async () => {
         excluded_users: ['excluded-user', 'second-user'],
     }]);
     expect(setSaveNeeded).toHaveBeenCalled();
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });
 
@@ -71,8 +78,8 @@ test('shows validation errors and marks only valid changes for saving', async ()
     document.body.appendChild(container);
     const onChange = jest.fn();
     const setSaveNeeded = jest.fn();
-    const render = (usergroup) => {
-        ReactDOM.render(
+    const renderMapping = (usergroup) => {
+        render(
             <GoogleUsergroupSyncs
                 id='sync'
                 config={{ServiceSettings: {}}}
@@ -84,30 +91,32 @@ test('shows validation errors and marks only valid changes for saving', async ()
         );
     };
 
-    await act(async () => render('invalid'));
+    await act(async () => renderMapping('invalid'));
     expect(container.querySelector('[role="alert"]').textContent).toMatch(/@usergroup/);
     act(() => container.querySelector('button').click());
     expect(onChange).toHaveBeenCalled();
     expect(setSaveNeeded).not.toHaveBeenCalled();
 
     // Remount because the matrix intentionally keeps its own draft state.
-    ReactDOM.unmountComponentAtNode(container);
-    await act(async () => render('@valid'));
+    unmount(container);
+    await act(async () => renderMapping('@valid'));
     expect(container.querySelector('[role="alert"]')).toBeNull();
     act(() => container.querySelector('button').click());
     expect(setSaveNeeded).toHaveBeenCalledTimes(1);
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });
 
 test('runs the saved usergroup configuration and reports failures', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
-    const client = {setUrl: jest.fn(), getUrl: () => 'https://example.org', doFetch: jest.fn()};
-    Client4.mockImplementation(() => client);
+    const client = Client4;
+    client.setUrl.mockReset();
+    client.getUrl.mockReturnValue('https://example.org');
+    client.doFetch.mockReset();
     client.doFetch.mockResolvedValueOnce({message: 'Usergroup syncs completed using the saved configuration.'}).mockRejectedValueOnce(new Error('Sync failed'));
     await act(async () => {
-        ReactDOM.render(
+        render(
             <GoogleUsergroupSyncs
                 id='sync'
                 config={{ServiceSettings: {SiteURL: 'https://example.org/'}}}
@@ -123,6 +132,6 @@ test('runs the saved usergroup configuration and reports failures', async () => 
     expect(container.textContent).toContain('Usergroup syncs completed using the saved configuration.');
     await act(async () => button.click());
     expect(container.querySelector('[role="alert"]').textContent).toBe('Sync failed');
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });

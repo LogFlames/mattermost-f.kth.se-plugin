@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import PropTypes from 'prop-types';
 import {connect} from 'react-redux';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
 import Select from 'react-select';
 import AsyncSelect from 'react-select/async';
 
@@ -14,7 +14,7 @@ import styles from './styles';
 export function StatsPage({siteURL = '', currentUserID}) {
     const history = window.WebappUtils.browserHistory;
     const client = useMemo(() => {
-        const instance = new Client4();
+        const instance = Client4;
         instance.setUrl(siteURL.replace(/\/$/, ''));
         return instance;
     }, [siteURL]);

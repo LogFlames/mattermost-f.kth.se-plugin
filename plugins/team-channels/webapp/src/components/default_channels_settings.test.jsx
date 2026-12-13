@@ -1,11 +1,18 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
-import Client4 from 'mattermost-redux/client/client4';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+
+import {Client4} from 'mattermost-redux/client';
 
 import DefaultChannelsSettings from './default_channels_settings';
 
-jest.mock('mattermost-redux/client/client4');
+jest.mock('mattermost-redux/client', () => ({
+    Client4: {
+        setUrl: jest.fn(),
+        getUrl: jest.fn(),
+        doFetch: jest.fn(),
+        getTeams: jest.fn(),
+    },
+}));
 
 let container;
 let client;
@@ -19,7 +26,7 @@ const channel = (id) => ({id, name: id, display_name: id.toUpperCase(), team_id:
 async function mount(value = ['b', 'a'], flags = {}) {
     const ref = React.createRef();
     await act(async () => {
-        ReactDOM.render(
+        render(
             <DefaultChannelsSettings
                 ref={ref}
                 id='defaultchannels_custom'
@@ -52,16 +59,14 @@ beforeEach(() => {
     document.body.appendChild(container);
     onChange = jest.fn();
     unregister = jest.fn();
-    client = {
-        setUrl: jest.fn(),
-        getUrl: () => '',
-        doFetch: jest.fn().mockResolvedValue({channels: [channel('b'), channel('a')], value: ['b', 'a'], enabled: true}),
-    };
-    Client4.mockImplementation(() => client);
+    client = Client4;
+    client.setUrl.mockReset();
+    client.getUrl.mockReturnValue('');
+    client.doFetch.mockResolvedValue({channels: [channel('b'), channel('a')], value: ['b', 'a'], enabled: true});
 });
 
 afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });
 
@@ -170,7 +175,7 @@ it('does not backfill canceled additions or save on unmount', async () => {
     expect(client.doFetch).toHaveBeenCalledTimes(1);
     add('d');
     await act(async () => {
-        ReactDOM.unmountComponentAtNode(container);
+        unmount(container);
     });
     expect(unregister).toHaveBeenCalledWith(saveAction);
     expect(client.doFetch).toHaveBeenCalledTimes(1);

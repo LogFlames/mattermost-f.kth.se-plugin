@@ -1,30 +1,39 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
-import Client4 from 'mattermost-redux/client/client4';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+
+import {Client4} from 'mattermost-redux/client';
 
 import GoogleGroupsSyncOverview from './google_groups_sync_overview';
 
-jest.mock('mattermost-redux/client/client4');
+jest.mock('mattermost-redux/client', () => ({
+    Client4: {
+        setUrl: jest.fn(),
+        getUrl: jest.fn(),
+        doFetch: jest.fn(),
+        getTeams: jest.fn(),
+    },
+}));
 
 let container;
 let client;
 
 async function mount() {
     await act(async () => {
-        ReactDOM.render(<GoogleGroupsSyncOverview config={{ServiceSettings: {SiteURL: 'https://example.org/'}}}/>, container);
+        render(<GoogleGroupsSyncOverview config={{ServiceSettings: {SiteURL: 'https://example.org/'}}}/>, container);
     });
 }
 
 beforeEach(() => {
     container = document.createElement('div');
     document.body.appendChild(container);
-    client = {setUrl: jest.fn(), getUrl: () => 'https://example.org', doFetch: jest.fn()};
-    Client4.mockImplementation(() => client);
+    client = Client4;
+    client.setUrl.mockReset();
+    client.getUrl.mockReturnValue('https://example.org');
+    client.doFetch.mockReset();
 });
 
 afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });
 

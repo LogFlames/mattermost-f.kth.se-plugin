@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import PropTypes from 'prop-types';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
 
 export default function MistralModelSetting({pluginId, id, value, config, disabled, setByEnv, onChange, setSaveNeeded}) {
     const [models, setModels] = useState([]);
@@ -9,7 +9,7 @@ export default function MistralModelSetting({pluginId, id, value, config, disabl
     const [refresh, setRefresh] = useState(0);
     const siteURL = config.ServiceSettings?.SiteURL || '';
     const client = useMemo(() => {
-        const instance = new Client4();
+        const instance = Client4;
         instance.setUrl(siteURL.replace(/\/$/, ''));
         return instance;
     }, [siteURL]);

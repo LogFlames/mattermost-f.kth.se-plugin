@@ -1,6 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import Client4 from 'mattermost-redux/client/client4';
+import {Client4} from 'mattermost-redux/client';
 
 import ChannelHierarchy from '../../../../webapp/src/shared/components/admin_settings/channel_hierarchy';
 import manifest from '../../plugin.json';
@@ -14,7 +14,7 @@ class SelectorBotChannels extends React.PureComponent {
 
     constructor(props) {
         super(props);
-        this.client = new Client4();
+        this.client = Client4;
         this.client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
         this.url = `${this.client.getUrl()}/plugins/${props.pluginId || manifest.id}/${props.muted ? 'muted-channels' : 'notification-free-channels'}`;
         this.state = {channels: [], enabled: false, busy: true, error: ''};

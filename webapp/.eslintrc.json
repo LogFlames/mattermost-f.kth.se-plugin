@@ -35,7 +35,7 @@
   "settings": {
     "import/resolver": {
       "webpack": {
-        "config": "./webpack.config.js"
+        "config": "./webapp/webpack.config.js"
       }
     },
     "react": {

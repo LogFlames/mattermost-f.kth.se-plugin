@@ -1,11 +1,18 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act, Simulate} from 'react-dom/test-utils';
-import Client4 from 'mattermost-redux/client/client4';
+import React, {act} from 'react';
+import {render, unmount} from 'test_utils/react_dom';
+import {fireEvent} from '@testing-library/dom';
+import {Client4} from 'mattermost-redux/client';
 
 import {AdminPage} from './admin_page';
 
-jest.mock('mattermost-redux/client/client4');
+jest.mock('mattermost-redux/client', () => ({
+    Client4: {
+        setUrl: jest.fn(),
+        getUrl: jest.fn(),
+        doFetch: jest.fn(),
+        getTeams: jest.fn(),
+    },
+}));
 
 let container;
 let request;
@@ -18,13 +25,12 @@ function button(text) {
 function change(selector, value) {
     act(() => {
         const field = container.querySelector(selector);
-        field.value = value;
-        Simulate.change(field);
+        fireEvent.change(field, {target: {value}});
     });
 }
 
 async function generate() {
-    await act(async () => Simulate.submit(container.querySelector('form')));
+    await act(async () => fireEvent.submit(container.querySelector('form')));
 }
 
 beforeEach(async () => {
@@ -49,9 +55,11 @@ beforeEach(async () => {
         }
         return {completed: 0, queued: 26, failed: 0, message: 'Reviewed category moves queued in the background.'};
     });
-    Client4.mockImplementation(() => ({setUrl: jest.fn(), getUrl: () => '', doFetch: request}));
+    Client4.setUrl.mockReset();
+    Client4.getUrl.mockReturnValue('');
+    Client4.doFetch.mockImplementation(request);
     await act(async () => {
-        ReactDOM.render(
+        render(
             <AdminPage
                 currentUserID='admin'
                 systemAdmin={true}
@@ -63,7 +71,7 @@ beforeEach(async () => {
 
 afterEach(() => {
     act(() => {
-        ReactDOM.unmountComponentAtNode(container);
+        unmount(container);
     });
     container.remove();
 });
@@ -74,7 +82,7 @@ it('hides the dashboard and discards reviewed changes when system admin access i
     expect(container.querySelector('[aria-label="Change preview"]')).not.toBe(null);
     request.mockClear();
     await act(async () => {
-        ReactDOM.render(
+        render(
             <AdminPage
                 currentUserID='admin'
                 systemAdmin={false}
@@ -87,7 +95,7 @@ it('hides the dashboard and discards reviewed changes when system admin access i
     expect(container.querySelector('[aria-label="Change preview"]')).toBe(null);
     expect(request).not.toHaveBeenCalled();
     await act(async () => {
-        ReactDOM.render(
+        render(
             <AdminPage
                 currentUserID='admin'
                 systemAdmin={true}

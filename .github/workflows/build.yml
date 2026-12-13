@@ -24,7 +24,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: '16.13.1'
+          node-version: '24.11.1'
 
       - name: Install webapp dependencies
         run: npm ci --prefix webapp
@@ -59,7 +59,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: '16.13.1'
+          node-version: '24.11.1'
 
       - name: Install webapp dependencies
         run: npm ci --prefix webapp

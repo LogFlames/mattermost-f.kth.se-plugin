@@ -1,6 +1,6 @@
-import React from 'react';
-import ReactDOM from 'react-dom';
-import {act} from 'react-dom/test-utils';
+import React, {act} from 'react';
+
+import {render, unmount} from 'test_utils/react_dom';
 
 import createSelectSetting from './select_setting_factory';
 
@@ -45,7 +45,7 @@ let container;
 
 const renderSetting = async (Setting, props) => {
     await act(async () => {
-        ReactDOM.render(<Setting {...props}/>, container);
+        render(<Setting {...props}/>, container);
         await Promise.resolve();
         await Promise.resolve();
     });
@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    unmount(container);
     container.remove();
 });
 
