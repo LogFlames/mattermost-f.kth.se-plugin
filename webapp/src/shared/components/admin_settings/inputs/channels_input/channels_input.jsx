@@ -17,6 +17,7 @@ export default class ChannelsInput extends React.PureComponent {
         onInputChange: PropTypes.func,
         wrapContent: PropTypes.bool,
         isMulti: PropTypes.bool,
+        publicOnly: PropTypes.bool,
         actions: PropTypes.shape({
             searchChannels: PropTypes.func.isRequired,
             getTeams: PropTypes.func.isRequired,
@@ -75,7 +76,7 @@ export default class ChannelsInput extends React.PureComponent {
             }
 
             // eslint-disable-next-line max-nested-callbacks
-            const data = channelsData.map((channel) => {
+            const data = channelsData.filter((channel) => !this.props.publicOnly || channel.type === 'O').map((channel) => {
                 return {
                     ...channel,
                     // eslint-disable-next-line max-nested-callbacks

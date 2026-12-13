@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mentions"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -72,7 +73,7 @@ func (p *Plugin) checkThreadLocked(post *model.Post) string {
 		return ""
 	}
 	full, mentionsOnly := threadLockModes(reactions)
-	if full || (mentionsOnly && !hasGlobalMention(post.Message)) {
+	if full || (mentionsOnly && !mentions.HasGlobal(post.Message)) {
 		reason := threadLockedReason
 		if !full {
 			reason = "This thread only accepts replies containing @channel, @all or @here."

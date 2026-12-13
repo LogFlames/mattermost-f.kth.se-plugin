@@ -11,7 +11,7 @@ const ReactRedux = require('react-redux');
 const Redux = require('redux');
 
 const repositoryRoot = path.resolve(__dirname, '../..');
-const pluginNames = ['identity', 'moderation'];
+const pluginNames = ['identity', 'moderation', 'digest'];
 const requests = [];
 const errors = [];
 
@@ -164,7 +164,7 @@ async function main() {
             assert(requests.some((request) => request.id === id && request.filename !== bundle.entry),
                 `${id} did not load a lazy chunk`);
         }
-        process.stdout.write('Both packaged plugin settings loaded their chunks under a subpath.\n');
+        process.stdout.write('Packaged plugin settings loaded their chunks under a subpath.\n');
     } finally {
         try {
             if (ReactDOM && ReactDOMClient) {

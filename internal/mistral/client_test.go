@@ -246,6 +246,23 @@ func TestMistralPlainTextRateLimit(t *testing.T) {
 	}
 }
 
+func TestMistralRateLimitWithoutRetries(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte("rate limited"))
+	}))
+	defer server.Close()
+	client := NewClient("test-key", mistralTestModel)
+	client.apiURL = server.URL
+	client.MaxRetries = 0
+	_, err := client.Complete("", "message")
+	if err == nil || requests != 1 || !strings.Contains(err.Error(), "after 0 retries") {
+		t.Fatalf("requests=%d, error=%v", requests, err)
+	}
+}
+
 func TestMistralModels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/models" || r.Header.Get("Authorization") != "Bearer test-key" {

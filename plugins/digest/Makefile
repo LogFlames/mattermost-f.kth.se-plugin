@@ -1,0 +1,19 @@
+PLUGIN_ID := se.fysiksektionen.mattermost.digest
+VERSION := 0.1.0
+STAGING := dist/$(PLUGIN_ID)
+
+.PHONY: dist test
+
+dist:
+	mkdir -p $(STAGING)/server/dist $(STAGING)/webapp/dist
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-linux-amd64 ./server
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-linux-arm64 ./server
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-darwin-amd64 ./server
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-darwin-arm64 ./server
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-windows-amd64.exe ./server
+	cd ../../webapp && npm exec -- webpack --config webpack.digest.config.js --mode=production --output-path "$(CURDIR)/$(STAGING)/webapp/dist"
+	cp plugin.json $(STAGING)/plugin.json
+	COPYFILE_DISABLE=1 tar -C dist -czf dist/$(PLUGIN_ID)-$(VERSION).tar.gz $(PLUGIN_ID)
+
+test:
+	go test ./server

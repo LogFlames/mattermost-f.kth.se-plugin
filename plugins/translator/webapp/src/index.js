@@ -4,7 +4,7 @@ import lazyComponent from '../../../../webapp/src/shared/components/lazy_compone
 
 const TranslatorChannels = lazyComponent(() => import('./components/translator_channels'));
 const MistralModelSetting = lazyComponent(
-    () => import('./components/mistral_model').then(({createMistralModelSetting}) => ({default: createMistralModelSetting(manifest.id)})),
+    () => import('../../../../webapp/src/shared/components/admin_settings/mistral_model').then(({createMistralModelSetting}) => ({default: createMistralModelSetting(manifest.id)})),
 );
 
 class Plugin {

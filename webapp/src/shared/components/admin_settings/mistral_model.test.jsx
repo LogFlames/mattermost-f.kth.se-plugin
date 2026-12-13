@@ -1,7 +1,9 @@
 import React, {act, useState} from 'react';
-import {render, unmount} from 'test_utils/react_dom';
+
 import {fireEvent} from '@testing-library/dom';
 import {Client4} from 'mattermost-redux/client';
+
+import {render, unmount} from 'test_utils/react_dom';
 
 import {createMistralModelSetting} from './mistral_model';
 

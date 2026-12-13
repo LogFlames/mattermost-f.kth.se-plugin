@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mentions"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -194,51 +194,12 @@ func (c mentionLimitsConfig) validateThresholds() error {
 	return nil
 }
 
-var (
-	globalMentionPattern = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.@/-])@(channel|all|here)(?:\.*(?:$|[^A-Za-z0-9_.-]))`)
-	codeBlockPattern     = regexp.MustCompile("(?s)```.*?(?:```|$)")
-	inlineCodePattern    = regexp.MustCompile("`[^`\n]*`")
-)
-
-// hasGlobalMention reports @channel, @all or @here outside code.
-func hasGlobalMention(message string) bool {
-	if !strings.Contains(message, "@") {
-		return false
-	}
-	return globalMentionPattern.MatchString(withoutMentionCode(message))
-}
-
-func withoutMentionCode(message string) string {
-	message = codeBlockPattern.ReplaceAllString(message, " ")
-	return inlineCodePattern.ReplaceAllString(message, " ")
-}
-
-func globalMentions(message string) []string {
-	message = withoutMentionCode(message)
-	found := make(map[string]bool, 3)
-	for {
-		match := globalMentionPattern.FindStringSubmatchIndex(message)
-		if match == nil {
-			break
-		}
-		found["@"+strings.ToLower(message[match[2]:match[3]])] = true
-		message = message[match[3]:]
-	}
-	var mentions []string
-	for _, mention := range []string{"@channel", "@all", "@here"} {
-		if found[mention] {
-			mentions = append(mentions, mention)
-		}
-	}
-	return mentions
-}
-
 func warningGlobalMention(message string) string {
-	mentions := globalMentions(message)
-	if len(mentions) == 0 {
+	found := mentions.Global(message)
+	if len(found) == 0 {
 		return ""
 	}
-	return mentions[0]
+	return found[0]
 }
 
 type mentionAction int
@@ -258,7 +219,7 @@ type mentionDecision struct {
 }
 
 func (p *Plugin) evaluateThresholdMentions(post *model.Post, config *configuration) mentionDecision {
-	if post == nil || !config.MentionLimits_OnOffBool || strings.HasPrefix(post.Type, model.PostSystemMessagePrefix) || !hasGlobalMention(post.Message) {
+	if post == nil || !config.MentionLimits_OnOffBool || strings.HasPrefix(post.Type, model.PostSystemMessagePrefix) || !mentions.HasGlobal(post.Message) {
 		return mentionDecision{}
 	}
 	channel, appErr := p.API.GetChannel(post.ChannelId)
@@ -284,7 +245,7 @@ func (p *Plugin) evaluateThresholdMentions(post *model.Post, config *configurati
 		if mentionLocked {
 			decision.Reason = threadLockedReason
 		} else {
-			mentions := globalMentions(post.Message)
+			mentions := mentions.Global(post.Message)
 			list := mentions[0]
 			if len(mentions) > 1 {
 				list = strings.Join(mentions[:len(mentions)-1], ", ") + " and " + mentions[len(mentions)-1]

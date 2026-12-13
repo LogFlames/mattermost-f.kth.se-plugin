@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mentions"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -101,7 +102,7 @@ func TestHasGlobalMention(t *testing.T) {
 		"no mention at all": false, "`code` then @here": true, "@all-hands": false,
 		"https://x.test/@channel/y": false,
 	} {
-		if got := hasGlobalMention(message); got != want {
+		if got := mentions.HasGlobal(message); got != want {
 			t.Errorf("%q: got %t, want %t", message, got, want)
 		}
 	}

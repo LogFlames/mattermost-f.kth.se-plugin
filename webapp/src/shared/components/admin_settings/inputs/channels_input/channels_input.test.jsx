@@ -35,6 +35,7 @@ it.each([
             container,
         );
     });
+
     const clear = container.querySelector('button');
     expect(clear.disabled).toBe(!clearable);
     act(() => clear.click());
@@ -45,4 +46,37 @@ it.each([
 
     unmount(container);
     container.remove();
+});
+
+it('offers only public channels when publicOnly is set', async () => {
+    jest.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const actions = {
+        searchChannels: jest.fn().mockResolvedValue({data: [
+            {id: 'public', type: 'O', team_id: 'team'},
+            {id: 'private', type: 'P', team_id: 'team'},
+            {id: 'dm', type: 'D', team_id: 'team'},
+        ]}),
+        getTeams: jest.fn().mockResolvedValue({data: [{id: 'team', display_name: 'Team'}]}),
+    };
+    const callback = jest.fn();
+    const input = React.createRef();
+    render(
+        <ChannelsInput
+            ref={input}
+            actions={actions}
+            publicOnly={true}
+        />,
+        container,
+    );
+    await act(async () => {
+        input.current.searchChannels('test', callback);
+        jest.runAllTimers();
+        await Promise.resolve();
+    });
+    expect(callback).toHaveBeenCalledWith([expect.objectContaining({id: 'public'})]);
+    unmount(container);
+    container.remove();
+    jest.useRealTimers();
 });

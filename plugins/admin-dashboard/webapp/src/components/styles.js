@@ -38,6 +38,7 @@ export default `
 .fkth-admin td small {display: block; margin-top: 4px;}
 .fkth-admin .admin-pagination {font-size: 12px; margin-top: 16px;}
 .fkth-admin .admin-confirm {margin-top: 24px;}
+.fkth-admin .admin-digest-part {white-space: pre-wrap; overflow-wrap: anywhere;}
 .fkth-admin .admin-check {display: flex; align-items: flex-start; gap: 10px; margin-top: 20px; font-weight: 400;}
 .fkth-admin input[type=checkbox] {margin: 4px 0 0; accent-color: var(--button-bg, #1c58bd); flex-shrink: 0;}
 .fkth-admin .admin-empty {padding: 20px 0; max-width: 480px; color: rgba(var(--center-channel-color-rgb, 40,52,73), .7);}

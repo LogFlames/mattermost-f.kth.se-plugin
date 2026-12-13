@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mentions"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
@@ -211,7 +212,7 @@ func (p *Plugin) notifyChannelMentionReplyProtection(post *model.Post) {
 		return
 	}
 	jobID, ok := post.GetProp(unfollowPostProp).(string)
-	if !ok || !model.IsValidId(jobID) || !slices.Contains(globalMentions(post.Message), "@channel") {
+	if !ok || !model.IsValidId(jobID) || !slices.Contains(mentions.Global(post.Message), "@channel") {
 		return
 	}
 	config := p.getConfiguration()

@@ -194,3 +194,70 @@ it('inspects an account without creating a preview and clears details on edits',
     change('#admin-username', 'another');
     expect(container.querySelector('[aria-label="Keycloak account details"]')).toBe(null);
 });
+
+it('previews and optionally publishes a selected test digest', async () => {
+    request.mockImplementation(async (url) => {
+        if (url.endsWith('/capabilities')) {
+            return {version: 1, actions: ['digest_test']};
+        }
+        if (url.includes('/options')) {
+            return {system_admin: true, teams: [], channels: []};
+        }
+        if (url.endsWith('/digest-preview')) {
+            return {
+                id: 'digest-preview',
+                expires_at: Date.now() + 300000,
+                channel_id: 'weekly-en',
+                parts: ['## Weekly digest\n\n- **Title** — Summary'],
+                excluded: [{id: 'post:excluded-id', kind: 'recent', verdict: 'irrelevant', messages: [{id: 'excluded-id', text: 'Personal announcement', new: true}]}],
+            };
+        }
+        return {message: 'Test digest published. Scheduled coverage was not changed.'};
+    });
+    await act(async () => button('Test digest').click());
+    change('#admin-digest-cadence', 'weekly');
+    change('#admin-digest-language', 'en');
+    await generate();
+    const previewCall = request.mock.calls.find(([url]) => url.endsWith('/digest-preview'));
+    expect(previewCall[0]).toContain('/plugins/se.fysiksektionen.mattermost.digest/admin/');
+    expect(JSON.parse(previewCall[1].body)).toEqual({cadence: 'weekly', language: 'en'});
+    expect(container.querySelector('[aria-label="Test digest preview"]').textContent).toContain('Summary');
+    expect(container.querySelector('[aria-label="Posts not included by Mistral"]').textContent).toContain('Irrelevant · post:excluded-id');
+    expect(container.querySelector('[aria-label="Posts not included by Mistral"]').textContent).toContain('Personal announcement');
+    expect(button('Publish test digest')).toBeFalsy();
+    change('#admin-digest-delivery', 'publish');
+    expect(container.querySelector('[aria-label="Test digest preview"]')).toBe(null);
+    await generate();
+    expect(button('Publish test digest').disabled).toBe(true);
+    act(() => container.querySelector('input[type=checkbox]').click());
+    await act(async () => button('Publish test digest').click());
+    const publishCall = request.mock.calls.find(([url]) => url.endsWith('/digest-publish'));
+    expect(JSON.parse(publishCall[1].body)).toEqual({preview_id: 'digest-preview'});
+    expect(container.querySelector('[role=status]').textContent).toContain('Scheduled coverage was not changed');
+});
+
+it('clears digest coverage only after explicit confirmation', async () => {
+    request.mockImplementation(async (url) => {
+        if (url.endsWith('/capabilities')) {
+            return {version: 1, actions: ['digest_clear_coverage']};
+        }
+        if (url.includes('/options')) {
+            return {system_admin: true, teams: [], channels: []};
+        }
+        return {message: 'Daily and weekly coverage reset for all teams.'};
+    });
+    await act(async () => button('Clear digest coverage').click());
+    expect(container.querySelector('#admin-team')).toBe(null);
+    const optionsCall = request.mock.calls.find(([url]) => url.endsWith('/options'));
+    expect(optionsCall).toBeTruthy();
+    expect(optionsCall[0]).not.toContain('team_id');
+    const clearButton = button('Clear coverage');
+    expect(clearButton.disabled).toBe(true);
+    expect(container.querySelector('.admin-check').textContent).toContain('for all teams');
+    act(() => container.querySelector('input[type=checkbox]').click());
+    await act(async () => clearButton.click());
+    const clearCall = request.mock.calls.find(([url]) => url.endsWith('/digest-clear-state'));
+    expect(clearCall[0]).toContain('/plugins/se.fysiksektionen.mattermost.digest/admin/');
+    expect(JSON.parse(clearCall[1].body)).toEqual({confirm: true});
+    expect(container.querySelector('[role=status]').textContent).toContain('coverage reset for all teams');
+});

@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        plugin: [statistics, translator, message-utilities, moderation, notifications, fohseriet, google-groups, identity, team-channels, admin-dashboard]
+        plugin: [statistics, translator, digest, message-utilities, moderation, notifications, fohseriet, google-groups, identity, team-channels, admin-dashboard]
 
     steps:
       - name: Checkout repository
@@ -74,9 +74,11 @@ jobs:
       - name: Build plugin
         run: make -C plugins/${{ matrix.plugin }} dist
 
-      - name: Build second plugin for bundle loading test
+      - name: Build additional plugins for bundle loading test
         if: matrix.plugin == 'identity'
-        run: make -C plugins/moderation dist
+        run: |
+          make -C plugins/moderation dist
+          make -C plugins/digest dist
 
       - name: Test packaged plugin chunk loading
         if: matrix.plugin == 'identity'

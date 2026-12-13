@@ -1,0 +1,47 @@
+{
+    "id": "se.fysiksektionen.mattermost.digest",
+    "name": "Fysiksektionen Dagblad",
+    "description": "Scheduled bilingual digests of public channel posts and curated current information",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {"executables": {
+        "linux-amd64": "server/dist/plugin-linux-amd64",
+        "linux-arm64": "server/dist/plugin-linux-arm64",
+        "darwin-amd64": "server/dist/plugin-darwin-amd64",
+        "darwin-arm64": "server/dist/plugin-darwin-arm64",
+        "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+    }},
+    "webapp": {"bundle_path": "webapp/dist/main.js"},
+    "settings_schema": {
+        "header": "Dagblad settings",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {"key": "general", "title": "General", "settings": [
+                {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for safe error reports."},
+                {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for digest publication audit events."},
+                {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "options": [{"display_name": "None", "value": "none"}, {"display_name": "Published digests", "value": "all"}], "default": "none"}
+            ]},
+            {"key": "digest", "title": "Digest", "settings": [
+                {"key": "Enabled", "display_name": "Enable digests", "type": "bool", "default": false},
+                {"key": "SourceChannelsSV", "display_name": "Public Swedish source channels", "type": "custom", "help_text": "Recent posts from these public channels are used only for Swedish digests."},
+                {"key": "SourceChannelsEN", "display_name": "Public English source channels", "type": "custom", "help_text": "Recent posts from these public channels are used only for English digests."},
+                {"key": "CurrentChannel", "display_name": "Private current-information channel", "type": "custom", "help_text": "Administrators maintain one dated item per post in this private channel."},
+                {"key": "DailySV", "display_name": "Daily Swedish channel", "type": "custom", "help_text": "Leave empty to disable this scheduled post."},
+                {"key": "DailyEN", "display_name": "Daily English channel", "type": "custom", "help_text": "Leave empty to disable this scheduled post."},
+                {"key": "DailyTime", "display_name": "Daily digest time", "type": "text", "default": "17:23", "help_text": "24-hour HH:MM in Europe/Stockholm time."},
+                {"key": "WeeklySV", "display_name": "Weekly Swedish channel", "type": "custom", "help_text": "Leave empty to disable this scheduled post."},
+                {"key": "WeeklyEN", "display_name": "Weekly English channel", "type": "custom", "help_text": "Leave empty to disable this scheduled post."},
+                {"key": "WeeklyDay", "display_name": "Weekly digest day", "type": "radio", "options": [{"display_name": "Monday", "value": "monday"}, {"display_name": "Tuesday", "value": "tuesday"}, {"display_name": "Wednesday", "value": "wednesday"}, {"display_name": "Thursday", "value": "thursday"}, {"display_name": "Friday", "value": "friday"}, {"display_name": "Saturday", "value": "saturday"}, {"display_name": "Sunday", "value": "sunday"}], "default": "monday"},
+                {"key": "WeeklyTime", "display_name": "Weekly digest time", "type": "text", "default": "12:15", "help_text": "24-hour HH:MM in Europe/Stockholm time, on the selected day."},
+                {"key": "SystemPrompt", "display_name": "Digest system prompt", "type": "longtext", "default": "For recent posts, summarize current information of interest to the wider chapter or a substantial part of it. Include announcements, events, deadlines and opportunities, even when only some members may attend. Exclude individual requests and conversations aimed at a few people, such as 'I lost my backpack; has someone seen it?' Consider the entire supplied thread, including updates. If relevance is unclear, include the item. Curated current-information items are selected by administrators; assess their currentness without excluding them for relevance. Compare candidates across sources and do not repeat the same announcement, event, deadline or other information in multiple digest entries. When a recent candidate duplicates a curated current-information candidate, keep the curated candidate as the canonical entry and mark the recent candidate as a reminder of that candidate by setting reminder_of to its ID, so the duplicate is omitted. Preserve genuinely new details as updates rather than repeating the same facts. Preserve the original tone without inventing facts. Most source content is already in the target language: do not translate it unnecessarily, and translate only details needed from other-language messages. Use uncertain if currentness cannot be determined. Weekly digests may be slightly more editorial. Use any supplied dictionary for consistent specialized terminology."},
+                {"key": "Dictionary", "display_name": "Dictionary", "type": "longtext", "help_text": "Optional glossary appended to every language's system prompt. Leave empty to omit it."},
+                {"key": "UserPrompt", "display_name": "Digest user prompt", "type": "longtext", "default": "Assess each recent candidate's relevance and each candidate's currentness, then create a concise summary in the requested language for items to include. Consider the current date and all provided channel-mention replies."}
+            ]},
+            {"key": "mistral", "title": "Mistral", "settings": [
+                {"key": "APIKey", "display_name": "Mistral API key", "type": "text", "secret": true},
+                {"key": "Model", "display_name": "Model and reasoning", "type": "custom", "default": "mistral-large-4"}
+            ]}
+        ]
+    }
+}

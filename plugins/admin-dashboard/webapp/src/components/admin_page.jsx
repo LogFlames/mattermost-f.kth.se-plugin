@@ -6,6 +6,7 @@ import {isCurrentUserSystemAdmin} from 'mattermost-redux/selectors/entities/user
 
 import teamManifest from '../../../../team-channels/plugin.json';
 import identityManifest from '../../../../identity/plugin.json';
+import digestManifest from '../../../../digest/plugin.json';
 
 import styles from './styles';
 
@@ -17,6 +18,8 @@ const actions = [
     {id: 'mass_add', label: 'Add team members', command: '/mass_add', description: 'Add current team members to one channel.'},
     {id: 'keycloak_new_user', label: 'Create Keycloak account', command: '/keycloak new-user', description: 'Create a non-international account with a temporary password.'},
     {id: 'keycloak_inspect', label: 'Inspect Keycloak account', command: '/keycloak get', description: 'View a user’s Mattermost authentication and linked Keycloak profile.'},
+    {id: 'digest_test', label: 'Test digest', command: 'Dagblad', description: 'Generate a test digest (last 24 hours for daily, last 7 days for weekly) without advancing scheduled coverage. Generation can take a few minutes and uses Mistral tokens, so it has a nonzero cost.'},
+    {id: 'digest_clear_coverage', label: 'Clear digest coverage', command: 'Dagblad', description: 'Reset daily and weekly covered-post checkpoints for all teams. The next digests will reconsider recent posts; pending digest work is never cleared.'},
 ];
 const pageSize = 25;
 
@@ -28,7 +31,15 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     }, [siteURL]);
     const [input, setInput] = useState({action: 'categories', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: ''});
     const identityAction = input.action === 'internationals' || input.action.startsWith('keycloak_');
-    const owner = identityAction ? identityManifest : teamManifest;
+    const digest = input.action === 'digest_test';
+    const digestClear = input.action === 'digest_clear_coverage';
+    const digestAction = digest || digestClear;
+    let owner = teamManifest;
+    if (identityAction) {
+        owner = identityManifest;
+    } else if (digestAction) {
+        owner = digestManifest;
+    }
     const baseURL = `${client.getUrl()}/plugins/${owner.id}/admin`;
     const [options, setOptions] = useState({teams: [], channels: [], system_admin: false});
     const [loading, setLoading] = useState(true);
@@ -38,6 +49,10 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const [preview, setPreview] = useState(null);
     const [result, setResult] = useState(null);
     const [accountDetails, setAccountDetails] = useState(null);
+    const [digestPreview, setDigestPreview] = useState(null);
+    const [digestCadence, setDigestCadence] = useState('daily');
+    const [digestLanguage, setDigestLanguage] = useState('sv');
+    const [digestDelivery, setDigestDelivery] = useState('preview');
     const [confirmed, setConfirmed] = useState(false);
     const [password, setPassword] = useState('');
     const [search, setSearch] = useState('');
@@ -54,6 +69,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setConfirmed(false);
         setResult(null);
         setAccountDetails(null);
+        setDigestPreview(null);
         setBusy('');
         return () => {
             generation.current += 1;
@@ -75,7 +91,8 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                 if (capabilities.version !== 1 || !Array.isArray(capabilities.actions) || !capabilities.actions.includes(input.action)) {
                     throw new Error('The feature plugin does not support this dashboard action.');
                 }
-                return client.doFetch(`${baseURL}/options?team_id=${encodeURIComponent(input.team_id)}`, {method: 'get'});
+                const optionsURL = `${baseURL}/options${digestAction ? '' : `?team_id=${encodeURIComponent(input.team_id)}`}`;
+                return client.doFetch(optionsURL, {method: 'get'});
             }).
             then((data) => {
                 if (active) {
@@ -105,16 +122,16 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         return () => {
             active = false;
         };
-    }, [client, currentUserID, systemAdmin, baseURL, input.action, input.team_id, refresh]);
+    }, [client, currentUserID, systemAdmin, baseURL, input.action, input.team_id, digestAction, refresh]);
 
     useEffect(() => {
-        const timer = preview ? setInterval(() => setNow(Date.now()), 1000) : null;
+        const timer = preview || digestPreview ? setInterval(() => setNow(Date.now()), 1000) : null;
         return () => {
             if (timer) {
                 clearInterval(timer);
             }
         };
-    }, [preview]);
+    }, [preview, digestPreview]);
 
     useEffect(() => {
         if ((preview || result) && resultHeading.current) {
@@ -128,6 +145,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setPreview(null);
         setResult(null);
         setAccountDetails(null);
+        setDigestPreview(null);
         setConfirmed(false);
         setPassword('');
         setError('');
@@ -136,6 +154,9 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     };
     const requestPreview = async (event) => {
         event.preventDefault();
+        if (digestClear) {
+            return;
+        }
         const version = ++generation.current;
         const inspect = input.action === 'keycloak_inspect';
         setBusy(inspect ? 'inspecting' : 'previewing');
@@ -144,12 +165,27 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setConfirmed(false);
         setResult(null);
         setAccountDetails(null);
+        setDigestPreview(null);
         setPage(0);
         setSearch('');
         try {
-            const data = await client.doFetch(`${baseURL}/${inspect ? 'keycloak-account' : 'preview'}`, {method: 'post', body: JSON.stringify(inspect ? {username: input.username} : input)});
+            let endpoint = 'preview';
+            let body = input;
+            if (digest) {
+                endpoint = 'digest-preview';
+                body = {cadence: digestCadence, language: digestLanguage};
+            } else if (inspect) {
+                endpoint = 'keycloak-account';
+                body = {username: input.username};
+            }
+            const data = await client.doFetch(`${baseURL}/${endpoint}`, {method: 'post', body: JSON.stringify(body)});
             if (version === generation.current) {
-                if (inspect) {
+                if (digest) {
+                    if (!Array.isArray(data.parts) || !Array.isArray(data.excluded) || !data.id || !data.expires_at) {
+                        throw new Error('The digest plugin returned an invalid preview.');
+                    }
+                    setDigestPreview(data);
+                } else if (inspect) {
                     setAccountDetails(data);
                 } else {
                     setPreview(data);
@@ -159,6 +195,55 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         } catch (err) {
             if (version === generation.current) {
                 setError(err.message || (inspect ? 'Could not inspect the account.' : 'Could not generate a preview. Nothing was applied.'));
+            }
+        } finally {
+            if (version === generation.current) {
+                setBusy('');
+            }
+        }
+    };
+    const publishDigest = async () => {
+        if (!digestPreview || !confirmed || busy || now >= digestPreview.expires_at) {
+            return;
+        }
+        const version = ++generation.current;
+        setBusy('publishing');
+        setError('');
+        setConfirmed(false);
+        setDigestPreview(null);
+        try {
+            const data = await client.doFetch(`${baseURL}/digest-publish`, {method: 'post', body: JSON.stringify({preview_id: digestPreview.id})});
+            if (version === generation.current) {
+                setResult({...data, digest: true});
+            }
+        } catch (err) {
+            if (version === generation.current) {
+                setError(`${err.message || 'Could not confirm publication.'} Publication may have partially or fully succeeded; check the destination before retrying.`);
+            }
+        } finally {
+            if (version === generation.current) {
+                setBusy('');
+            }
+        }
+    };
+    const clearDigestCoverage = async () => {
+        if (!confirmed || busy) {
+            return;
+        }
+        const version = ++generation.current;
+        setBusy('clearing');
+        setError('');
+        setConfirmed(false);
+        setResult(null);
+        try {
+            const data = await client.doFetch(`${baseURL}/digest-clear-state`, {method: 'post', body: JSON.stringify({confirm: true})});
+            if (version === generation.current) {
+                setResult({...data, digest: true});
+                setRefresh((value) => value + 1);
+            }
+        } catch (err) {
+            if (version === generation.current) {
+                setError(err.message || 'Could not clear digest coverage. Check the server state before retrying.');
             }
         } finally {
             if (version === generation.current) {
@@ -197,8 +282,8 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const account = input.action === 'keycloak_new_user';
     const inspect = input.action === 'keycloak_inspect';
     const team = options.teams.find((entry) => entry.id === input.team_id);
-    const permitted = account || inspect ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
-    const needsChannel = !account && !inspect && input.action !== 'internationals';
+    const permitted = account || inspect || digestAction ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
+    const needsChannel = !account && !inspect && !digestAction && input.action !== 'internationals';
     const channels = options.channels.filter((entry) => {
         if (input.action === 'categories') {
             return Boolean(entry.category);
@@ -215,6 +300,17 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     }
     const changes = preview ? preview.changes.filter((entry) => Object.values(entry).join(' ').toLowerCase().includes(search.toLowerCase())) : [];
     const pages = Math.max(1, Math.ceil(changes.length / pageSize));
+    let emptyMessage = 'Choose a team and action, then generate a preview to see the affected users and channels.';
+    let previewNotice = 'Generating a preview does not apply changes.';
+    if (digest) {
+        emptyMessage = 'Choose a digest and generate a preview.';
+        previewNotice = 'Generating a preview may update current-information feedback.';
+    } else if (digestClear) {
+        previewNotice = 'This resets daily and weekly coverage for all teams. Pending digest work is not cleared.';
+    } else if (inspect) {
+        emptyMessage = 'Enter a Mattermost username to inspect its linked account.';
+        previewNotice = 'This lookup does not change the account.';
+    }
 
     return (
         <main className='fkth-admin'>
@@ -254,7 +350,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                 <p className='admin-muted'>{action.description}</p>
                                 <fieldset disabled={Boolean(busy) || loading || !available}>
                                     <div className='admin-fields'>
-                                        {!account && !inspect && (
+                                        {!account && !inspect && !digestAction && (
                                             <label htmlFor='admin-team'>{'Team'}
                                                 <select
                                                     id='admin-team'
@@ -273,6 +369,49 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                                     ))}
                                                 </select>
                                             </label>
+                                        )}
+                                        {digest && (
+                                            <React.Fragment>
+                                                <label htmlFor='admin-digest-cadence'>{'Digest'}
+                                                    <select
+                                                        id='admin-digest-cadence'
+                                                        value={digestCadence}
+                                                        onChange={(event) => {
+                                                            setDigestCadence(event.target.value);
+                                                            changeInput({});
+                                                        }}
+                                                    >
+                                                        <option value='daily'>{'Daily'}</option>
+                                                        <option value='weekly'>{'Weekly'}</option>
+                                                    </select>
+                                                </label>
+                                                <label htmlFor='admin-digest-language'>{'Language'}
+                                                    <select
+                                                        id='admin-digest-language'
+                                                        value={digestLanguage}
+                                                        onChange={(event) => {
+                                                            setDigestLanguage(event.target.value);
+                                                            changeInput({});
+                                                        }}
+                                                    >
+                                                        <option value='sv'>{'Swedish'}</option>
+                                                        <option value='en'>{'English'}</option>
+                                                    </select>
+                                                </label>
+                                                <label htmlFor='admin-digest-delivery'>{'Delivery'}
+                                                    <select
+                                                        id='admin-digest-delivery'
+                                                        value={digestDelivery}
+                                                        onChange={(event) => {
+                                                            setDigestDelivery(event.target.value);
+                                                            changeInput({});
+                                                        }}
+                                                    >
+                                                        <option value='preview'>{'Private preview only'}</option>
+                                                        <option value='publish'>{'Publish to configured channel after review'}</option>
+                                                    </select>
+                                                </label>
+                                            </React.Fragment>
                                         )}
                                         {needsChannel && (
                                             <label htmlFor='admin-channel'>{'Channel'}
@@ -330,14 +469,36 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                         </details>
                                     )}
                                     {!permitted && !loading && <p className='admin-notice'>{account ? 'Only system admins can create Keycloak accounts.' : 'Only team admins can run this action for the selected team.'}</p>}
-                                    <div className='admin-footer'>
-                                        <span className='admin-muted'>{inspect ? 'This lookup does not change the account.' : 'Generating a preview does not apply changes.'}</span>
-                                        <button
-                                            className='admin-primary'
-                                            type='submit'
-                                            disabled={!permitted || loading || Boolean(busy)}
-                                        >{submitLabel}</button>
-                                    </div>
+                                    {digestClear ? (
+                                        <div className='admin-confirm'>
+                                            <label className='admin-check'>
+                                                <input
+                                                    type='checkbox'
+                                                    checked={confirmed}
+                                                    onChange={(event) => setConfirmed(event.target.checked)}
+                                                />
+                                                {'I understand the next daily and weekly digests for all teams will reconsider posts from the previous 24 hours and 7 days. Pending work will not be removed.'}
+                                            </label>
+                                            <div className='admin-footer'>
+                                                <span className='admin-muted'>{previewNotice}</span>
+                                                <button
+                                                    className='admin-primary'
+                                                    type='button'
+                                                    disabled={!confirmed || !permitted || loading || Boolean(busy)}
+                                                    onClick={clearDigestCoverage}
+                                                >{'Clear coverage'}</button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className='admin-footer'>
+                                            <span className='admin-muted'>{previewNotice}</span>
+                                            <button
+                                                className='admin-primary'
+                                                type='submit'
+                                                disabled={!permitted || loading || Boolean(busy)}
+                                            >{submitLabel}</button>
+                                        </div>
+                                    )}
                                 </fieldset>
                             </form>
                             {error && (
@@ -352,6 +513,18 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     role='status'
                                 >{'Applying reviewed changes… Do not submit the action again.'}</p>
                             )}
+                            {busy === 'publishing' && (
+                                <p
+                                    className='admin-notice'
+                                    role='status'
+                                >{'Publishing test digest… Do not submit again.'}</p>
+                            )}
+                            {busy === 'clearing' && (
+                                <p
+                                    className='admin-notice'
+                                    role='status'
+                                >{'Resetting digest coverage… Do not submit again.'}</p>
+                            )}
                             {result && (
                                 <section
                                     className='admin-panel'
@@ -362,7 +535,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                         tabIndex={-1}
                                     >{result.failed ? 'Completed with errors' : 'Request accepted'}</h2>
                                     <p role='status'>{result.message}</p>
-                                    <p className='admin-muted'>{`${result.completed} completed · ${result.queued} queued · ${result.failed} failed`}</p>
+                                    {!result.digest && <p className='admin-muted'>{`${result.completed} completed · ${result.queued} queued · ${result.failed} failed`}</p>}
                                 </section>
                             )}
                             {accountDetails && (
@@ -372,6 +545,63 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                 >
                                     <h2>{'Account details'}</h2>
                                     <pre>{JSON.stringify(accountDetails, null, 2)}</pre>
+                                </section>
+                            )}
+                            {digestPreview && (
+                                <section
+                                    className='admin-panel'
+                                    aria-label='Test digest preview'
+                                >
+                                    <h2>{'Test digest preview'}</h2>
+                                    <p>{`Destination channel: ${digestPreview.channel_name || digestPreview.channel_id}. Scheduled coverage will not change.`}</p>
+                                    {digestPreview.parts.length === 0 && <p role='status'>{'No digest items to publish.'}</p>}
+                                    {digestPreview.parts.map((part, index) => (
+                                        <pre
+                                            className='admin-digest-part'
+                                            key={index}
+                                        >{part}</pre>
+                                    ))}
+                                    <section aria-label='Posts not included by Mistral'>
+                                        <h3>{`Posts not included by Mistral (${digestPreview.excluded.length})`}</h3>
+                                        {digestPreview.excluded.length === 0 ? (
+                                            <p>{'Mistral included every candidate post.'}</p>
+                                        ) : digestPreview.excluded.map((candidate) => (
+                                            <article key={candidate.id}>
+                                                <h4>{`${candidate.verdict === 'outdated' ? 'Outdated' : 'Irrelevant'} · ${candidate.id}`}</h4>
+                                                {candidate.title && <p><strong>{candidate.title}</strong></p>}
+                                                {candidate.text && <p>{candidate.text}</p>}
+                                                {candidate.context && <p>{candidate.context}</p>}
+                                                {(candidate.messages || []).map((message) => (
+                                                    <blockquote key={message.id}>
+                                                        <p>{message.new ? 'New post or update' : 'Thread context'}</p>
+                                                        <p>{message.text}</p>
+                                                    </blockquote>
+                                                ))}
+                                            </article>
+                                        ))}
+                                    </section>
+                                    {digestDelivery === 'publish' && digestPreview.parts.length > 0 && (
+                                        <div className='admin-confirm'>
+                                            <label className='admin-check'>
+                                                <input
+                                                    type='checkbox'
+                                                    checked={confirmed}
+                                                    disabled={now >= digestPreview.expires_at}
+                                                    onChange={(event) => setConfirmed(event.target.checked)}
+                                                />
+                                                {'I reviewed this test digest and want to publish it to the configured channel.'}
+                                            </label>
+                                            <div className='admin-footer'>
+                                                <span className='admin-muted'>{now >= digestPreview.expires_at ? 'Preview expired. Generate a new preview.' : 'The preview expires in five minutes.'}</span>
+                                                <button
+                                                    className='admin-primary'
+                                                    type='button'
+                                                    disabled={!confirmed || now >= digestPreview.expires_at || Boolean(busy)}
+                                                    onClick={publishDigest}
+                                                >{'Publish test digest'}</button>
+                                            </div>
+                                        </div>
+                                    )}
                                 </section>
                             )}
                             {preview && (
@@ -467,7 +697,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     )}
                                 </section>
                             )}
-                            {!preview && !result && !accountDetails && !busy && <p className='admin-empty'>{inspect ? 'Enter a Mattermost username to inspect its linked account.' : 'Choose a team and action, then generate a preview to see the affected users and channels.'}</p>}
+                            {!preview && !result && !accountDetails && !digestPreview && !busy && <p className='admin-empty'>{emptyMessage}</p>}
                         </div>
                     </div>
                 )}

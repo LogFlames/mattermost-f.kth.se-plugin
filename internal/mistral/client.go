@@ -23,6 +23,7 @@ type Client struct {
 	apiKey          string
 	model           string
 	ReasoningEffort string
+	MaxRetries      int
 	httpClient      *http.Client
 	apiURL          string
 	LogError        func(string, ...any)
@@ -81,7 +82,8 @@ func NewClient(apiKey, model string) *Client {
 		apiKey:          apiKey,
 		model:           model,
 		ReasoningEffort: effort,
-		httpClient:      &http.Client{Timeout: 120 * time.Second},
+		MaxRetries:      mistralMaxRetries,
+		httpClient:      &http.Client{Timeout: 4 * time.Minute},
 		apiURL:          DefaultAPIURL,
 	}
 }
@@ -115,7 +117,7 @@ func (c *Client) Complete(systemPrompt, userPrompt string) (string, error) {
 	request.Header.Set("Content-Type", "application/json")
 
 	var lastErr error
-	for attempt := 0; attempt <= mistralMaxRetries; attempt++ {
+	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if attempt > 0 {
 			time.Sleep(mistralRetryInterval)
 		}
@@ -188,5 +190,5 @@ func (c *Client) Complete(systemPrompt, userPrompt string) (string, error) {
 		return content, nil
 	}
 
-	return "", fmt.Errorf("Mistral rate limited after %d retries: %w", mistralMaxRetries, lastErr)
+	return "", fmt.Errorf("Mistral rate limited after %d retries: %w", c.MaxRetries, lastErr)
 }

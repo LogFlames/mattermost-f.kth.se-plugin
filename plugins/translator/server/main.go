@@ -31,6 +31,7 @@ type Plugin struct {
 	plugin.MattermostPlugin
 	configurationLock sync.RWMutex
 	configuration     *configuration
+	modelAPIKey       string
 	translatorBot     model.Bot
 	reporter          reporting.Reporter
 }
@@ -49,6 +50,10 @@ func (p *Plugin) OnConfigurationChange() error {
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
 		return fmt.Errorf("load translator configuration: %w", err)
 	}
+	// The model list only needs the saved key, so it stays available while other settings are invalid.
+	p.configurationLock.Lock()
+	p.modelAPIKey = config.TranslatorBot_APIKey
+	p.configurationLock.Unlock()
 	if config.TranslatorBot_OnOffBool {
 		if err := validateTranslatorConfiguration(config); err != nil {
 			return err
@@ -98,7 +103,10 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		http.NotFound(w, r)
 		return
 	}
-	mistral.ServeModels(p.API, p.getConfiguration().TranslatorBot_APIKey, w, r)
+	p.configurationLock.RLock()
+	apiKey := p.modelAPIKey
+	p.configurationLock.RUnlock()
+	mistral.ServeModels(p.API, apiKey, w, r)
 }
 
 func main() {

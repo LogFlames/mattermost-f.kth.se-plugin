@@ -5,6 +5,7 @@ requires Mattermost 12.0 or later):
 
 - [Statistics](plugins/statistics/README.md)
 - [Translator](plugins/translator/README.md)
+- [Dagsblad](plugins/digest/README.md)
 - [Message utilities](plugins/message-utilities/README.md)
 - [Moderation](plugins/moderation/README.md)
 - [Notifications](plugins/notifications/README.md)
@@ -54,9 +55,9 @@ shipped with `mattermost-redux` rather than its CommonJS output.
 the frontend package boundary used by the shared lint tooling; dependencies
 are installed only in `webapp/`.
 
-To test packaged chunk loading locally, build the identity and moderation
+To test packaged chunk loading locally, build the identity, moderation and digest
 plugins, then run `npm run test:plugin-bundles --prefix webapp`. The test serves
-both archives under a Mattermost subpath and loads their settings together.
+the archives under a Mattermost subpath and loads their settings together.
 
 Feature switches default to off. Enable each plugin in Mattermost and the
 desired features in its System Console settings. The server plugins provide an
@@ -147,7 +148,7 @@ Mistral and Translator settings. The model selector loads chat models from `/mod
 using the saved key and shows context, capabilities, and pricing when provided.
 Reasoning levels follow Mistral's documentation, since `/models` does not list them.
 Large 4 defaults to `low`; it cannot disable thinking. Save to apply changes.
-The default model is `ministral-14b-2512`. Requests allow 120 seconds; translations
+The default model is `ministral-14b-2512`. Requests allow 4 minutes; translations
 include final-answer text only.
 System prompt, user prompt, and dictionary are required when a translation is
 requested. Copy the current dictionary post into **Dictionary** under **Translation** and

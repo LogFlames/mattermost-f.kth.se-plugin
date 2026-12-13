@@ -15,6 +15,13 @@ export const SelectChannels = createSelectSetting({
     isMulti: true,
 });
 
+export const SelectPublicChannels = createSelectSetting({
+    type: 'channels',
+    placeholder: 'Select public channels',
+    isMulti: true,
+    publicOnly: true,
+});
+
 export const SelectTeams = createSelectSetting({
     type: 'teams',
     placeholder: 'Select teams',

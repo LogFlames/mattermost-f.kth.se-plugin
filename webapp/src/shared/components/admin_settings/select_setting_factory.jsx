@@ -84,7 +84,7 @@ const hydrateValue = async (type, value, actions) => {
     return responses.filter(Boolean);
 };
 
-const SelectSetting = ({id, type, placeholder, isMulti, value, onChange, setSaveNeeded, actions}) => {
+const SelectSetting = ({id, type, placeholder, isMulti, publicOnly, value, onChange, setSaveNeeded, actions}) => {
     const [selected, setSelected] = React.useState([]);
 
     React.useEffect(() => {
@@ -122,6 +122,7 @@ const SelectSetting = ({id, type, placeholder, isMulti, value, onChange, setSave
         return (
             <ChannelsInput
                 {...inputProps}
+                publicOnly={publicOnly}
                 channels={selected}
             />
         );
@@ -152,6 +153,7 @@ SelectSetting.propTypes = {
     }).isRequired,
     id: PropTypes.string.isRequired,
     isMulti: PropTypes.bool.isRequired,
+    publicOnly: PropTypes.bool,
     onChange: PropTypes.func.isRequired,
     placeholder: PropTypes.string.isRequired,
     setSaveNeeded: PropTypes.func.isRequired,
@@ -159,7 +161,7 @@ SelectSetting.propTypes = {
     value: PropTypes.any,
 };
 
-export default function createSelectSetting({type, placeholder, isMulti = false}) {
+export default function createSelectSetting({type, placeholder, isMulti = false, publicOnly = false}) {
     if (!SELECT_TYPES.has(type)) {
         throw new Error(`Unsupported select setting type: ${type}`);
     }
@@ -173,6 +175,7 @@ export default function createSelectSetting({type, placeholder, isMulti = false}
         <SelectSetting
             {...props}
             isMulti={isMulti}
+            publicOnly={publicOnly}
             placeholder={placeholder}
             type={type}
         />
