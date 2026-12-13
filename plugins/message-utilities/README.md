@@ -22,5 +22,18 @@ membership. Channel joins are subject to Mattermost's membership constraints.
 Failures are reported through the configured error channel and server log;
 successful joins can be recorded in the audit channel.
 
+The two **Interface fixes** are independently disabled by default. Profile
+popover wrapping removes the non-heading `white-space: nowrap` declaration.
+The System Console layout fix removes the targeted console overflow and wrapper
+height declarations, while retaining other applicable CSS rules. These
+compatibility fixes run in the web and desktop webapps, not native mobile
+apps. They depend on Mattermost's internal CSS selectors; verify profile text,
+System Console layout and scrolling after enabling them and after upgrades.
+Clients update when settings change or their connection is restored. Disable
+the corresponding setting to restore the original declarations.
+If the generated Mattermost CSS was previously edited directly, restore the
+original assets before using these switches; the plugin cannot restore a
+declaration already missing from the served stylesheet.
+
 Thread locking, `/at-channel` and `@channel` limits are managed by the
 [Moderation plugin](../moderation/README.md).

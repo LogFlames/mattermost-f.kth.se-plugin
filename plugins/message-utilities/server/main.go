@@ -13,15 +13,17 @@ import (
 )
 
 type configuration struct {
-	ErrorChannelID          string
-	AuditChannelID          string
-	AuditLevel              string
-	ConvertToTextEmojies    bool
-	ModeratorBot_OnOffBool  bool
-	ModeratorBot_Channels   []string
-	Reactions_OnOffBool     bool
-	ReactionChannelsEnabled bool
-	ReactionChannels        []reactionChannelRule
+	ErrorChannelID               string
+	AuditChannelID               string
+	AuditLevel                   string
+	ConvertToTextEmojies         bool
+	ModeratorBot_OnOffBool       bool
+	ModeratorBot_Channels        []string
+	Reactions_OnOffBool          bool
+	ReactionChannelsEnabled      bool
+	ReactionChannels             []reactionChannelRule
+	ProfilePopoverWrapEnabled    bool
+	AdminConsoleLayoutFixEnabled bool
 }
 
 type Plugin struct {
@@ -55,8 +57,13 @@ func (p *Plugin) OnConfigurationChange() error {
 		return err
 	}
 	p.configurationLock.Lock()
+	previous := p.configuration
 	p.configuration = config
 	p.configurationLock.Unlock()
+	if previous != nil && (previous.ProfilePopoverWrapEnabled != config.ProfilePopoverWrapEnabled ||
+		previous.AdminConsoleLayoutFixEnabled != config.AdminConsoleLayoutFixEnabled) {
+		p.API.PublishWebSocketEvent("interface_fixes_changed", nil, &model.WebsocketBroadcast{})
+	}
 	return nil
 }
 

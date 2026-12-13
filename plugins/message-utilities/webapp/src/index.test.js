@@ -46,8 +46,14 @@ test('registers message utility settings under their plugin', async () => {
     try {
         await import('./index');
         expect(registerPlugin).toHaveBeenCalledWith(manifest.id, expect.anything());
-        const registry = {registerAdminConsoleCustomSetting: jest.fn()};
-        registerPlugin.mock.calls[0][1].initialize(registry);
+        const registry = {
+            registerAdminConsoleCustomSetting: jest.fn(),
+            registerWebSocketEventHandler: jest.fn(),
+            registerReconnectHandler: jest.fn(),
+        };
+        const store = {getState: () => ({entities: {users: {currentUserId: ''}}}), subscribe: () => jest.fn()};
+        const plugin = registerPlugin.mock.calls[0][1];
+        plugin.initialize(registry, store);
         expect(registry.registerAdminConsoleCustomSetting.mock.calls.map(([key]) => key)).toEqual([
             'ErrorChannelID',
             'AuditChannelID',
@@ -116,6 +122,7 @@ test('registers message utility settings under their plugin', async () => {
         } finally {
             unmount(container);
             container.remove();
+            plugin.uninitialize();
         }
     } finally {
         delete window.registerPlugin;
