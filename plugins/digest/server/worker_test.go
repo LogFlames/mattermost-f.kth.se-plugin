@@ -88,6 +88,8 @@ func (a *digestTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppErr
 	return created, nil
 }
 
+func (a *digestTestAPI) LogError(string, ...any) {}
+
 func (a *digestTestAPI) KVSet(key string, value []byte) *model.AppError {
 	a.kv[key] = value
 	if a.kvSetHook != nil {
@@ -472,6 +474,7 @@ func TestDisablingDuringGenerationDoesNotQueueOrPublish(t *testing.T) {
 			p, api, state := testDigestPlugin(t)
 			p.config.DailyEN = ""
 			now := time.Now()
+			setDigestScheduleBefore(p, "daily", now)
 			if err := p.writeState("daily", digestState{Slot: 1, Through: now.Add(-24 * time.Hour).UnixMilli()}); err != nil {
 				t.Fatal(err)
 			}
@@ -697,6 +700,7 @@ func TestSourceLookupFailureIsReported(t *testing.T) {
 	p, api, state := testDigestPlugin(t)
 	id := state.Pending.References[0].ID
 	api.postErrors = map[string]*model.AppError{id: model.NewAppError("GetPost", "failure", nil, "", http.StatusInternalServerError)}
+	state.Pending.Slot = time.Now().Add(-time.Minute).UnixMilli()
 	if err := p.writeState("daily", state); err != nil {
 		t.Fatal(err)
 	}
@@ -921,7 +925,7 @@ func TestDigestIsGeneratedBeforeButPublishedAtScheduledTime(t *testing.T) {
 	p.config.DailyTime = "17:23"
 	p.config.WeeklySV, p.config.WeeklyEN = "", ""
 	publication := time.Date(2026, time.December, 14, 17, 23, 0, 0, location)
-	generation := publication.Add(-digestGenerationLeadTime)
+	generation := publication.Add(-5 * time.Minute)
 	previousSlot, err := latestDigestSlot("daily", p.config.DailyTime, "", "", generation, location)
 	if err != nil {
 		t.Fatal(err)
@@ -956,5 +960,43 @@ func TestDigestIsGeneratedBeforeButPublishedAtScheduledTime(t *testing.T) {
 	state, err = p.readState("daily")
 	if err != nil || state.Pending != nil || state.Slot != publication.UnixMilli() || api.creates != 1 {
 		t.Fatalf("digest was not published at its scheduled time: state=%+v creates=%d err=%v", state, api.creates, err)
+	}
+}
+
+func TestResetOrStaleStateDoesNotPublishMissedSlot(t *testing.T) {
+	for name, initial := range map[string]digestState{
+		"coverage reset": {Through: time.Now().Add(-24 * time.Hour).UnixMilli()},
+		"stale slot":     {Slot: time.Now().Add(-72 * time.Hour).UnixMilli(), Through: time.Now().Add(-72 * time.Hour).UnixMilli()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, api, _ := testDigestPlugin(t)
+			now := time.Now()
+			setDigestScheduleBefore(p, "daily", now.Add(-2*time.Hour))
+			if err := p.writeState("daily", initial); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", now); err != nil {
+				t.Fatal(err)
+			}
+			state, err := p.readState("daily")
+			if err != nil || api.creates != 0 || state.Pending != nil || state.Through != initial.Through || state.Slot == 0 {
+				t.Fatalf("missed slot must be skipped without publishing or losing coverage: %+v creates=%d err=%v", state, api.creates, err)
+			}
+		})
+	}
+}
+
+func TestStalePendingRunIsDiscardedUnlessStarted(t *testing.T) {
+	p, api, state := testDigestPlugin(t)
+	state.Pending.Slot = time.Now().Add(-3 * time.Hour).UnixMilli()
+	if err := p.writeState("daily", state); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := p.readState("daily")
+	if err != nil || stored.Pending != nil || api.creates != 0 || stored.Slot != state.Pending.Slot {
+		t.Fatalf("stale pending run must be discarded: %+v creates=%d err=%v", stored, api.creates, err)
 	}
 }

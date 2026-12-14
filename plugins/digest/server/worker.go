@@ -90,6 +90,8 @@ func digestDestinations(config configuration, cadence string) ([]digestDestinati
 func digestContentConfigHash(config configuration) (string, error) {
 	config.DailySV, config.DailyEN, config.WeeklySV, config.WeeklyEN = "", "", "", ""
 	config.DailyTime, config.WeeklyDay, config.WeeklyTime = "", "", ""
+	config.LeadTimeMinutes, config.SlotGraceMinutes = "", ""
+	config.DailyInitialHours, config.DailyMaxAgeHours, config.WeeklyInitialDays, config.WeeklyMaxAgeDays = "", "", "", ""
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return "", err
@@ -170,6 +172,10 @@ func (p *Plugin) runDue(ctx context.Context) {
 	}
 }
 
+func digestRunStarted(run *digestRun) bool {
+	return slices.ContainsFunc(run.Parts, func(part digestPart) bool { return part.Attempted || part.Posted || part.Skipped })
+}
+
 func (p *Plugin) processCadence(config configuration, botID, siteURL, cadence string, now time.Time) error {
 	destinations, err := digestDestinations(config, cadence)
 	if err != nil {
@@ -182,17 +188,24 @@ func (p *Plugin) processCadence(config configuration, botID, siteURL, cadence st
 	if err != nil {
 		return err
 	}
+	timing, err := parseDigestTiming(config)
+	if err != nil {
+		return err
+	}
 	slot, err := latestDigestSlot(cadence, config.DailyTime, config.WeeklyDay, config.WeeklyTime, now, now.Location())
 	if err != nil {
 		return err
 	}
-	generationSlot, err := latestDigestSlot(cadence, config.DailyTime, config.WeeklyDay, config.WeeklyTime, now.Add(digestGenerationLeadTime), now.Location())
+	generationSlot, err := latestDigestSlot(cadence, config.DailyTime, config.WeeklyDay, config.WeeklyTime, now.Add(timing.Lead), now.Location())
 	if err != nil {
 		return err
 	}
-	if state.Pending == nil && state.Slot == 0 && state.Through == 0 {
-		// First time this cadence is enabled: wait for the next scheduled slot.
-		state = digestState{Slot: slot.UnixMilli(), Through: now.UnixMilli()}
+	if state.Pending == nil && state.Slot == 0 {
+		// First time this cadence is enabled (or its coverage was reset): wait for the next scheduled slot.
+		state.Slot = slot.UnixMilli()
+		if state.Through == 0 {
+			state.Through = now.UnixMilli()
+		}
 		if err := p.writeState(cadence, state); err != nil {
 			return err
 		}
@@ -206,12 +219,31 @@ func (p *Plugin) processCadence(config configuration, botID, siteURL, cadence st
 	if state.Pending == nil && generationSlot.UnixMilli() <= state.GenerationSlot {
 		return nil
 	}
+	grace := timing.Grace
+	if state.Pending == nil && now.Sub(generationSlot) > grace {
+		// The slot was missed (downtime or re-enablement); skip it without publishing and keep coverage for the next one.
+		state.Slot = generationSlot.UnixMilli()
+		if err := p.writeState(cadence, state); err != nil {
+			return err
+		}
+		p.report("Skipped a missed "+cadence+" digest slot", fmt.Errorf("slot %s is older than the permitted delay", generationSlot.Format(time.RFC3339)))
+		return nil
+	}
+	if state.Pending != nil && now.Sub(time.UnixMilli(state.Pending.Slot)) > grace && !digestRunStarted(state.Pending) {
+		slotAt := time.UnixMilli(state.Pending.Slot)
+		state.Slot, state.Pending = state.Pending.Slot, nil
+		if err := p.writeState(cadence, state); err != nil {
+			return err
+		}
+		p.report("Discarded a stale pending "+cadence+" digest", fmt.Errorf("slot %s is older than the permitted delay", slotAt.Format(time.RFC3339)))
+		return nil
+	}
 	if state.Pending == nil {
 		last := time.Time{}
 		if state.Through != 0 {
 			last = time.UnixMilli(state.Through)
 		}
-		since, missed := digestWindow(cadence, last, now)
+		since, missed := digestWindow(timing, cadence, last, now)
 		if missed {
 			p.report("Digest catch-up exceeded the permitted age", fmt.Errorf("%s digest has older uncovered posts", cadence))
 		}
@@ -295,6 +327,10 @@ func (p *Plugin) prepareDigest(config configuration, botID, siteURL, cadence str
 	if err != nil {
 		return nil, nil, err
 	}
+	maxPromptBytes, err := parseBoundedInt(config.MaxPromptBytes, defaultMaxPromptBytes, 1000, 1000000)
+	if err != nil {
+		return nil, nil, err
+	}
 	client := mistral.NewClient(config.APIKey, config.Model.ID)
 	client.MaxRetries = 0
 	if config.Model.ReasoningEffort != "" {
@@ -312,7 +348,7 @@ func (p *Plugin) prepareDigest(config configuration, botID, siteURL, cadence str
 			" The requested output language is %s (%s). Write titles and text in that language. When source content is already in that language, summarize it without translating; translate only details needed from other-language messages.",
 			languageName, language,
 		)
-		results, generateErr := generateDigest(enabledDigestClient{plugin: p, client: client, cadence: cadence, destinations: expected, beforeRequest: beforeRequest}, systemPrompt, userPrompt, candidates, cadence, []string{language}, now, 40000)
+		results, generateErr := generateDigest(enabledDigestClient{plugin: p, client: client, cadence: cadence, destinations: expected, beforeRequest: beforeRequest}, systemPrompt, userPrompt, candidates, cadence, []string{language}, now, maxPromptBytes)
 		if generateErr != nil {
 			return nil, nil, generateErr
 		}
@@ -473,10 +509,11 @@ func (p *Plugin) publishRun(cadence string, state *digestState) error {
 				return fmt.Errorf("digest publication identity or destination changed")
 			}
 		}
-		maxAge := 48 * time.Hour
-		if cadence == "weekly" {
-			maxAge = 14 * 24 * time.Hour
+		timing, err := parseDigestTiming(config)
+		if err != nil {
+			return err
 		}
+		_, maxAge := timing.window(cadence)
 		if time.Since(time.UnixMilli(run.Through)) > maxAge {
 			return fmt.Errorf("pending digest is too old to publish")
 		}

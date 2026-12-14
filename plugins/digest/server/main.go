@@ -19,25 +19,32 @@ import (
 )
 
 type configuration struct {
-	Enabled          bool
-	SourceChannelsSV []string
-	SourceChannelsEN []string
-	CurrentChannel   string
-	DailySV          string
-	DailyEN          string
-	DailyTime        string
-	WeeklySV         string
-	WeeklyEN         string
-	WeeklyDay        string
-	WeeklyTime       string
-	APIKey           string
-	Model            mistral.ModelSettings
-	SystemPrompt     string
-	Dictionary       string
-	UserPrompt       string
-	ErrorChannelID   string
-	AuditChannelID   string
-	AuditLevel       string
+	Enabled           bool
+	SourceChannelsSV  []string
+	SourceChannelsEN  []string
+	CurrentChannel    string
+	DailySV           string
+	DailyEN           string
+	DailyTime         string
+	WeeklySV          string
+	WeeklyEN          string
+	WeeklyDay         string
+	WeeklyTime        string
+	LeadTimeMinutes   string
+	SlotGraceMinutes  string
+	DailyInitialHours string
+	DailyMaxAgeHours  string
+	WeeklyInitialDays string
+	WeeklyMaxAgeDays  string
+	MaxPromptBytes    string
+	APIKey            string
+	Model             mistral.ModelSettings
+	SystemPrompt      string
+	Dictionary        string
+	UserPrompt        string
+	ErrorChannelID    string
+	AuditChannelID    string
+	AuditLevel        string
 }
 
 type Plugin struct {
@@ -114,6 +121,12 @@ func (p *Plugin) validateConfiguration(config configuration) error {
 	}
 	if _, _, err := parseDigestTime(config.WeeklyTime, defaultWeeklyDigestTime); err != nil {
 		return fmt.Errorf("invalid weekly digest time: %w", err)
+	}
+	if _, err := parseDigestTiming(config); err != nil {
+		return err
+	}
+	if _, err := parseBoundedInt(config.MaxPromptBytes, defaultMaxPromptBytes, 1000, 1000000); err != nil {
+		return fmt.Errorf("invalid maximum prompt size: %w", err)
 	}
 	if _, err := parseDigestWeekday(config.WeeklyDay); err != nil {
 		return fmt.Errorf("invalid weekly digest day: %w", err)

@@ -70,17 +70,20 @@ func (p *Plugin) currentInfoFeedback(post *model.Post, item currentInfo, parseEr
 		} else {
 			message += "\n- Title: " + digestPlainText(item.title) + "\n- Text: " + digestPlainText(item.text)
 		}
+		dailyHour, dailyMinute, _ := parseDigestTime(config.DailyTime, defaultDailyDigestTime)
+		weeklyHour, weeklyMinute, _ := parseDigestTime(config.WeeklyTime, defaultWeeklyDigestTime)
+		weeklyDay, _ := parseDigestWeekday(config.WeeklyDay)
 		message += "\n- Scheduled dates:"
 		for _, rule := range item.rules {
 			daily := rule.date
-			weekly := rule.date.AddDate(0, 0, -(int(rule.date.Weekday())+6)%7)
-			dailyAt := time.Date(daily.Year(), daily.Month(), daily.Day(), 17, 23, 0, 0, now.Location())
-			weeklyAt := time.Date(weekly.Year(), weekly.Month(), weekly.Day(), 12, 15, 0, 0, now.Location())
+			weekly := rule.date.AddDate(0, 0, -((int(rule.date.Weekday()) - int(weeklyDay) + 7) % 7))
+			dailyAt := time.Date(daily.Year(), daily.Month(), daily.Day(), dailyHour, dailyMinute, 0, 0, now.Location())
+			weeklyAt := time.Date(weekly.Year(), weekly.Month(), weekly.Day(), weeklyHour, weeklyMinute, 0, 0, now.Location())
 			if (rule.cadence == "daily" || rule.cadence == "both") && !dailyAt.Before(now) {
-				message += "\n  - Daily: " + daily.Format("2006-01-02") + " at 17:23"
+				message += "\n  - Daily: " + daily.Format("2006-01-02") + " at " + dailyAt.Format("15:04")
 			}
 			if (rule.cadence == "weekly" || rule.cadence == "both") && !weeklyAt.Before(now) {
-				message += "\n  - Weekly: " + weekly.Format("2006-01-02") + " at 12:15"
+				message += "\n  - Weekly: " + weekly.Format("2006-01-02") + " at " + weeklyAt.Format("15:04")
 			}
 		}
 		message += "\n\nItems are included only if the AI judges them current or uncertain."

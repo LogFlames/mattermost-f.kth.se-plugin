@@ -107,7 +107,13 @@ func (p *Plugin) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		now := time.Now().In(location)
-		since, _ := digestWindow(input.Cadence, time.Time{}, now)
+		timing, err := parseDigestTiming(config)
+		if err != nil {
+			p.report("Could not prepare test digest", err)
+			fail(http.StatusInternalServerError, "The digest timing configuration is invalid.")
+			return
+		}
+		since, _ := digestWindow(timing, input.Cadence, time.Time{}, now)
 		run, excluded, err := p.prepareDigest(config, botID, siteURL, input.Cadence, since, now, now, []digestDestination{destinations[index]}, destinations, "**TEST DIGEST / TESTUTSKICK**\n\n", nil)
 		if err != nil {
 			p.report("Could not generate test digest", err, "cadence", input.Cadence, "language", input.Language)
@@ -185,6 +191,11 @@ func (p *Plugin) serveAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Plugin) clearDigestCoverage(now time.Time) error {
+	config, _ := p.snapshot()
+	timing, err := parseDigestTiming(config)
+	if err != nil {
+		return err
+	}
 	for _, cadence := range []string{"daily", "weekly"} {
 		state, err := p.readState(cadence)
 		if err != nil {
@@ -195,10 +206,7 @@ func (p *Plugin) clearDigestCoverage(now time.Time) error {
 		}
 	}
 	for _, cadence := range []string{"daily", "weekly"} {
-		window := 24 * time.Hour
-		if cadence == "weekly" {
-			window = 7 * 24 * time.Hour
-		}
+		window, _ := timing.window(cadence)
 		state := digestState{Through: now.Add(-window).UnixMilli()}
 		if err := p.writeState(cadence, state); err != nil {
 			if cadence == "weekly" {

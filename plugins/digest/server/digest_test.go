@@ -94,12 +94,16 @@ func TestDigestResponseValidatesIrrelevantVerdict(t *testing.T) {
 
 func TestDigestWindowCapsRecoveryIndependently(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 15, 0, 0, time.UTC)
-	start, missed := digestWindow("daily", now.Add(-10*24*time.Hour), now)
+	timing, err := parseDigestTiming(configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, missed := digestWindow(timing, "daily", now.Add(-10*24*time.Hour), now)
 	if !missed || !start.Equal(now.Add(-48*time.Hour)) {
 		t.Fatalf("daily: %s, missed=%v", start, missed)
 	}
 
-	start, missed = digestWindow("weekly", time.Time{}, now)
+	start, missed = digestWindow(timing, "weekly", time.Time{}, now)
 	if missed || !start.Equal(now.Add(-7*24*time.Hour)) {
 		t.Fatalf("weekly: %s, missed=%v", start, missed)
 	}

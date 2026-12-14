@@ -11,7 +11,8 @@ Build with `make -C plugins/digest dist`, upload the bundle from `dist/` in
 Mattermost's System Console, and enable the plugin. The digest feature itself
 defaults to off.
 
-In the plugin's settings configure:
+In the plugin's settings configure (settings are grouped as Digest, Schedule and
+destinations, Prompts, Mistral, Error reporting and audit, and Advanced timing):
 
 - Separate lists of **public** source channels for Swedish and English recent
   posts. Each list feeds only digests in its language. Private channels, direct
@@ -27,6 +28,11 @@ In the plugin's settings configure:
 - The daily publication time and weekly publication day and time. Times use
   24-hour `HH:MM` format; defaults are daily at 17:23 and weekly on Monday at
   12:15. Both use `Europe/Stockholm` time.
+- Optionally, under **Advanced timing**, the generation lead time (5 minutes),
+  missed-slot grace period (60 minutes), initial look-back (24 hours daily, 7
+  days weekly) and maximum catch-up age (48 hours daily, 14 days weekly). The
+  initial look-back may not exceed the maximum catch-up age. The maximum prompt
+  size per Mistral batch (40000 bytes) is under **Mistral**.
 - A Mistral API key, chat model, optional reasoning level, and the system and
   user prompts. An optional dictionary is appended to every language's
   generation request to provide specialized vocabulary context. The saved
@@ -48,12 +54,13 @@ events. Digests do not send special mentions.
 
 The daily digest runs every day at its configured time and the weekly digest
 runs on its configured day and time, in `Europe/Stockholm` time. Generation
-starts five minutes before the scheduled publication when possible; prepared
+starts shortly before the scheduled publication (five minutes by default); prepared
 digests are held until their scheduled time. Each cadence has its own checkpoint.
 The first run considers the previous 24 hours or seven days, respectively.
-Catch-up is limited to 48 hours for daily and 14 days for weekly; older missed
-coverage is reported rather than silently presented as complete. A run may
-occur after its scheduled time when the plugin starts or recovers.
+Catch-up is limited to 48 hours for daily and 14 days for weekly (defaults); older missed
+coverage is reported rather than silently presented as complete. A slot missed
+by more than the configured grace period (default 60 minutes; downtime or re-enabling) is skipped with a report
+instead of being published late; its posts remain covered by the next digest.
 
 System admins can use the admin dashboard's **Test digest** action to select a
 configured cadence and language, preview the last 24 hours (daily) or 7 days (weekly), and optionally
@@ -67,7 +74,8 @@ outcome, check the destination before trying again.
 
 The admin dashboard's **Clear digest coverage** action resets both cadence
 checkpoints for all teams so the next digests reconsider posts from the previous
-24 hours (daily) and seven days (weekly). It does not require a team selection.
+24 hours (daily) and seven days (weekly), published at the next scheduled slot
+rather than immediately. It does not require a team selection.
 It refuses to run while either cadence has a pending publication, and it does
 not clear pending or possibly partial work.
 

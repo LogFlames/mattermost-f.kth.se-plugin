@@ -17,30 +17,43 @@
         "footer": "",
         "settings": null,
         "sections": [
-            {"key": "general", "title": "General", "settings": [
-                {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for safe error reports."},
-                {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for digest publication audit events."},
-                {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "options": [{"display_name": "None", "value": "none"}, {"display_name": "Published digests", "value": "all"}], "default": "none"}
-            ]},
             {"key": "digest", "title": "Digest", "settings": [
                 {"key": "Enabled", "display_name": "Enable digests", "type": "bool", "default": false},
                 {"key": "SourceChannelsSV", "display_name": "Public Swedish source channels", "type": "custom", "help_text": "Recent posts from these public channels are used only for Swedish digests."},
                 {"key": "SourceChannelsEN", "display_name": "Public English source channels", "type": "custom", "help_text": "Recent posts from these public channels are used only for English digests."},
-                {"key": "CurrentChannel", "display_name": "Private current-information channel", "type": "custom", "help_text": "Administrators maintain one dated item per post in this private channel."},
+                {"key": "CurrentChannel", "display_name": "Private current-information channel", "type": "custom", "help_text": "Administrators maintain one dated item per post in this private channel."}
+            ]},
+            {"key": "schedule", "title": "Schedule and destinations", "settings": [
                 {"key": "DailySV", "display_name": "Daily Swedish channel", "type": "custom", "help_text": "Leave empty to disable this scheduled post."},
                 {"key": "DailyEN", "display_name": "Daily English channel", "type": "custom", "help_text": "Leave empty to disable this scheduled post."},
                 {"key": "DailyTime", "display_name": "Daily digest time", "type": "text", "default": "17:23", "help_text": "24-hour HH:MM in Europe/Stockholm time."},
                 {"key": "WeeklySV", "display_name": "Weekly Swedish channel", "type": "custom", "help_text": "Leave empty to disable this scheduled post."},
                 {"key": "WeeklyEN", "display_name": "Weekly English channel", "type": "custom", "help_text": "Leave empty to disable this scheduled post."},
                 {"key": "WeeklyDay", "display_name": "Weekly digest day", "type": "radio", "options": [{"display_name": "Monday", "value": "monday"}, {"display_name": "Tuesday", "value": "tuesday"}, {"display_name": "Wednesday", "value": "wednesday"}, {"display_name": "Thursday", "value": "thursday"}, {"display_name": "Friday", "value": "friday"}, {"display_name": "Saturday", "value": "saturday"}, {"display_name": "Sunday", "value": "sunday"}], "default": "monday"},
-                {"key": "WeeklyTime", "display_name": "Weekly digest time", "type": "text", "default": "12:15", "help_text": "24-hour HH:MM in Europe/Stockholm time, on the selected day."},
+                {"key": "WeeklyTime", "display_name": "Weekly digest time", "type": "text", "default": "12:15", "help_text": "24-hour HH:MM in Europe/Stockholm time, on the selected day."}
+            ]},
+            {"key": "prompts", "title": "Prompts", "settings": [
                 {"key": "SystemPrompt", "display_name": "Digest system prompt", "type": "longtext", "default": "For recent posts, summarize current information of interest to the wider chapter or a substantial part of it. Include announcements, events, deadlines and opportunities, even when only some members may attend. Exclude individual requests and conversations aimed at a few people, such as 'I lost my backpack; has someone seen it?' Consider the entire supplied thread, including updates. If relevance is unclear, include the item. Curated current-information items are selected by administrators; assess their currentness without excluding them for relevance. Compare candidates across sources and do not repeat the same announcement, event, deadline or other information in multiple digest entries. When a recent candidate duplicates a curated current-information candidate, keep the curated candidate as the canonical entry and mark the recent candidate as a reminder of that candidate by setting reminder_of to its ID, so the duplicate is omitted. Preserve genuinely new details as updates rather than repeating the same facts. Preserve the original tone without inventing facts. Most source content is already in the target language: do not translate it unnecessarily, and translate only details needed from other-language messages. Use uncertain if currentness cannot be determined. Weekly digests may be slightly more editorial. Use any supplied dictionary for consistent specialized terminology."},
                 {"key": "Dictionary", "display_name": "Dictionary", "type": "longtext", "help_text": "Optional glossary appended to every language's system prompt. Leave empty to omit it."},
                 {"key": "UserPrompt", "display_name": "Digest user prompt", "type": "longtext", "default": "Assess each recent candidate's relevance and each candidate's currentness, then create a concise summary in the requested language for items to include. Consider the current date and all provided channel-mention replies."}
             ]},
             {"key": "mistral", "title": "Mistral", "settings": [
                 {"key": "APIKey", "display_name": "Mistral API key", "type": "text", "secret": true},
-                {"key": "Model", "display_name": "Model and reasoning", "type": "custom", "default": "mistral-large-4"}
+                {"key": "Model", "display_name": "Model and reasoning", "type": "custom", "default": "mistral-large-4"},
+                {"key": "MaxPromptBytes", "display_name": "Maximum prompt size (bytes)", "type": "text", "default": "40000", "help_text": "Candidates are sent to Mistral in batches of at most this size (1000-1000000). Larger values mean fewer requests but need a model with a larger context."}
+            ]},
+            {"key": "general", "title": "Error reporting and audit", "settings": [
+                {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for safe error reports."},
+                {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for digest publication audit events."},
+                {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "options": [{"display_name": "None", "value": "none"}, {"display_name": "Published digests", "value": "all"}], "default": "none"}
+            ]},
+            {"key": "timing", "title": "Advanced timing", "settings": [
+                {"key": "LeadTimeMinutes", "display_name": "Generation lead time (minutes)", "type": "text", "default": "5", "help_text": "How long before the scheduled time generation starts (0-120). Prepared digests are held until their slot."},
+                {"key": "SlotGraceMinutes", "display_name": "Missed slot grace period (minutes)", "type": "text", "default": "60", "help_text": "A digest is skipped, with an error report, if it could not be published within this many minutes of its slot (for example after downtime or re-enabling). Skipped posts stay covered by the next digest (1-1440)."},
+                {"key": "DailyInitialHours", "display_name": "Daily initial look-back (hours)", "type": "text", "default": "24", "help_text": "How far back the first daily digest, a coverage reset and test digests look (1-336). May not exceed the maximum catch-up age."},
+                {"key": "DailyMaxAgeHours", "display_name": "Daily maximum catch-up (hours)", "type": "text", "default": "48", "help_text": "Posts older than this are never included in a daily digest, even after downtime. Also limits reply context and the age of a pending digest (1-336)."},
+                {"key": "WeeklyInitialDays", "display_name": "Weekly initial look-back (days)", "type": "text", "default": "7", "help_text": "How far back the first weekly digest, a coverage reset and test digests look (1-90). May not exceed the maximum catch-up age."},
+                {"key": "WeeklyMaxAgeDays", "display_name": "Weekly maximum catch-up (days)", "type": "text", "default": "14", "help_text": "Posts older than this are never included in a weekly digest, even after downtime. Also limits reply context and the age of a pending digest (1-90)."}
             ]}
         ]
     }

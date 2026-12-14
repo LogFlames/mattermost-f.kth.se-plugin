@@ -225,11 +225,8 @@ func digestPlainText(text string) string {
 	return strings.ReplaceAll(b.String(), "://", ":\u200b//")
 }
 
-func digestWindow(cadence string, last, now time.Time) (time.Time, bool) {
-	initial, maxAge := 24*time.Hour, 48*time.Hour
-	if cadence == "weekly" {
-		initial, maxAge = 7*24*time.Hour, 14*24*time.Hour
-	}
+func digestWindow(timing digestTiming, cadence string, last, now time.Time) (time.Time, bool) {
+	initial, maxAge := timing.window(cadence)
 	if last.IsZero() {
 		return now.Add(-initial), false
 	}

@@ -97,3 +97,24 @@ func TestParseDigestTime(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDigestTiming(t *testing.T) {
+	timing, err := parseDigestTiming(configuration{})
+	if err != nil || timing.Lead != 5*time.Minute || timing.Grace != time.Hour ||
+		timing.DailyInitial != 24*time.Hour || timing.DailyMaxAge != 48*time.Hour ||
+		timing.WeeklyInitial != 7*24*time.Hour || timing.WeeklyMaxAge != 14*24*time.Hour {
+		t.Fatalf("defaults = %+v, %v", timing, err)
+	}
+	timing, err = parseDigestTiming(configuration{SlotGraceMinutes: "15", WeeklyMaxAgeDays: "30"})
+	if err != nil || timing.Grace != 15*time.Minute || timing.WeeklyMaxAge != 30*24*time.Hour {
+		t.Fatalf("custom = %+v, %v", timing, err)
+	}
+	for _, bad := range []configuration{
+		{SlotGraceMinutes: "0"}, {SlotGraceMinutes: "abc"}, {LeadTimeMinutes: "-1"}, {LeadTimeMinutes: "121"},
+		{DailyInitialHours: "72"}, {WeeklyInitialDays: "20"},
+	} {
+		if _, err := parseDigestTiming(bad); err == nil {
+			t.Errorf("%+v must be rejected", bad)
+		}
+	}
+}

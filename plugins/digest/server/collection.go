@@ -70,10 +70,12 @@ func (p *Plugin) channelPosts(channelID string, since int64) ([]*model.Post, err
 }
 
 func (p *Plugin) collectRecent(config configuration, botID, cadence, language string, since, until time.Time) ([]digestCandidate, error) {
-	contextSince := until.Add(-48 * time.Hour)
-	if cadence == "weekly" {
-		contextSince = until.Add(-14 * 24 * time.Hour)
+	timing, err := parseDigestTiming(config)
+	if err != nil {
+		return nil, err
 	}
+	_, maxAge := timing.window(cadence)
+	contextSince := until.Add(-maxAge)
 	var sourceChannels []string
 	switch language {
 	case "sv":
