@@ -155,12 +155,12 @@ const hydrateField = async (field, value, actions) => {
     }
 
     if (field.type === 'teams' || field.type === 'team') {
-        const responses = await Promise.all(ids.map(actions.getTeam));
+        const responses = await Promise.all(ids.map((id) => actions.getTeam(id)));
         return responses.filter((response) => !getError(response)).map((response) => response.data);
     }
 
     if (field.type === 'channels' || field.type === 'channel') {
-        const channelResponses = await Promise.all(ids.map(actions.getChannel));
+        const channelResponses = await Promise.all(ids.map((id) => actions.getChannel(id)));
         const channels = channelResponses.filter((response) => !getError(response)).map((response) => response.data);
         const teamsResponse = await actions.getTeams(0, 60);
         const teams = getError(teamsResponse) ? [] : teamsResponse.data;
@@ -174,12 +174,35 @@ const hydrateField = async (field, value, actions) => {
     throw new Error(`hydrateField not implemented for matrix setting field type: ${field.type}`);
 };
 
+// True when current already holds full objects for exactly the incoming ids, so refetching is unnecessary
+// and a failed lookup cannot drop a selection the user just made.
+const isHydratedFrom = (field, current, incoming) => {
+    const currentItems = asArray(current);
+    if (!currentItems.every((item) => item && typeof item === 'object')) {
+        return false;
+    }
+    const currentIds = serializeValue(field, current);
+    const incomingIds = serializeValue(field, incoming);
+    const normalize = (ids) => asArray(ids).join('\n');
+    return normalize(currentIds) === normalize(incomingIds);
+};
+
 const MatrixEntry = ({fields, id, value, onChange, onDelete, hideDelete, actions}) => {
     const [hydratedValue, setHydratedValue] = React.useState(() => getInitialRecord(value, fields));
+    const hydratedRef = React.useRef(hydratedValue);
+    hydratedRef.current = hydratedValue;
 
     React.useEffect(() => {
         let mounted = true;
-        Promise.all(fields.map(async (field) => [field.name, await hydrateField(field, getRecordValue(value, field), actions)])).
+        const hydrateOrKeep = async (field) => {
+            const incoming = getRecordValue(value, field);
+            const current = hydratedRef.current[field.name];
+            if (SELECT_TYPES.has(field.type) && isHydratedFrom(field, current, incoming)) {
+                return [field.name, current];
+            }
+            return [field.name, await hydrateField(field, incoming, actions)];
+        };
+        Promise.all(fields.map(hydrateOrKeep)).
             then((entries) => {
                 if (mounted) {
                     setHydratedValue(entriesToRecord(entries));

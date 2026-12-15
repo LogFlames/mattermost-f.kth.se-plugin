@@ -10,7 +10,7 @@ import createMatrixSetting from './matrix_setting_factory';
 jest.mock('react-redux', () => ({
     connect: () => (Component) => {
         const actions = {
-            getChannel: async (id) => ({data: {id, team_id: 'team', display_name: 'Long destination channel'}}),
+            getChannel: async (id) => (id === 'unfetchable' ? {error: new Error('nope')} : {data: {id, team_id: 'team', display_name: 'Long destination channel'}}),
             getTeams: async () => ({data: [{id: 'team', display_name: 'Example team'}]}),
             getTeam: async (id) => ({data: {id, display_name: 'Long team name'}}),
             getProfilesByIds: async (ids) => ({data: ids.map((id) => ({id, username: 'long_username'}))}),
@@ -154,4 +154,37 @@ test('selector cells size for placeholders, hydrated labels and typed text', asy
         channelSelector.onInputChange('a long channel search');
     });
     expect(measures()).toContain('a long channel search');
+});
+
+test('keeps every selected channel when saved ids are re-hydrated', async () => {
+    const Setting = createMatrixSetting({fields: [{name: 'channel_ids', type: 'channels', placeholder: 'Pick'}]});
+    const Harness = () => {
+        const [value, setValue] = React.useState([{channel_ids: []}]);
+        return (
+            <Setting
+                id='setting'
+                value={value}
+                onChange={(id, next) => setValue(next)}
+                setSaveNeeded={jest.fn()}
+            />
+        );
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    containers.push(container);
+    await act(async () => {
+        render(<Harness/>, container);
+    });
+    const selector = () => AsyncSelect.mock.calls[AsyncSelect.mock.calls.length - 1][0];
+    const channel = (id) => ({id, team_id: 'team', display_name: id, team_display_name: 'Example team'});
+    await act(async () => {
+        selector().onChange([channel('first')]);
+    });
+    await act(async () => {
+        selector().onChange([channel('first'), channel('unfetchable')]);
+    });
+    await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(selector().value.map((item) => item.id)).toEqual(['first', 'unfetchable']);
 });
