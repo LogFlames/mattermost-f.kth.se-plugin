@@ -1,6 +1,6 @@
 import manifest from '../../plugin.json';
 
-test('registers identity settings under the identity plugin', async () => {
+test('registers Keycloak settings under the Keycloak plugin', async () => {
     const registerPlugin = jest.fn();
     window.registerPlugin = registerPlugin;
     try {
@@ -17,7 +17,6 @@ test('registers identity settings under the identity plugin', async () => {
             'InternationalStudents_DefaultEnglishTeams',
             'InternationalStudents_DefaultChannels',
             'InternationalStudents_EnglishChannels',
-            'OIDCOnboarding_DefaultTeams',
         ]);
     } finally {
         delete window.registerPlugin;

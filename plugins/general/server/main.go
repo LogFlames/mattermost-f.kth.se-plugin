@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -24,6 +27,9 @@ type configuration struct {
 	ReactionChannels             []reactionChannelRule
 	ProfilePopoverWrapEnabled    bool
 	AdminConsoleLayoutFixEnabled bool
+	OnboardingEnabled            bool
+	OnboardingAuthMethods        []string
+	OnboardingDefaultTeams       []string
 }
 
 type Plugin struct {
@@ -34,6 +40,8 @@ type Plugin struct {
 	pluginBot               model.Bot
 	emojiRegexes            []*regexp.Regexp
 	reporter                reporting.Reporter
+	workers                 *worker.Group
+	onboardingWake          chan struct{}
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -50,9 +58,16 @@ func (p *Plugin) OnConfigurationChange() error {
 	defer p.configurationUpdateLock.Unlock()
 	config := &configuration{}
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
-		return fmt.Errorf("load message utilities configuration: %w", err)
+		return fmt.Errorf("load general configuration: %w", err)
 	}
 	config.ModeratorBot_Channels = slices.Clone(config.ModeratorBot_Channels)
+	config.OnboardingAuthMethods = slices.Clone(config.OnboardingAuthMethods)
+	config.OnboardingDefaultTeams = slices.Clone(config.OnboardingDefaultTeams)
+	for _, method := range config.OnboardingAuthMethods {
+		if _, ok := onboardingAuthServices[method]; !ok {
+			return fmt.Errorf("invalid onboarding authentication method %q", method)
+		}
+	}
 	if err := prepareReactionChannelRules(config); err != nil {
 		return err
 	}
@@ -72,8 +87,8 @@ func (p *Plugin) OnActivate() error {
 	defer p.configurationUpdateLock.Unlock()
 	p.emojiRegexes = p.compileEmojiRegexes()
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f.kth.se-messages-bot", DisplayName: "f.kth.se-plugin",
-		Description: "Moderates messages and reports message utility diagnostics.",
+		Username: "f.kth.se-general-bot", DisplayName: "f.kth.se-plugin",
+		Description: "Reports general plugin actions and diagnostics.",
 	})
 	if err != nil {
 		return err
@@ -86,7 +101,37 @@ func (p *Plugin) OnActivate() error {
 	if err != nil {
 		return err
 	}
+	p.onboardingWake = make(chan struct{}, 1)
+	p.workers = worker.Start(context.Background(), func(ctx context.Context) {
+		for {
+			p.runOnboardingRetries(ctx)
+			if _, ok := worker.Wait(ctx, p.onboardingWake, 30*time.Second); !ok {
+				return
+			}
+		}
+	})
 	return nil
+}
+
+func (p *Plugin) OnDeactivate() error {
+	if p.workers != nil {
+		p.workers.Stop()
+	}
+	return nil
+}
+
+func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
+	if user == nil || user.IsBot || user.DeleteAt != 0 || !p.getConfiguration().onboards(user.AuthService) {
+		return
+	}
+	if err := p.queueOnboarding(user); err != nil {
+		p.reportError("Could not queue onboarding", "user_id", user.Id, "error", err)
+		return
+	}
+	select {
+	case p.onboardingWake <- struct{}{}:
+	default:
+	}
 }
 
 func (p *Plugin) FilterPost(post *model.Post) (*model.Post, string) {

@@ -5,8 +5,7 @@ Provides thread locking, `/at-channel`, and size limits and review workflows for
 
 Install webapp dependencies, build with `make -C plugins/moderation dist`, then
 upload and enable the bundle. All feature switches default to off. This plugin
-owns its settings, bots, audit output and error reporting; the former
-`f.kth.se-messages-bot` remains owned by Message Utilities. Moderation creates a
+owns its settings, bots, audit output and error reporting. Moderation creates a
 new bot named `f.kth.se-moderation-bot` with the same display name,
 `f.kth.se-plugin`. Moderation-owned bots use new usernames; existing bot
 accounts are left unchanged.

@@ -11,6 +11,6 @@ func (p *Plugin) audit(message string) {
 		return
 	}
 	if err := reporting.Audit(p.API, p.pluginBot.UserId, p.getConfiguration().AuditChannelID, message); err != nil {
-		p.reportError("Could not write identity audit", "error", err)
+		p.reportError("Could not write Keycloak audit", "error", err)
 	}
 }

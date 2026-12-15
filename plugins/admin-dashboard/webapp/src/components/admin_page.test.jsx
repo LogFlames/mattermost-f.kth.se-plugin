@@ -162,8 +162,8 @@ it('asks for a temporary password only after previewing a Keycloak account', asy
     await act(async () => button('Create account').click());
     const executeRequest = JSON.parse(request.mock.calls.find(([url]) => url.endsWith('/execute'))[1].body);
     expect(executeRequest).toEqual({preview_id: 'preview-id', password: 'temporary-test-password'});
-    expect(request.mock.calls.find(([url]) => url.endsWith('/preview'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.identity/admin/');
-    expect(request.mock.calls.find(([url]) => url.endsWith('/execute'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.identity/admin/');
+    expect(request.mock.calls.find(([url]) => url.endsWith('/preview'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.keycloak/admin/');
+    expect(request.mock.calls.find(([url]) => url.endsWith('/execute'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.keycloak/admin/');
     expect(container.textContent).not.toContain('temporary-test-password');
 });
 
@@ -172,7 +172,7 @@ it('disables actions when their owner is unavailable or incompatible', async () 
     await act(async () => button('Sync internationals').click());
     expect(container.querySelector('[role=alert]').textContent).toContain('unavailable or incompatible');
     expect(container.querySelector('fieldset').disabled).toBe(true);
-    expect(request.mock.calls.some(([url]) => url.includes('/plugins/se.fysiksektionen.mattermost.identity/admin/capabilities'))).toBe(true);
+    expect(request.mock.calls.some(([url]) => url.includes('/plugins/se.fysiksektionen.mattermost.keycloak/admin/capabilities'))).toBe(true);
 });
 
 it('inspects an account without creating a preview and clears details on edits', async () => {

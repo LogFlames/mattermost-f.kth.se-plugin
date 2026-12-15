@@ -30,7 +30,7 @@ type messageBotTestAPI struct {
 	profileErr  *model.AppError
 }
 
-func (a *messageBotTestAPI) GetPluginID() string                  { return "message-utilities" }
+func (a *messageBotTestAPI) GetPluginID() string                  { return "general" }
 func (a *messageBotTestAPI) LogError(string, ...any)              {}
 func (a *messageBotTestAPI) RegisterCommand(*model.Command) error { return nil }
 func (a *messageBotTestAPI) KVSetWithOptions(string, []byte, model.PluginKVSetOptions) (bool, *model.AppError) {
@@ -72,18 +72,21 @@ func TestActivationWithExistingBots(t *testing.T) {
 		reactionOwner string
 		wantErr       bool
 	}{
-		{name: "user owned reactions", serviceOwner: "message-utilities", reactionOwner: "user"},
-		{name: "other plugin reactions", serviceOwner: "message-utilities", reactionOwner: "old-plugin"},
+		{name: "user owned reactions", serviceOwner: "general", reactionOwner: "user"},
+		{name: "other plugin reactions", serviceOwner: "general", reactionOwner: "old-plugin"},
 		{name: "foreign service bot rejected", serviceOwner: "user", reactionOwner: "user", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := &messageBotTestAPI{bots: map[string]*model.Bot{
-				"f.kth.se-messages-bot": {UserId: "f.kth.se-messages-bot", OwnerId: tc.serviceOwner},
-				"reactions":             {UserId: "reactions", OwnerId: tc.reactionOwner, DisplayName: "unchanged"},
+				"f.kth.se-general-bot": {UserId: "f.kth.se-general-bot", OwnerId: tc.serviceOwner},
+				"reactions":            {UserId: "reactions", OwnerId: tc.reactionOwner, DisplayName: "unchanged"},
 			}}
 			p := &Plugin{}
 			p.SetAPI(api)
 			err := p.OnActivate()
+			if err == nil {
+				defer p.OnDeactivate()
+			}
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("activate: %v", err)
 			}

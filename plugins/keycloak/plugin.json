@@ -1,7 +1,7 @@
 {
-    "id": "se.fysiksektionen.mattermost.identity",
-    "name": "Fysiksektionen Identity and Onboarding",
-    "description": "Identity management, account migration, and onboarding",
+    "id": "se.fysiksektionen.mattermost.keycloak",
+    "name": "Fysiksektionen Keycloak",
+    "description": "Keycloak management, account migration, and international-student onboarding",
     "homepage_url": "https://github.com/LogFlames/mattermost-f.kth.se-plugin",
     "support_url": "https://github.com/LogFlames/mattermost-f.kth.se-plugin/issues",
     "min_server_version": "11.11.0",
@@ -18,37 +18,15 @@
         "bundle_path": "webapp/dist/main.js"
     },
     "settings_schema": {
-        "header": "Identity and onboarding settings",
+        "header": "Keycloak settings",
         "footer": "",
         "settings": null,
         "sections": [
             {"key": "general", "title": "General", "settings": [
             {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional channel for operational errors."},
-            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for identity action audits."},
-            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record identity and onboarding actions in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All identity and onboarding actions", "value": "all"}], "default": "none"}
+            {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for Keycloak action audits."},
+            {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record Keycloak and international onboarding actions in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All Keycloak and international onboarding actions", "value": "all"}], "default": "none"}
             ]},
-            {
-                "key": "oidc-onboarding",
-                "title": "OIDC onboarding",
-                "subtitle": "Adds newly created OIDC users to configured teams.",
-                "header": null,
-                "footer": null,
-                "settings": [
-                    {
-                        "key": "OIDCOnboarding_OnOffBool",
-                        "display_name": "Enable OIDC onboarding",
-                        "type": "bool",
-                        "default": false,
-                        "help_text": "When enabled, newly created OIDC users are added to the configured teams."
-                    },
-                    {
-                        "key": "OIDCOnboarding_DefaultTeams",
-                        "display_name": "Default teams",
-                        "type": "custom",
-                        "help_text": "OIDC users are added to these teams in the configured order, with Fysiksektionen prioritized first."
-                    }
-                ]
-            },
             {
                 "key": "international-students",
                 "title": "International student onboarding",

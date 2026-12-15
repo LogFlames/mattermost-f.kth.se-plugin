@@ -9,7 +9,7 @@ then upload and enable the bundle. Configure default channels and category
 placement in the System Console. The `f.kth.se-channels-bot` is granted system
 administrator privileges for sidebar operations.
 
-The identity plugin requires this plugin for default-channel muting and
+The Keycloak plugin requires this plugin for default-channel muting and
 category placement. Do not run it alongside the old monolith: commands and
 workers overlap. Fresh installs only; configuration and queued jobs are not
 migrated.

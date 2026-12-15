@@ -6,20 +6,20 @@ requires Mattermost 12.0 or later):
 - [Statistics](plugins/statistics/README.md)
 - [Translator](plugins/translator/README.md)
 - [Dagsblad](plugins/digest/README.md)
-- [Message utilities](plugins/message-utilities/README.md)
+- [General](plugins/general/README.md)
 - [Moderation](plugins/moderation/README.md)
 - [Notifications](plugins/notifications/README.md)
 - [Föhseriet](plugins/fohseriet/README.md)
 - [Google Groups](plugins/google-groups/README.md)
-- [Identity and onboarding](plugins/identity/README.md)
+- [Keycloak](plugins/keycloak/README.md)
 - [Teams and channels](plugins/team-channels/README.md)
 - [Admin dashboard](plugins/admin-dashboard/README.md)
 
 To start a new plugin, copy the [starter template](templates/starter-plugin/README.md).
 It is not built, deployed, or checked by CI.
 
-Install only the plugins you need. Identity requires teams and channels for
-international default-channel muting and category placement; other identity
+Install only the plugins you need. Keycloak requires teams and channels for
+international default-channel muting and category placement; other Keycloak
 features work independently. The admin dashboard uses the corresponding
 feature plugin for each action.
 
@@ -29,6 +29,14 @@ own bot accounts. Externally owned bots reused by a plugin are not modified.
 Fresh installations only: configuration, state, bots, and URLs are not
 migrated. Do not run these plugins alongside the older monolith, which has
 overlapping commands, hooks, and scheduled jobs.
+
+Keycloak (`se.fysiksektionen.mattermost.keycloak`) replaces Identity, and
+General (`se.fysiksektionen.mattermost.general`) replaces Message Utilities.
+Disable the old plugins before enabling the replacements and transfer settings
+manually, including OIDC default-team settings to General onboarding. Old
+plugin-scoped jobs and bots are not transferred; invite the new reporting bots
+to the configured channels. Coordinate updates to Keycloak, Teams and Channels,
+and Admin Dashboard because their internal plugin IDs have changed.
 
 The old website-publisher settings are not included in these plugins.
 
@@ -55,7 +63,7 @@ shipped with `mattermost-redux` rather than its CommonJS output.
 the frontend package boundary used by the shared lint tooling; dependencies
 are installed only in `webapp/`.
 
-To test packaged chunk loading locally, build the identity, moderation and digest
+To test packaged chunk loading locally, build the keycloak, general, moderation and digest
 plugins, then run `npm run test:plugin-bundles --prefix webapp`. The test serves
 the archives under a Mattermost subpath and loads their settings together.
 
@@ -77,7 +85,7 @@ disabled is not run after re-enabling, and disabling does not extend its authori
 The `/keycloak` command requires system management permission. Its desktop
 autocomplete suggestion is restricted to system admins; command lists and some
 clients may still display it to other users. Execution remains permission-checked.
-Configure **Moderation log channel** under **Keycloak** in the identity plugin to record successful Keycloak
+Configure **Moderation log channel** under **Keycloak** in the Keycloak plugin to record successful Keycloak
 ban and unban decisions, including the ban reason. Ensure the plugin bot can post
 in that channel; clear the selection to disable the log. A ban deactivates the Mattermost
 account, while an unban does not reactivate it. Log delivery failures are reported

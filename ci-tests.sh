@@ -35,12 +35,12 @@ plugins=(
   statistics
   translator
   digest
-  message-utilities
+  general
   moderation
   notifications
   fohseriet
   google-groups
-  identity
+  keycloak
   team-channels
   admin-dashboard
 )

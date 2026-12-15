@@ -11,8 +11,8 @@ import (
 
 func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request) {
 	caller := r.Header.Get("Mattermost-Plugin-ID")
-	readsDefaults := r.URL.Path == teamchannels.Defaults && r.Method == http.MethodGet && caller == teamchannels.MessageUtilitiesID
-	if caller != teamchannels.IdentityID && !readsDefaults {
+	readsDefaults := r.URL.Path == teamchannels.Defaults && r.Method == http.MethodGet && caller == teamchannels.GeneralID
+	if caller != teamchannels.KeycloakID && !readsDefaults {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}

@@ -2,9 +2,12 @@ import React, {act} from 'react';
 import {render, unmount} from 'test_utils/react_dom';
 import {fireEvent} from '@testing-library/dom';
 import mockPropTypes from 'prop-types';
+import Select from 'react-select';
 import CreatableSelect from 'react-select/creatable';
 
 import manifest from '../../plugin.json';
+
+import {OnboardingAuthMethods} from './settings';
 
 jest.mock('react-redux', () => ({
     connect: () => (Component) => (props) => (
@@ -38,9 +41,47 @@ jest.mock('react-select/creatable', () => {
     return MockStrings;
 });
 
+jest.mock('react-select', () => {
+    const MockSelect = jest.fn(({onChange}) => (
+        <button onClick={() => onChange([{value: 'email'}, {value: 'openid'}])}>
+            {'Select authentication methods'}
+        </button>
+    ));
+    MockSelect.propTypes = {onChange: mockPropTypes.func.isRequired};
+    return MockSelect;
+});
+
 const isAddButton = (button) => button.textContent === 'Add Entry';
 
-test('registers message utility settings under their plugin', async () => {
+test('selects and serializes onboarding authentication methods', () => {
+    const onChange = jest.fn();
+    const setSaveNeeded = jest.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    try {
+        act(() => render(
+            <OnboardingAuthMethods
+                id='OnboardingAuthMethods'
+                value={['saml']}
+                onChange={onChange}
+                setSaveNeeded={setSaveNeeded}
+            />,
+            container,
+        ));
+        const props = Select.mock.calls[Select.mock.calls.length - 1][0];
+        expect(props.isMulti).toBe(true);
+        expect(props.value.map(({value}) => value)).toEqual(['saml']);
+        expect(props.options.map(({value}) => value)).toEqual(['email', 'ldap', 'saml', 'openid', 'gitlab', 'google', 'office365']);
+        act(() => fireEvent.click(container.querySelector('button')));
+        expect(onChange).toHaveBeenCalledWith('OnboardingAuthMethods', ['email', 'openid']);
+        expect(setSaveNeeded).toHaveBeenCalled();
+    } finally {
+        unmount(container);
+        container.remove();
+    }
+});
+
+test('registers General settings under their plugin', async () => {
     const registerPlugin = jest.fn();
     window.registerPlugin = registerPlugin;
     try {
@@ -57,6 +98,8 @@ test('registers message utility settings under their plugin', async () => {
         expect(registry.registerAdminConsoleCustomSetting.mock.calls.map(([key]) => key)).toEqual([
             'ErrorChannelID',
             'AuditChannelID',
+            'OnboardingAuthMethods',
+            'OnboardingDefaultTeams',
             'ModeratorBot_Channels',
             'ReactionChannels',
         ]);

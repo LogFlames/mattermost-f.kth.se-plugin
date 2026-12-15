@@ -1,7 +1,7 @@
 {
-    "id": "se.fysiksektionen.mattermost.message-utilities",
-    "name": "Fysiksektionen Message Utilities",
-    "description": "Message formatting and message utilities",
+    "id": "se.fysiksektionen.mattermost.general",
+    "name": "Fysiksektionen General",
+    "description": "General onboarding, message formatting and utilities",
     "version": "0.1.0",
     "min_server_version": "11.11.0",
     "server": {
@@ -17,7 +17,7 @@
         "bundle_path": "webapp/dist/main.js"
     },
     "settings_schema": {
-        "header": "Message utilities settings",
+        "header": "General settings",
         "footer": "",
         "settings": null,
         "sections": [
@@ -26,6 +26,16 @@
             {"key": "AuditChannelID", "display_name": "Audit channel", "type": "custom", "help_text": "Optional channel for moderation audits."},
             {"key": "AuditLevel", "display_name": "Audit level", "type": "radio", "help_text": "Choose whether to record moderator reminders and reaction channel joins in the audit channel. Errors are reported separately.", "options": [{"display_name": "None", "value": "none"}, {"display_name": "All supported events", "value": "all"}], "default": "none"}
             ]},
+            {
+                "key": "onboarding",
+                "title": "Onboarding",
+                "subtitle": "Add newly created users to default teams based on their Mattermost authentication method.",
+                "settings": [
+                    {"key": "OnboardingEnabled", "display_name": "Enable onboarding", "type": "bool", "default": false, "help_text": "Only newly created users are considered."},
+                    {"key": "OnboardingAuthMethods", "display_name": "Authentication methods", "type": "custom", "help_text": "Select the Mattermost authentication methods to include. No methods are selected by default."},
+                    {"key": "OnboardingDefaultTeams", "display_name": "Default teams", "type": "custom", "help_text": "Selected users are added to these teams in order. Failed onboarding is retried for up to 24 hours."}
+                ]
+            },
             {
                 "key": "interface-fixes",
                 "title": "Interface fixes",

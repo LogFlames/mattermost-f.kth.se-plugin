@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mattermostutil"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/onboarding"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/teamchannels"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
@@ -45,11 +46,11 @@ func (p *Plugin) onboardInternationalStudent(user *model.User) error {
 	}
 	// add international students to the correct teams and channels and mute Swedish channels
 	configuration := p.getConfiguration()
-	englishTeams, err := p.getTeamsFromTeamIDs(configuration.InternationalStudents_DefaultEnglishTeams)
+	englishTeams, err := onboarding.GetTeams(p.API, configuration.InternationalStudents_DefaultEnglishTeams)
 	if err != nil {
 		return err
 	}
-	swedishTeams, err := p.getTeamsFromTeamIDs(configuration.InternationalStudents_DefaultSwedishTeams)
+	swedishTeams, err := onboarding.GetTeams(p.API, configuration.InternationalStudents_DefaultSwedishTeams)
 	if err != nil {
 		return err
 	}
@@ -57,7 +58,7 @@ func (p *Plugin) onboardInternationalStudent(user *model.User) error {
 	teams := make([]*model.Team, 0, len(englishTeams)+len(swedishTeams))
 	teams = append(teams, englishTeams...)
 	teams = append(teams, swedishTeams...)
-	firstErr = firstError(firstErr, p.addUserToTeams(user.Id, teams, p.internationalOnboardingEnabled))
+	firstErr = firstError(firstErr, onboarding.AddUserToTeams(p.API, user.Id, teams, p.internationalOnboardingEnabled))
 
 	if err := p.addInternationalStudentToChannels(user.Id, configuration.InternationalStudents_DefaultChannels); err != nil {
 		firstErr = firstError(firstErr, err)
@@ -123,32 +124,6 @@ func (p *Plugin) isActuallyInternational(email string) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-func (p *Plugin) addUserToTeams(userID string, teams []*model.Team, enabled func() bool) error {
-	var firstErr error
-	for _, team := range teams {
-		if !enabled() {
-			return firstError(firstErr, fmt.Errorf("onboarding is disabled"))
-		}
-		if team == nil {
-			firstErr = firstError(firstErr, fmt.Errorf("configured team lookup returned no team"))
-			continue
-		}
-		if _, err := p.API.GetTeamMember(team.Id, userID); err != nil {
-			if err.StatusCode != http.StatusNotFound {
-				firstErr = firstError(firstErr, fmt.Errorf("check membership in team %q: %w", team.Name, err))
-				continue
-			}
-			if !enabled() {
-				return firstError(firstErr, fmt.Errorf("onboarding is disabled"))
-			}
-			if _, err := p.API.CreateTeamMember(team.Id, userID); err != nil {
-				firstErr = firstError(firstErr, fmt.Errorf("add user to team %q: %w", team.Name, err))
-			}
-		}
-	}
-	return firstErr
 }
 
 func (p *Plugin) forceSyncInternationals(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
@@ -262,21 +237,6 @@ func firstError(current, candidate error) error {
 	return mattermostutil.FirstError(current, candidate)
 }
 
-func (p *Plugin) getTeamsFromTeamIDs(teamIDs []string) ([]*model.Team, error) {
-	teams := make([]*model.Team, 0, len(teamIDs))
-	for _, teamID := range teamIDs {
-		team, err := p.API.GetTeam(teamID)
-		if err != nil {
-			return nil, fmt.Errorf("get configured default team %q: %w", teamID, err)
-		}
-		if team == nil {
-			return nil, fmt.Errorf("get configured default team %q returned no team", teamID)
-		}
-		teams = append(teams, team)
-	}
-	return teams, nil
-}
-
 func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.ChannelMember, configuration *configuration) {
 	if channelMember == nil || !slices.Contains(configuration.InternationalStudents_Users, channelMember.UserId) {
 		return
@@ -353,7 +313,7 @@ func (p *Plugin) muteExistingDefaultChannels(userID string) error {
 	if err != nil {
 		return fmt.Errorf("load default channels for international student: %w", err)
 	}
-	teams, err := p.getTeamsFromTeamIDs(configuration.InternationalStudents_DefaultSwedishTeams)
+	teams, err := onboarding.GetTeams(p.API, configuration.InternationalStudents_DefaultSwedishTeams)
 	if err != nil {
 		return err
 	}

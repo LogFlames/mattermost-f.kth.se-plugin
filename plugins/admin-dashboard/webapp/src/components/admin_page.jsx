@@ -5,7 +5,7 @@ import {Client4} from 'mattermost-redux/client';
 import {isCurrentUserSystemAdmin} from 'mattermost-redux/selectors/entities/users';
 
 import teamManifest from '../../../../team-channels/plugin.json';
-import identityManifest from '../../../../identity/plugin.json';
+import keycloakManifest from '../../../../keycloak/plugin.json';
 import digestManifest from '../../../../digest/plugin.json';
 
 import styles from './styles';
@@ -30,13 +30,13 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         return instance;
     }, [siteURL]);
     const [input, setInput] = useState({action: 'categories', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: ''});
-    const identityAction = input.action === 'internationals' || input.action.startsWith('keycloak_');
+    const keycloakAction = input.action === 'internationals' || input.action.startsWith('keycloak_');
     const digest = input.action === 'digest_test';
     const digestClear = input.action === 'digest_clear_coverage';
     const digestAction = digest || digestClear;
     let owner = teamManifest;
-    if (identityAction) {
-        owner = identityManifest;
+    if (keycloakAction) {
+        owner = keycloakManifest;
     } else if (digestAction) {
         owner = digestManifest;
     }

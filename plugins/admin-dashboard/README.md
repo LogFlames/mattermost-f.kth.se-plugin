@@ -2,7 +2,7 @@
 
 Provides a central, system-admin-only interface at
 `/plug/se.fysiksektionen.mattermost.admin-dashboard/admin` for previewing and
-running actions supplied by the teams/channels, identity, and digest plugins.
+running actions supplied by the teams/channels, Keycloak, and digest plugins.
 Requires Mattermost 11.11 or later.
 
 Install webapp dependencies, build with `make -C plugins/admin-dashboard dist`,
@@ -18,7 +18,7 @@ setting and unsetting default channels, adding team members to a channel, and
 creating and inspecting Keycloak accounts, and previewing or publishing test
 digests without advancing scheduled coverage. Other commands remain available
 through their existing interfaces; see [missing operations](missing.md).
-Keycloak account inspection requires an identity plugin version that advertises
+Keycloak account inspection requires a Keycloak plugin version that advertises
 the `keycloak_inspect` capability; update both bundles to use it.
 
 Do not run alongside the old monolith. Fresh installs only.

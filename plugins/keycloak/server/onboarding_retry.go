@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/onboarding"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 )
@@ -117,11 +118,11 @@ func (p *Plugin) runOnboardingRetries(ctx context.Context) {
 		var retryErr error
 		if job.Full {
 			channels = config.InternationalStudents_DefaultChannels
-			englishTeams, err := p.getTeamsFromTeamIDs(config.InternationalStudents_DefaultEnglishTeams)
+			englishTeams, err := onboarding.GetTeams(p.API, config.InternationalStudents_DefaultEnglishTeams)
 			retryErr = firstError(retryErr, err)
-			swedishTeams, err := p.getTeamsFromTeamIDs(config.InternationalStudents_DefaultSwedishTeams)
+			swedishTeams, err := onboarding.GetTeams(p.API, config.InternationalStudents_DefaultSwedishTeams)
 			retryErr = firstError(retryErr, err)
-			retryErr = firstError(retryErr, p.addUserToTeams(job.UserID, append(englishTeams, swedishTeams...), p.internationalOnboardingEnabled))
+			retryErr = firstError(retryErr, onboarding.AddUserToTeams(p.API, job.UserID, append(englishTeams, swedishTeams...), p.internationalOnboardingEnabled))
 			if !p.internationalOnboardingEnabled() {
 				return
 			}

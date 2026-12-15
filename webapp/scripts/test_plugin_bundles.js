@@ -11,7 +11,7 @@ const ReactRedux = require('react-redux');
 const Redux = require('redux');
 
 const repositoryRoot = path.resolve(__dirname, '../..');
-const pluginNames = ['identity', 'moderation', 'digest'];
+const pluginNames = ['keycloak', 'general', 'moderation', 'digest'];
 const requests = [];
 const errors = [];
 
@@ -87,6 +87,7 @@ async function main() {
     let ReactDOMClient;
     const mounted = [];
     const roots = [];
+    const initialized = [];
     try {
         const bundles = extractBundles(directory);
         server = createServer(bundles);
@@ -135,7 +136,7 @@ async function main() {
             'Each plugin must have a distinct webpack chunk namespace',
         );
 
-        const store = Redux.createStore((state) => state, {entities: {users: {currentUserId: 'user'}}});
+        const store = Redux.createStore((state) => state, {entities: {users: {currentUserId: ''}}});
         for (const id of Object.keys(bundles)) {
             assert(plugins[id], `${id} did not register`);
             const settings = {};
@@ -143,7 +144,10 @@ async function main() {
                 registerAdminConsoleCustomSetting: (name, component) => {
                     settings[name] = component;
                 },
+                registerWebSocketEventHandler: () => null,
+                registerReconnectHandler: () => null,
             }, store);
+            initialized.push(plugins[id]);
             assert(settings.ErrorChannelID, `${id} did not register its channel selector`);
             const container = dom.window.document.createElement('div');
             dom.window.document.body.appendChild(container);
@@ -167,6 +171,9 @@ async function main() {
         process.stdout.write('Packaged plugin settings loaded their chunks under a subpath.\n');
     } finally {
         try {
+            for (const plugin of initialized) {
+                plugin.uninitialize?.();
+            }
             if (ReactDOM && ReactDOMClient) {
                 for (const root of roots) {
                     React.act(() => root.unmount());

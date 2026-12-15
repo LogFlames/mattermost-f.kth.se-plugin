@@ -39,8 +39,6 @@ type configuration struct {
 	KeycloakMigrationKTHEmailText             string
 	KeycloakMigrationExternalDMText           string
 	KeycloakMigrationExternalEmailText        string
-	OIDCOnboarding_OnOffBool                  bool
-	OIDCOnboarding_DefaultTeams               []string
 }
 
 func (c *configuration) Clone() *configuration {
@@ -50,7 +48,6 @@ func (c *configuration) Clone() *configuration {
 	clone.InternationalStudents_DefaultSwedishTeams = slices.Clone(c.InternationalStudents_DefaultSwedishTeams)
 	clone.InternationalStudents_DefaultEnglishTeams = slices.Clone(c.InternationalStudents_DefaultEnglishTeams)
 	clone.InternationalStudents_DefaultChannels = slices.Clone(c.InternationalStudents_DefaultChannels)
-	clone.OIDCOnboarding_DefaultTeams = slices.Clone(c.OIDCOnboarding_DefaultTeams)
 	return &clone
 }
 
@@ -84,7 +81,7 @@ func (p *Plugin) setConfiguration(config *configuration) {
 func (p *Plugin) OnConfigurationChange() error {
 	config := &configuration{}
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
-		return fmt.Errorf("load identity configuration: %w", err)
+		return fmt.Errorf("load Keycloak configuration: %w", err)
 	}
 	p.setConfiguration(config.Clone())
 	return nil
@@ -92,8 +89,8 @@ func (p *Plugin) OnConfigurationChange() error {
 
 func (p *Plugin) OnActivate() error {
 	account, err := bot.Ensure(p.API, model.Bot{
-		Username: "f.kth.se-identity-bot", DisplayName: "f.kth.se-plugin",
-		Description: "Reports identity and onboarding actions.",
+		Username: "f.kth.se-keycloak-bot", DisplayName: "f.kth.se-plugin",
+		Description: "Reports Keycloak and international onboarding actions.",
 	})
 	if err != nil {
 		return err
@@ -136,7 +133,7 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		config := p.getConfiguration()
 		migration := len(fields) > 1 && (fields[1] == "migrate-to-google" || fields[1] == "migrate-to-keycloak")
 		if migration && !config.MigrationEnabled || !migration && !config.KeycloakEnabled {
-			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This identity feature is disabled."}, nil
+			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This Keycloak feature is disabled."}, nil
 		}
 		return p.keycloakCommand(args)
 	case "force_sync_internationals":
@@ -157,11 +154,6 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 	if config.InternationalStudents_OnOffBool {
 		if err := p.onboardInternationalStudent(user); err != nil {
 			p.reportError("International student setup failed", "user_id", user.Id, "error", err)
-		}
-	}
-	if config.OIDCOnboarding_OnOffBool {
-		if err := p.onboardOIDCUser(user); err != nil {
-			p.reportError("OIDC onboarding failed", "user_id", user.Id, "error", err)
 		}
 	}
 }
