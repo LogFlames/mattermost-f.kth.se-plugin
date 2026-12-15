@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.team-channels",
-    "name": "Fysiksektionen Teams and Channels",
+    "name": "F Teams and Channels",
     "description": "Default channels, sidebar categories, and team membership commands",
     "version": "0.1.0",
     "min_server_version": "12.0.0",

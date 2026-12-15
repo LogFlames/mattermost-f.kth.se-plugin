@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.digest",
-    "name": "Fysiksektionen Dagblad",
+    "name": "F Dagblad",
     "description": "Scheduled bilingual digests of public channel posts and curated current information",
     "version": "0.1.0",
     "min_server_version": "11.11.0",

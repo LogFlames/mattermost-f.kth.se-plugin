@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.admin-dashboard",
-    "name": "Fysiksektionen Admin Dashboard",
+    "name": "F Admin Dashboard",
     "description": "Review and run actions provided by installed feature plugins",
     "version": "0.1.0",
     "min_server_version": "11.11.0",

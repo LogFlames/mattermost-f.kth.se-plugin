@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.starter",
-    "name": "Fysiksektionen Starter",
+    "name": "F Starter",
     "description": "Starter plugin template",
     "version": "0.1.0",
     "min_server_version": "11.11.0",

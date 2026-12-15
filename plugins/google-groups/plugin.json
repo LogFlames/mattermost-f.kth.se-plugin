@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.google-groups",
-    "name": "Fysiksektionen Google Groups",
+    "name": "F Google Groups",
     "description": "Manage Google Groups and synchronize Mattermost memberships",
     "version": "0.1.0",
     "min_server_version": "11.11.0",

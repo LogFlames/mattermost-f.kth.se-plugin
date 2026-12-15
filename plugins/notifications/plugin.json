@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.notifications",
-    "name": "Fysiksektionen Notifications",
+    "name": "F Notifications",
     "description": "Channel notification features",
     "version": "0.1.0",
     "min_server_version": "11.11.0",

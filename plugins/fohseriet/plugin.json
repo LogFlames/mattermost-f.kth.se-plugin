@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.fohseriet",
-    "name": "Fysiksektionen Föhseriet",
+    "name": "F Föhseriet",
     "description": "Föhsare emoji protection and online status",
     "version": "0.1.0",
     "min_server_version": "11.11.0",

@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.keycloak",
-    "name": "Fysiksektionen Keycloak",
+    "name": "F Keycloak",
     "description": "Keycloak management, account migration, and international-student onboarding",
     "homepage_url": "https://github.com/LogFlames/mattermost-f.kth.se-plugin",
     "support_url": "https://github.com/LogFlames/mattermost-f.kth.se-plugin/issues",

@@ -1,6 +1,6 @@
 {
     "id": "se.fysiksektionen.mattermost.statistics",
-    "name": "Fysiksektionen Message Statistics",
+    "name": "F Message Statistics",
     "description": "Message statistics for Mattermost",
     "version": "0.1.0",
     "min_server_version": "11.11.0",
