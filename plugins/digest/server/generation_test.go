@@ -20,7 +20,7 @@ func TestBuildDigestSystemPromptAppendsDictionaryForAllLanguages(t *testing.T) {
 	}{
 		{name: "omitted", want: prompt},
 		{name: "blank", dictionary: " \n\t", want: prompt},
-		{name: "provided", dictionary: "Chapter | Chapter", want: "system\nChapter | Chapter"},
+		{name: "provided", dictionary: "Chapter | Chapter", want: "system\n\n" + digestGlossaryHeading + "\nChapter | Chapter"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := buildDigestSystemPrompt(prompt, test.dictionary); got != test.want {
@@ -69,7 +69,7 @@ func TestGenerateDigestRetriesMalformedJSON(t *testing.T) {
 			calls := 0
 			client := fakeCompletion(func(system, _ string) (string, error) {
 				calls++
-				if calls > 1 && !strings.Contains(system, "previous response did not follow") {
+				if calls > 1 && !strings.Contains(system, "previous response was invalid") {
 					t.Error("retry omitted the correction instruction")
 				}
 				if test.clientError != nil {
@@ -230,7 +230,7 @@ func TestGenerateDigestProvidesCompanyCategoryGuidance(t *testing.T) {
 			"events with or by companies and all company or business recruiting and opportunities",
 			"Ericsson summer internship",
 			"recruiting outside industry, including chapter positions and committees",
-			"Prefer industry over events or recruiting for company events and all company or business recruiting and opportunities",
+			"prefer over events and recruiting",
 		} {
 			if !strings.Contains(system, guidance) {
 				t.Errorf("missing company category guidance %q", guidance)
@@ -247,10 +247,10 @@ func TestGenerateDigestProvidesCompanyCategoryGuidance(t *testing.T) {
 func TestGenerateDigestRequestsBriefIntroductions(t *testing.T) {
 	client := fakeCompletion(func(system, _ string) (string, error) {
 		for _, instruction := range []string{
-			"each requested language as one or two short sentences at most",
-			"quick, engaging introduction",
-			"date, time, place, or deadline",
-			"leave other details to the original post",
+			"one or two short sentences",
+			"engaging introduction",
+			"date, time, place or deadline",
+			"Leave other details to the post",
 		} {
 			if !strings.Contains(system, instruction) {
 				t.Errorf("missing summary instruction %q", instruction)
@@ -267,9 +267,8 @@ func TestGenerateDigestRequestsBriefIntroductions(t *testing.T) {
 func TestGenerateDigestRanksRelatedSeriesTogether(t *testing.T) {
 	client := fakeCompletion(func(system, _ string) (string, error) {
 		for _, instruction := range []string{
-			"numbered or continuing series",
 			"consecutive ranks",
-			"keep their parts together and in sequence",
+			"Keep parts of a numbered or continuing series together",
 			`"FANatiker pt. 1" before "FANatiker pt. 2"`,
 		} {
 			if !strings.Contains(system, instruction) {

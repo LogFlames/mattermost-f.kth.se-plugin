@@ -28,13 +28,16 @@ destinations, Prompts, Mistral, Error reporting and audit, and Advanced timing):
 - The daily publication time and weekly publication day and time. Times use
   24-hour `HH:MM` format; defaults are daily at 17:23 and weekly on Monday at
   12:15. Both use `Europe/Stockholm` time.
+- Optionally enable **Send empty daily digests** and **Send empty weekly
+  digests** independently. Both default to off.
 - Optionally, under **Advanced timing**, the generation lead time (5 minutes),
   missed-slot grace period (60 minutes), initial look-back (24 hours daily, 7
   days weekly) and maximum catch-up age (48 hours daily, 14 days weekly). The
   initial look-back may not exceed the maximum catch-up age. The maximum prompt
   size per Mistral batch (40000 bytes) is under **Mistral**.
 - A Mistral API key, chat model, optional reasoning level, and the system and
-  user prompts. An optional dictionary is appended to every language's
+  user prompts. A dictionary (defaulting to the chapter's Swedish | English
+  glossary; clear it to omit) is appended to every language's
   generation request to provide specialized vocabulary context. The saved
   API key is used to load the model selector. Prompt changes apply after
   saving; the plugin's response contract and formatting remain enforced
@@ -96,7 +99,7 @@ returns a verdict for each candidate and a short introduction in that
 generation's language. Source content is usually already in the target
 language, so Mistral is instructed not to translate it unnecessarily and to
 translate only details needed from other-language messages. The dictionary is
-provided only for Swedish generation. It is instructed
+appended, with a short usage heading, to every language's system prompt. It is instructed
 to use at most two short sentences, prioritizing what is happening and useful
 details such as the date, time, place, or deadline; readers can follow the link
 for more. If neither
@@ -110,7 +113,9 @@ are retried once for the affected batch, which can incur an additional Mistral
 request. After a scheduled generation attempt fails, the plugin waits for the
 next scheduled run before trying again, retaining the previous coverage
 checkpoint. A restart during generation also defers that attempt until the next
-run. An empty digest is not posted. Responses containing a single JSON code
+run. An empty digest is posted as a short notice only if the corresponding
+daily or weekly option is enabled. Each language is evaluated separately, and
+the test digest preview follows the same option. Responses containing a single JSON code
 fence are accepted and validated in the same way as unfenced JSON. Relevance and currentness decisions
 and summaries are fallible, so review the results and do not rely on them as a
 guarantee that all relevant information is included or remains accurate.

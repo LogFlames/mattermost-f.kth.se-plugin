@@ -389,6 +389,124 @@ func TestConfiguredDestinationRunsWithoutOtherLanguage(t *testing.T) {
 	}
 }
 
+func TestEmptyDigestPublication(t *testing.T) {
+	originalTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	for _, cadence := range []string{"daily", "weekly"} {
+		for _, enabled := range []bool{false, true} {
+			for _, excluded := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/enabled=%t/excluded=%t", cadence, enabled, excluded), func(t *testing.T) {
+					p, api, state := testDigestPlugin(t)
+					p.config.DailySendEmpty = cadence == "daily" && enabled || cadence == "weekly" && !enabled
+					p.config.WeeklySendEmpty = cadence == "weekly" && enabled || cadence == "daily" && !enabled
+					now := time.Now()
+					setDigestScheduleBefore(p, cadence, now)
+					source := api.posts[state.Pending.References[0].ID]
+					if excluded {
+						source.CreateAt = now.Add(-time.Hour).UnixMilli()
+					}
+					requests := 0
+					http.DefaultTransport = digestRoundTripper(func(*http.Request) (*http.Response, error) {
+						requests++
+						content := `{"items":[{"id":"1","verdict":"irrelevant"}]}`
+						response, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
+						if err != nil {
+							t.Fatal(err)
+						}
+						return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(response)))}, nil
+					})
+					if err := p.writeState(cadence, digestState{Slot: 1, Through: now.Add(-24 * time.Hour).UnixMilli()}); err != nil {
+						t.Fatal(err)
+					}
+					if err := p.processCadence(p.config, "bot", "https://chat.example", cadence, now); err != nil {
+						t.Fatal(err)
+					}
+					wantRequests := 0
+					if excluded {
+						wantRequests = 2
+					}
+					wantPosts := 0
+					if enabled {
+						wantPosts = 2
+					}
+					if requests != wantRequests || api.creates != wantPosts {
+						t.Fatalf("got %d requests and %d posts, want %d and %d", requests, api.creates, wantRequests, wantPosts)
+					}
+					slot, err := latestDigestSlot(cadence, p.config.DailyTime, p.config.WeeklyDay, p.config.WeeklyTime, now, now.Location())
+					if err != nil {
+						t.Fatal(err)
+					}
+					saved, err := p.readState(cadence)
+					if err != nil || saved.Pending != nil || saved.Slot != slot.UnixMilli() || saved.Through != now.UnixMilli() {
+						t.Fatalf("coverage not advanced: %+v, %v", saved, err)
+					}
+					for _, post := range api.created {
+						title, notice := "Daily brief", "There are no items to report in today's daily brief."
+						if cadence == "weekly" {
+							title, notice = "Weekly brief", "There are no items to report in this week's weekly brief."
+						}
+						if post.UserId == "sv-bot" {
+							title, notice = "Dagbladet", "Det finns inga inlägg att rapportera i dagens dagblad."
+							if cadence == "weekly" {
+								title, notice = "Veckobladet", "Det finns inga inlägg att rapportera i veckans veckoblad."
+							}
+						} else if post.UserId != "en-bot" {
+							t.Fatalf("unexpected publisher %s", post.UserId)
+						}
+						want := "### **" + title + " · " + slot.Format("2006-01-02") + "**\n\n*" + notice + "*"
+						if post.Message != want || post.ChannelId != cadence+"-"+map[string]string{"sv-bot": "sv", "en-bot": "en"}[post.UserId] {
+							t.Errorf("unexpected empty digest in %s: %q", post.ChannelId, post.Message)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestChangingEmptyDigestSettingInvalidatesPendingRun(t *testing.T) {
+	p, api, state := testDigestPlugin(t)
+	p.config.DailySendEmpty = true
+	if err := p.publishRun("daily", &state); err == nil || state.Pending != nil || api.creates != 0 {
+		t.Fatalf("changed empty setting should invalidate unpublished work: err=%v state=%+v", err, state.Pending)
+	}
+}
+
+func TestEmptyDigestIsDecidedPerLanguageAndUsesPublicationDate(t *testing.T) {
+	p, api, state := testDigestPlugin(t)
+	p.config.DailySendEmpty = true
+	p.config.SourceChannelsSV = []string{"source"}
+	p.config.SourceChannelsEN = []string{"source-en"}
+	api.channels["source-en"] = &model.Channel{Id: "source-en", TeamId: "team", Type: model.ChannelTypeOpen}
+	now := time.Date(2026, 12, 14, 23, 58, 0, 0, time.UTC)
+	slot := now.Add(5 * time.Minute)
+	api.posts[state.Pending.References[0].ID].CreateAt = now.Add(-time.Hour).UnixMilli()
+	originalTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	http.DefaultTransport = digestRoundTripper(func(*http.Request) (*http.Response, error) {
+		content := `{"items":[{"id":"1","verdict":"current","category":"events","rank":1,"sv":{"title":"Event","text":"Summary"}}]}`
+		response, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(response)))}, nil
+	})
+	destinations, err := digestDestinations(p.config, "daily")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := p.prepareDigest(p.config, "bot", "https://chat.example", "daily", now.Add(-24*time.Hour), now, slot, destinations, destinations, "", nil)
+	if err != nil || len(run.Parts) != 2 {
+		t.Fatalf("unexpected run: %+v, %v", run, err)
+	}
+	if !strings.Contains(run.Parts[0].Message, "Summary") || strings.Contains(run.Parts[0].Message, "inga inlägg") {
+		t.Fatalf("non-empty Swedish digest was replaced: %q", run.Parts[0].Message)
+	}
+	if !strings.Contains(run.Parts[1].Message, "Daily brief · 2026-12-15") || !strings.Contains(run.Parts[1].Message, "no items to report") {
+		t.Fatalf("English empty digest has wrong content or date: %q", run.Parts[1].Message)
+	}
+}
+
 func TestPrepareDigestUsesLanguageSpecificSourcesAndSwedishDictionary(t *testing.T) {
 	originalTransport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })
@@ -819,10 +937,12 @@ func TestSplitDigestPreservesItemsAndSectionHeadings(t *testing.T) {
 	if err != nil || len(parts) != 3 {
 		t.Fatalf("parts=%q error=%v", parts, err)
 	}
-	for index, want := range []string{"#### Recent posts", "", "#### Current information"} {
-		if !strings.Contains(parts[index], "### Digest") || want != "" && !strings.Contains(parts[index], want) ||
-			want == "" && strings.Contains(parts[index], "####") {
-			t.Errorf("part %d has wrong headings: %s", index, parts[index])
+	if !strings.HasPrefix(parts[0], "### Digest\n\n#### Recent posts") {
+		t.Errorf("first part should retain its title and section heading: %s", parts[0])
+	}
+	for index, part := range parts[1:] {
+		if strings.Contains(part, "###") || strings.Contains(part, "####") || strings.Contains(part, "#####") {
+			t.Errorf("continuation part %d should not repeat headings: %s", index+1, part)
 		}
 	}
 	if _, err := splitDigest(fmt.Sprintf("### Digest\n#### Recent posts\n- %s", strings.Repeat("a", 100)), 70); err == nil {
@@ -839,7 +959,29 @@ func TestSplitDigestEmitsSectionHeadingOncePerPost(t *testing.T) {
 	}
 }
 
-func TestSplitDigestPreservesWarningInEveryPart(t *testing.T) {
+func TestSplitDigestRepeatsOnlySubsectionHeadingInContinuationParts(t *testing.T) {
+	message := "### Digest\n\n#### Recent posts\n\n##### Studies\n\n- " + strings.Repeat("a", 30) +
+		"\n- " + strings.Repeat("b", 30) + "\n\n#### Recent posts\n\n##### Events\n\n- " + strings.Repeat("c", 30)
+	parts, err := splitDigest(message, 90)
+	if err != nil || len(parts) != 3 {
+		t.Fatalf("parts=%q error=%v", parts, err)
+	}
+	if !strings.Contains(parts[0], "### Digest") || !strings.Contains(parts[0], "#### Recent posts") ||
+		!strings.Contains(parts[0], "##### Studies") {
+		t.Errorf("first part is missing its headings: %s", parts[0])
+	}
+	if !strings.HasPrefix(parts[1], "##### Studies\n- ") ||
+		!strings.HasPrefix(parts[2], "##### Events\n- ") {
+		t.Errorf("continuation parts should retain only their subsection heading: %q", parts)
+	}
+	for _, part := range parts[1:] {
+		if strings.Contains(part, "### Digest") || strings.Contains(part, "#### Recent posts") {
+			t.Errorf("continuation part repeated a title or section heading: %s", part)
+		}
+	}
+}
+
+func TestSplitDigestPreservesWarningOnlyInFirstPart(t *testing.T) {
 	warning := "*AI-summarized information may be incorrect or outdated.*"
 	message := "### Digest\n" + warning + "\n\n#### Recent posts\n\n- " + strings.Repeat("a", 30) +
 		"\n- " + strings.Repeat("b", 30)
@@ -847,10 +989,11 @@ func TestSplitDigestPreservesWarningInEveryPart(t *testing.T) {
 	if err != nil || len(parts) != 2 {
 		t.Fatalf("parts=%q error=%v", parts, err)
 	}
-	for _, part := range parts {
-		if !strings.HasPrefix(part, "### Digest\n"+warning+"\n") {
-			t.Errorf("missing warning below title: %q", part)
-		}
+	if !strings.HasPrefix(parts[0], "### Digest\n"+warning+"\n") {
+		t.Errorf("first part is missing title or warning: %q", parts[0])
+	}
+	if strings.Contains(parts[1], "### Digest") || strings.Contains(parts[1], warning) {
+		t.Errorf("continuation part repeated title or warning: %q", parts[1])
 	}
 }
 

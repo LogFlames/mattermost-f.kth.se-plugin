@@ -345,7 +345,7 @@ func (p *Plugin) prepareDigest(config configuration, botID, siteURL, cadence str
 			languageName = "Swedish"
 		}
 		userPrompt := config.UserPrompt + fmt.Sprintf(
-			" The requested output language is %s (%s). Write titles and text in that language. When source content is already in that language, summarize it without translating; translate only details needed from other-language messages.",
+			" Output language: %s (%s). Write titles and text in it. Summarize source content already in this language without translating it; translate only details needed from other-language messages.",
 			languageName, language,
 		)
 		results, generateErr := generateDigest(enabledDigestClient{plugin: p, client: client, cadence: cadence, destinations: expected, beforeRequest: beforeRequest}, systemPrompt, userPrompt, candidates, cadence, []string{language}, now, maxPromptBytes)
@@ -387,9 +387,15 @@ func (p *Plugin) prepareDigest(config configuration, botID, siteURL, cadence str
 		if renderErr != nil {
 			return nil, nil, renderErr
 		}
-		parts, splitErr := splitDigest(text, model.PostMessageMaxRunesV1-utf8.RuneCountInString(prefix))
-		if splitErr != nil {
-			return nil, nil, splitErr
+		var parts []string
+		if text == "" && ((cadence == "daily" && config.DailySendEmpty) || (cadence == "weekly" && config.WeeklySendEmpty)) {
+			parts = []string{renderEmptyDigest(cadence, language, slot)}
+		} else {
+			var splitErr error
+			parts, splitErr = splitDigest(text, model.PostMessageMaxRunesV1-utf8.RuneCountInString(prefix))
+			if splitErr != nil {
+				return nil, nil, splitErr
+			}
 		}
 		for _, part := range parts {
 			run.Parts = append(run.Parts, digestPart{ID: model.NewId(), UserID: publishers[language], ChannelID: destination.ChannelID, Message: prefix + part})
@@ -705,17 +711,22 @@ func splitDigest(message string, maxRunes int) ([]string, error) {
 			}
 			emittedSection, emittedSubsection = section, subsection
 			if current == "" {
-				current = title
-				lead = "\n\n" + heading
+				if len(result) == 0 {
+					current = title
+					lead = "\n\n" + heading
+				} else {
+					lead = ""
+					if subsection != "" {
+						lead = subsection
+					}
+				}
 			}
 			if utf8.RuneCountInString(current+lead+"\n"+line) > maxRunes && strings.Contains(current, "\n- ") {
 				result = append(result, current)
-				current = title
+				current = ""
 				lead = ""
-				if sectionChanged {
-					lead = "\n\n" + heading
-				} else if subsection != "" {
-					lead = "\n\n" + subsection
+				if subsection != "" {
+					lead = subsection
 				}
 			}
 			current += lead

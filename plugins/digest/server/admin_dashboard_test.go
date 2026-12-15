@@ -173,6 +173,35 @@ func TestAdminTestDigestPreviewAndPublish(t *testing.T) {
 	}
 }
 
+func TestAdminCanPreviewAndPublishEmptyDigest(t *testing.T) {
+	p, base, _ := testDigestPlugin(t)
+	p.config.WeeklySendEmpty = true
+	api := &digestAdminTestAPI{digestTestAPI: base, admin: true}
+	p.API = api
+	call := func(path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/admin/"+path, strings.NewReader(body))
+		request.Header.Set("Mattermost-User-Id", "admin")
+		response := httptest.NewRecorder()
+		p.ServeHTTP(nil, response, request)
+		return response
+	}
+	response := call("digest-preview", `{"cadence":"weekly","language":"sv"}`)
+	var preview struct {
+		ID    string   `json:"id"`
+		Parts []string `json:"parts"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &preview); err != nil || response.Code != http.StatusOK ||
+		len(preview.Parts) != 1 || !strings.Contains(preview.Parts[0], "TESTUTSKICK") ||
+		!strings.Contains(preview.Parts[0], "Veckobladet") || !strings.Contains(preview.Parts[0], "inga inlägg") {
+		t.Fatalf("unexpected empty preview: %d %s, %v", response.Code, response.Body, err)
+	}
+	response = call("digest-publish", `{"preview_id":"`+preview.ID+`"}`)
+	if response.Code != http.StatusOK || api.creates != 1 || api.created[0].Message != preview.Parts[0] || api.created[0].ChannelId != "weekly-sv" {
+		t.Fatalf("unexpected empty preview publication: %d %s", response.Code, response.Body)
+	}
+}
+
 func TestAdminCanClearCoverageWithoutClearingPendingWork(t *testing.T) {
 	p, base, _ := testDigestPlugin(t)
 	api := &digestAdminTestAPI{digestTestAPI: base, admin: true}

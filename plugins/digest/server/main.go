@@ -26,10 +26,12 @@ type configuration struct {
 	DailySV           string
 	DailyEN           string
 	DailyTime         string
+	DailySendEmpty    bool
 	WeeklySV          string
 	WeeklyEN          string
 	WeeklyDay         string
 	WeeklyTime        string
+	WeeklySendEmpty   bool
 	LeadTimeMinutes   string
 	SlotGraceMinutes  string
 	DailyInitialHours string
