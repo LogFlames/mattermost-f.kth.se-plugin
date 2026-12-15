@@ -14,9 +14,6 @@
 - Follow surrounding plugin manifest conventions: group general reporting
   settings separately from feature settings, and register shared channel
   selectors for reporting channels instead of requiring raw IDs.
-- Identity's default-channel and category features depend on team/channels.
-  Preserve their versioned inter-plugin contract, explicit failure handling,
-  and durable, idempotent retries.
 - Feature switches default to off; Mattermost controls whether a plugin is
   enabled. Disabled durable work must not execute; respect feature-specific
   expiry and authorization rules on resume.
