@@ -28,6 +28,9 @@ const (
 	// continuous traffic cannot postpone recovery indefinitely. It also
 	// bounds how soon failed work is retried.
 	reconcileInterval = time.Minute
+	// startupGracePeriod is how long connection failures are retried quietly,
+	// covering a server that is still starting.
+	startupGracePeriod = 45 * time.Second
 )
 
 func (p *Feature) run(ctx context.Context) {
@@ -64,15 +67,24 @@ func (p *Feature) run(ctx context.Context) {
 // maintainRoleStream keeps the WebSocket connection used for the selector
 // bot's role changes alive, independently of queue processing.
 func (p *Feature) maintainRoleStream(ctx context.Context) {
+	var failingSince time.Time
 	for ctx.Err() == nil {
 		if p.getConfiguration().Enabled {
 			err := p.listen(ctx)
 			if err == nil {
+				failingSince = time.Time{}
 				continue
 			}
-			if ctx.Err() == nil {
+			// The server may not accept connections yet during startup, so
+			// only report failures that persist.
+			if failingSince.IsZero() {
+				failingSince = time.Now()
+			}
+			if ctx.Err() == nil && time.Since(failingSince) >= startupGracePeriod {
 				p.reportError(p.definition.Name+" event connection failed", "error", err)
 			}
+		} else {
+			failingSince = time.Time{}
 		}
 		if _, ok := worker.Wait(ctx, nil, 10*time.Second); !ok {
 			return
