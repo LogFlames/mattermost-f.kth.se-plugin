@@ -11,12 +11,12 @@ and channels, and any migration credentials in the System Console. The
 ensure it can post in the configured log channel.
 
 Default-channel muting and sidebar category placement require the
-[teams and channels plugin](../team-channels/README.md). Dependency failures
+[default channels plugin](../default-channels/README.md). Dependency failures
 are logged and queued onboarding work is retried. Other Keycloak features do
 not require that plugin. Default-team onboarding is now in the
 [General plugin](../general/README.md). Do not run alongside the old
 monolith. Fresh installs only; configuration and queued jobs are not migrated.
-For category placement, enable both the teams and channels plugin and its
+For category placement, enable both the default channels plugin and its
 category synchronization feature. Disabled dependencies leave onboarding
 retry jobs pending until they become available.
 

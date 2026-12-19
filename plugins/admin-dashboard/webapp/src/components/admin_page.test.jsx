@@ -78,7 +78,7 @@ afterEach(() => {
 
 it('hides the dashboard and discards reviewed changes when system admin access is removed', async () => {
     await generate();
-    expect(request.mock.calls.find(([url]) => url.endsWith('/preview'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.team-channels/admin/');
+    expect(request.mock.calls.find(([url]) => url.endsWith('/preview'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.default-channels/admin/');
     expect(container.querySelector('[aria-label="Change preview"]')).not.toBe(null);
     request.mockClear();
     await act(async () => {

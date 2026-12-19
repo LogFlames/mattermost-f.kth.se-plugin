@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/teamchannels"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/defaultchannels"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -107,9 +107,9 @@ func (a *onboardingRetryAPI) PluginHTTP(request *http.Request) *http.Response {
 	if ids == nil {
 		ids = []string{}
 	}
-	data, _ := json.Marshal(teamchannels.DefaultChannels{Version: teamchannels.Version, ChannelIDs: ids, Enabled: a.enabled})
+	data, _ := json.Marshal(defaultchannels.DefaultChannels{Version: defaultchannels.Version, ChannelIDs: ids, Enabled: a.enabled})
 	body := string(data)
-	if strings.HasSuffix(request.URL.Path, teamchannels.Placement) {
+	if strings.HasSuffix(request.URL.Path, defaultchannels.Placement) {
 		a.placements++
 		if a.onPlacement != nil {
 			a.onPlacement()

@@ -1,4 +1,4 @@
-package teamchannels
+package defaultchannels
 
 import (
 	"io"

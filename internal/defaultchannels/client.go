@@ -1,5 +1,5 @@
-// Package teamchannels defines the server-to-server onboarding contract.
-package teamchannels
+// Package defaultchannels defines the server-to-server onboarding contract.
+package defaultchannels
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	PluginID   = "se.fysiksektionen.mattermost.team-channels"
+	PluginID   = "se.fysiksektionen.mattermost.default-channels"
 	KeycloakID = "se.fysiksektionen.mattermost.keycloak"
 	// GeneralID may read default channels but not request placements.
 	GeneralID = "se.fysiksektionen.mattermost.general"

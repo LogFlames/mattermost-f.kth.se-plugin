@@ -1,4 +1,4 @@
-PLUGIN_ID := se.fysiksektionen.mattermost.team-channels
+PLUGIN_ID := se.fysiksektionen.mattermost.default-channels
 VERSION := 0.1.0
 STAGING := dist/$(PLUGIN_ID)
 
@@ -11,7 +11,7 @@ dist:
 	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-darwin-amd64 ./server
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-darwin-arm64 ./server
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o $(STAGING)/server/dist/plugin-windows-amd64.exe ./server
-	cd ../../webapp && npm exec -- webpack --config webpack.team-channels.config.js --mode=production --output-path "$(CURDIR)/$(STAGING)/webapp/dist"
+	cd ../../webapp && npm exec -- webpack --config webpack.default-channels.config.js --mode=production --output-path "$(CURDIR)/$(STAGING)/webapp/dist"
 	cp plugin.json $(STAGING)/plugin.json
 	COPYFILE_DISABLE=1 tar -C dist -czf dist/$(PLUGIN_ID)-$(VERSION).tar.gz $(PLUGIN_ID)
 

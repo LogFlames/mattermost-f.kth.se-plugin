@@ -4,8 +4,6 @@ import manifest from '../../plugin.json';
 import {SelectChannel, SelectTeams} from '../../../../webapp/src/shared/components/admin_settings/selectors';
 import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
 
-import {registerTeamLeaveCleanup} from './team_leave_cleanup';
-
 const DefaultChannelsSettings = lazyComponent(() => import('./components/default_channels_settings'));
 
 const TeamDefaultChannels = (props) => (
@@ -16,8 +14,7 @@ const TeamDefaultChannels = (props) => (
 );
 
 class Plugin {
-    initialize(registry, store) {
-        registerTeamLeaveCleanup(registry, store);
+    initialize(registry) {
         registry.registerAdminConsoleCustomSetting('ErrorChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('DefaultChannels_JoinLeaveFreeTeams', SelectTeams, {showTitle: true});

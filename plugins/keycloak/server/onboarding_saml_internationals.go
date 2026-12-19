@@ -12,7 +12,7 @@ import (
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mattermostutil"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/onboarding"
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/teamchannels"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/defaultchannels"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 )
@@ -226,7 +226,7 @@ func (p *Plugin) addInternationalStudentToChannels(userID string, channelIDs []s
 		if !p.internationalOnboardingEnabled() {
 			return firstError(firstErr, fmt.Errorf("international onboarding is disabled"))
 		}
-		if err := teamchannels.QueueCategoryPlacement(p.API, userID, channelID); err != nil {
+		if err := defaultchannels.QueueCategoryPlacement(p.API, userID, channelID); err != nil {
 			firstErr = firstError(firstErr, fmt.Errorf("queue category for channel %q: %w", channelID, err))
 		}
 	}
@@ -252,7 +252,7 @@ func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.Ch
 		slices.Contains(configuration.InternationalStudents_EnglishChannels, channel.Id) {
 		return
 	}
-	defaults, defaultsErr := teamchannels.GetDefaultChannels(p.API)
+	defaults, defaultsErr := defaultchannels.GetDefaultChannels(p.API)
 	if defaultsErr != nil {
 		p.reportError("Could not load default channels for international student", "user_id", channelMember.UserId, "error", defaultsErr)
 		if err := p.queueMuteRetry(channelMember.UserId); err != nil {
@@ -309,7 +309,7 @@ func (p *Plugin) muteExistingDefaultChannels(userID string) error {
 	if len(configuration.InternationalStudents_DefaultSwedishTeams) == 0 {
 		return nil
 	}
-	defaults, err := teamchannels.GetDefaultChannels(p.API)
+	defaults, err := defaultchannels.GetDefaultChannels(p.API)
 	if err != nil {
 		return fmt.Errorf("load default channels for international student: %w", err)
 	}

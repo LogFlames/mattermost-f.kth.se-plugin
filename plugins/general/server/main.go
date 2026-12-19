@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,9 @@ type configuration struct {
 	OnboardingEnabled            bool
 	OnboardingAuthMethods        []string
 	OnboardingDefaultTeams       []string
+	TeamCommandsEnabled          bool
+	TeamLeaveCleanupEnabled      bool
+	MassAddEnabled               bool
 }
 
 type Plugin struct {
@@ -101,6 +105,15 @@ func (p *Plugin) OnActivate() error {
 	if err != nil {
 		return err
 	}
+	for _, command := range []*model.Command{
+		p.massAddCommand(),
+		{Trigger: "team", AutoComplete: true, AutoCompleteHint: "join|leave|list", AutoCompleteDesc: "Join, leave, or list teams"},
+		{Trigger: "member", AutoComplete: true, AutoCompleteHint: "add|remove @<user> [team]", AutoCompleteDesc: "Add or remove a member from a team (team admins only)"},
+	} {
+		if err := p.API.RegisterCommand(command); err != nil {
+			return err
+		}
+	}
 	p.onboardingWake = make(chan struct{}, 1)
 	p.workers = worker.Start(context.Background(), func(ctx context.Context) {
 		for {
@@ -118,6 +131,35 @@ func (p *Plugin) OnDeactivate() error {
 		p.workers.Stop()
 	}
 	return nil
+}
+
+func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
+	fields := strings.Fields(args.Command)
+	if len(fields) == 0 {
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "Missing command."}, nil
+	}
+	config := p.getConfiguration()
+	command := strings.TrimPrefix(fields[0], "/")
+	enabled := true
+	switch command {
+	case "mass_add":
+		enabled = config.MassAddEnabled
+	case "team", "member":
+		enabled = config.TeamCommandsEnabled
+	}
+	if !enabled {
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This general feature is disabled."}, nil
+	}
+	switch command {
+	case "mass_add":
+		return p.executeMassAddCommand(args)
+	case "team":
+		return p.teamCommand(args)
+	case "member":
+		return p.memberCommand(args)
+	default:
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: fmt.Sprintf("Unknown command: %s", args.Command)}, nil
+	}
 }
 
 func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {

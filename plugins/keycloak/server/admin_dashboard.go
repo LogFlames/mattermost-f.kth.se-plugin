@@ -192,7 +192,7 @@ func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input das
 		channels = append(channels, channel)
 	}
 	preview.Summary = "Re-add tracked international students from " + team.DisplayName + " to configured international channels."
-	preview.Warnings = []string{"Targets can include configured channels on other teams. Existing memberships are unchanged. Category placement is queued through the teams and channels plugin."}
+	preview.Warnings = []string{"Targets can include configured channels on other teams. Existing memberships are unchanged. Category placement is queued through the default channels plugin."}
 	for page := 0; ; page++ {
 		if ctx.Err() != nil {
 			return nil, adminError(http.StatusRequestTimeout, "Preview cancelled. Nothing was changed.")
