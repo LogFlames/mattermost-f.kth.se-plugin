@@ -4,7 +4,8 @@ import {connect} from 'react-redux';
 import {Client4} from 'mattermost-redux/client';
 import {isCurrentUserSystemAdmin} from 'mattermost-redux/selectors/entities/users';
 
-import teamManifest from '../../../../team-channels/plugin.json';
+import defaultChannelsManifest from '../../../../default-channels/plugin.json';
+import generalManifest from '../../../../general/plugin.json';
 import keycloakManifest from '../../../../keycloak/plugin.json';
 import digestManifest from '../../../../digest/plugin.json';
 
@@ -34,11 +35,13 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const digest = input.action === 'digest_test';
     const digestClear = input.action === 'digest_clear_coverage';
     const digestAction = digest || digestClear;
-    let owner = teamManifest;
+    let owner = defaultChannelsManifest;
     if (keycloakAction) {
         owner = keycloakManifest;
     } else if (digestAction) {
         owner = digestManifest;
+    } else if (input.action === 'mass_add') {
+        owner = generalManifest;
     }
     const baseURL = `${client.getUrl()}/plugins/${owner.id}/admin`;
     const [options, setOptions] = useState({teams: [], channels: [], system_admin: false});

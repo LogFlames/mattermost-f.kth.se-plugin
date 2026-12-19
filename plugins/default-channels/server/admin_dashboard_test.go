@@ -149,7 +149,7 @@ func adminPreviewHTTP(t *testing.T, p *Plugin, input adminInput) adminPreview {
 
 func TestAdminDashboardRequiresSystemAdmin(t *testing.T) {
 	p, api := newAdminTestPlugin(t)
-	input := adminInput{Action: "mass_add", TeamID: "team", ChannelID: "channel"}
+	input := adminInput{Action: "default_set", TeamID: "team", ChannelID: "channel"}
 	preview := adminPreviewHTTP(t, p, input)
 	api.systemAdmin = false
 	for _, user := range []string{"", "ordinary-user", "admin"} {
@@ -180,47 +180,13 @@ func TestAdminDashboardRequiresSystemAdmin(t *testing.T) {
 	}
 	api.systemAdmin = true
 	w := adminHTTP(t, p, "admin", "execute", map[string]string{"preview_id": preview.ID})
-	if w.Code != http.StatusOK || !slices.Equal(api.added, []string{"channel:new"}) {
+	if w.Code != http.StatusOK || api.saves != 1 {
 		t.Fatalf("system admin could not apply reviewed changes: %d %s", w.Code, w.Body)
 	}
 }
 
-func TestAdminPreviewRequiresFreshSingleUseConfirmation(t *testing.T) {
-	p, api := newAdminTestPlugin(t)
-	input := adminInput{Action: "mass_add", TeamID: "team", ChannelID: "channel"}
-	preview := adminPreviewHTTP(t, p, input)
-	if len(preview.Changes) != 1 || preview.Changes[0].UserID != "new" || len(api.added) != 0 {
-		t.Fatalf("preview must exclude existing, deleted and requesting users without adding members: %+v, added=%v", preview, api.added)
-	}
-	confirm := map[string]string{"preview_id": preview.ID}
-	if w := adminHTTP(t, p, "other-admin", "execute", confirm); w.Code != http.StatusConflict || len(api.added) != 0 {
-		t.Fatalf("another user applied preview: %d %s", w.Code, w.Body)
-	}
-	api.users = append(api.users, &model.User{Id: "late", Username: "late"})
-	if w := adminHTTP(t, p, "admin", "execute", confirm); w.Code != http.StatusConflict || len(api.added) != 0 {
-		t.Fatalf("stale scope applied: %d %s", w.Code, w.Body)
-	}
-	preview = adminPreviewHTTP(t, p, input)
-	confirm["preview_id"] = preview.ID
-	api.channelPermission = false
-	if w := adminHTTP(t, p, "admin", "execute", confirm); w.Code != http.StatusForbidden || len(api.added) != 0 {
-		t.Fatalf("revoked permission applied: %d %s", w.Code, w.Body)
-	}
-	api.channelPermission = true
-	api.failAdd = "late"
-	w := adminHTTP(t, p, "admin", "execute", confirm)
-	var result map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &result)
-	if w.Code != http.StatusOK || result["completed"] != float64(1) || result["failed"] != float64(1) || !slices.Equal(api.added, []string{"channel:new"}) {
-		t.Fatalf("wrong partial result: %d %s, added=%v", w.Code, w.Body, api.added)
-	}
-	if w := adminHTTP(t, p, "admin", "execute", confirm); w.Code != http.StatusConflict || len(api.added) != 1 {
-		t.Fatalf("confirmation replayed: %d %s", w.Code, w.Body)
-	}
-}
-
 func TestAdminPreviewAuthorizationAndExpiry(t *testing.T) {
-	for _, action := range []string{"categories", "internationals", "default_set", "default_unset", "mass_add", "keycloak_new_user", "migrate_to_keycloak"} {
+	for _, action := range []string{"categories", "internationals", "default_set", "default_unset", "keycloak_new_user", "migrate_to_keycloak"} {
 		t.Run(action, func(t *testing.T) {
 			p, api := newAdminTestPlugin(t)
 			input := adminInput{Action: action, TeamID: "team", ChannelID: "channel"}
@@ -233,7 +199,7 @@ func TestAdminPreviewAuthorizationAndExpiry(t *testing.T) {
 		})
 	}
 	p, api := newAdminTestPlugin(t)
-	preview := adminPreviewHTTP(t, p, adminInput{Action: "mass_add", TeamID: "team", ChannelID: "channel"})
+	preview := adminPreviewHTTP(t, p, adminInput{Action: "default_set", TeamID: "team", ChannelID: "channel"})
 	var plan adminPlan
 	_ = json.Unmarshal(api.kv[adminPreviewPrefix+preview.ID], &plan)
 	plan.ExpiresAt = time.Now().Add(-time.Second).UnixMilli()
@@ -242,7 +208,7 @@ func TestAdminPreviewAuthorizationAndExpiry(t *testing.T) {
 		t.Fatalf("expired preview applied: %d %s", w.Code, w.Body)
 	}
 	api.membershipError = true
-	if w := adminHTTP(t, p, "admin", "preview", adminInput{Action: "mass_add", TeamID: "team", ChannelID: "channel"}); w.Code != http.StatusInternalServerError || len(api.added) != 0 {
+	if w := adminHTTP(t, p, "admin", "preview", adminInput{Action: "default_set", TeamID: "team", ChannelID: "channel"}); w.Code != http.StatusInternalServerError || len(api.added) != 0 {
 		t.Fatalf("failed membership lookup treated as absence: %d %s", w.Code, w.Body)
 	}
 }

@@ -103,6 +103,7 @@ test('registers General settings under their plugin', async () => {
             'ModeratorBot_Channels',
             'ReactionChannels',
         ]);
+        expect(registry.registerWebSocketEventHandler).toHaveBeenCalledWith('leave_team', expect.any(Function));
 
         const Setting = registry.registerAdminConsoleCustomSetting.mock.calls.find(([key]) => key === 'ReactionChannels')[1];
         const onChange = jest.fn();

@@ -18,10 +18,7 @@ type configuration struct {
 	ErrorChannelID                     string
 	AuditChannelID                     string
 	AuditLevel                         string
-	TeamCommandsEnabled                bool
-	MassAddEnabled                     bool
 	CategoriesEnabled                  bool
-	TeamLeaveCleanupEnabled            bool
 	TeamJoinCategories_OnOffBool       bool
 	DefaultChannels_OnOffBool          bool
 	DefaultChannels_Custom             defaultChannelList
@@ -100,11 +97,8 @@ func (p *Plugin) OnActivate() error {
 		return err
 	}
 	for _, command := range []*model.Command{
-		p.massAddCommand(),
 		{Trigger: "force_sync_categories", AutoComplete: true, AutoCompleteDesc: "Sync default categories for all public and private channels in this team (team admins only)"},
 		{Trigger: "default_channel", AutoComplete: true, AutoCompleteHint: "set|unset|list", AutoCompleteDesc: "Manage this team's default channels (team admins only)"},
-		{Trigger: "team", AutoComplete: true, AutoCompleteHint: "join|leave|list", AutoCompleteDesc: "Join, leave, or list teams"},
-		{Trigger: "member", AutoComplete: true, AutoCompleteHint: "add|remove @<user> [team]", AutoCompleteDesc: "Add or remove a member from a team (team admins only)"},
 	} {
 		if err := p.API.RegisterCommand(command); err != nil {
 			return err
@@ -122,29 +116,19 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	command := strings.TrimPrefix(fields[0], "/")
 	enabled := true
 	switch command {
-	case "mass_add":
-		enabled = config.MassAddEnabled
 	case "force_sync_categories":
 		enabled = config.CategoriesEnabled
 	case "default_channel":
 		enabled = config.DefaultChannels_OnOffBool
-	case "team", "member":
-		enabled = config.TeamCommandsEnabled
 	}
 	if !enabled {
-		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This team and channels feature is disabled."}, nil
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This default channels feature is disabled."}, nil
 	}
 	switch command {
-	case "mass_add":
-		return p.executeMassAddCommand(args)
 	case "force_sync_categories":
 		return p.forceSyncCategories(args)
 	case "default_channel":
 		return p.defaultChannelCommand(args)
-	case "team":
-		return p.teamCommand(args)
-	case "member":
-		return p.memberCommand(args)
 	default:
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: fmt.Sprintf("Unknown command: %s", args.Command)}, nil
 	}

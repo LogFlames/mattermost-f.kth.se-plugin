@@ -5,24 +5,24 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/teamchannels"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/defaultchannels"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
 func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request) {
 	caller := r.Header.Get("Mattermost-Plugin-ID")
-	readsDefaults := r.URL.Path == teamchannels.Defaults && r.Method == http.MethodGet && caller == teamchannels.GeneralID
-	if caller != teamchannels.KeycloakID && !readsDefaults {
+	readsDefaults := r.URL.Path == defaultchannels.Defaults && r.Method == http.MethodGet && caller == defaultchannels.GeneralID
+	if caller != defaultchannels.KeycloakID && !readsDefaults {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	config := p.getConfiguration()
-	if r.URL.Path == teamchannels.Placement && !config.CategoriesEnabled {
+	if r.URL.Path == defaultchannels.Placement && !config.CategoriesEnabled {
 		http.Error(w, "The required team/channels feature is disabled", http.StatusServiceUnavailable)
 		return
 	}
 	switch r.URL.Path {
-	case teamchannels.Defaults:
+	case defaultchannels.Defaults:
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -32,14 +32,14 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 		if ids == nil {
 			ids = []string{}
 		}
-		_ = json.NewEncoder(w).Encode(teamchannels.DefaultChannels{Version: teamchannels.Version, ChannelIDs: ids, Enabled: config.DefaultChannels_OnOffBool})
-	case teamchannels.Placement:
+		_ = json.NewEncoder(w).Encode(defaultchannels.DefaultChannels{Version: defaultchannels.Version, ChannelIDs: ids, Enabled: config.DefaultChannels_OnOffBool})
+	case defaultchannels.Placement:
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		var input teamchannels.CategoryPlacement
+		var input defaultchannels.CategoryPlacement
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&input); err != nil || !model.IsValidId(input.UserID) || !model.IsValidId(input.ChannelID) {
@@ -67,6 +67,6 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "Could not queue category placement", http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(teamchannels.Acknowledgement{Version: teamchannels.Version})
+		_ = json.NewEncoder(w).Encode(defaultchannels.Acknowledgement{Version: defaultchannels.Version})
 	}
 }

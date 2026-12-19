@@ -1,7 +1,8 @@
 # General
 
 Provides default-team onboarding, text-emoticon preservation, moderator
-reminders and `@reactions` expansion. Requires Mattermost 11.11 or later.
+reminders, `@reactions` expansion, team and member commands, `/mass_add` and
+team leave cleanup. Requires Mattermost 11.11 or later.
 
 Install webapp dependencies, build with `make -C plugins/general dist`,
 then upload and enable the bundle. Configure each feature in the System Console.
@@ -38,6 +39,15 @@ Only new reactions are processed; removing a reaction does not remove channel
 membership. Channel joins are subject to Mattermost's membership constraints.
 Failures are reported through the configured error channel and server log;
 successful joins can be recorded in the audit channel.
+
+Team and member commands are disabled by default. When enabled, `/team join|leave|list`
+and `/member add|remove` (team admins) are available. `/mass_add` and the admin
+dashboard's **Add team members** action are enabled separately under **Channel
+membership**; they add current team members to the channel without removing anyone.
+Team leave cleanup applies Mattermost's per-channel client cleanup after
+server-initiated team leaves, as described in the
+[root README](../../README.md#team-leave-cleanup-workaround). These actions can
+be recorded in the audit channel.
 
 The two **Interface fixes** are independently disabled by default. Profile
 popover wrapping removes the non-heading `white-space: nowrap` declaration.

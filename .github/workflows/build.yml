@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        plugin: [statistics, translator, digest, general, moderation, notifications, fohseriet, google-groups, keycloak, team-channels, admin-dashboard]
+        plugin: [statistics, translator, digest, general, moderation, notifications, fohseriet, google-groups, keycloak, default-channels, admin-dashboard]
 
     steps:
       - name: Checkout repository

@@ -65,7 +65,7 @@ func newDefaultChannelTestPlugin(t *testing.T) (*Plugin, *defaultChannelTestAPI)
 	}
 	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}}
 	api := &defaultChannelTestAPI{categoryTestAPI: base, p: p, left: map[string]bool{}, settings: map[string]any{
-		"enabled": true, "categoriesenabled": true, "teamcommandsenabled": true, "massaddenabled": true,
+		"enabled": true, "categoriesenabled": true,
 		"defaultchannels_onoffbool": true, "defaultchannels_custom": []string{}, "UnrelatedSetting": "keep",
 	}}
 	p.SetAPI(api)

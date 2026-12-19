@@ -1,6 +1,6 @@
 # Fysiksektionen Mattermost plugins
 
-Independent customizations for Mattermost 11.11 or later (Teams and channels
+Independent customizations for Mattermost 11.11 or later (Default channels
 requires Mattermost 12.0 or later):
 
 - [Statistics](plugins/statistics/README.md)
@@ -12,13 +12,13 @@ requires Mattermost 12.0 or later):
 - [Föhseriet](plugins/fohseriet/README.md)
 - [Google Groups](plugins/google-groups/README.md)
 - [Keycloak](plugins/keycloak/README.md)
-- [Teams and channels](plugins/team-channels/README.md)
+- [Default channels](plugins/default-channels/README.md)
 - [Admin dashboard](plugins/admin-dashboard/README.md)
 
 To start a new plugin, copy the [starter template](templates/starter-plugin/README.md).
 It is not built, deployed, or checked by CI.
 
-Install only the plugins you need. Keycloak requires teams and channels for
+Install only the plugins you need. Keycloak requires default channels for
 international default-channel muting and category placement; other Keycloak
 features work independently. The admin dashboard uses the corresponding
 feature plugin for each action.
@@ -35,7 +35,7 @@ General (`se.fysiksektionen.mattermost.general`) replaces Message Utilities.
 Disable the old plugins before enabling the replacements and transfer settings
 manually, including OIDC default-team settings to General onboarding. Old
 plugin-scoped jobs and bots are not transferred; invite the new reporting bots
-to the configured channels. Coordinate updates to Keycloak, Teams and Channels,
+to the configured channels. Coordinate updates to Keycloak, Default Channels,
 and Admin Dashboard because their internal plugin IDs have changed.
 
 The old website-publisher settings are not included in these plugins.
@@ -439,11 +439,15 @@ Concurrent manual sidebar edits can race with synchronization, including empty-c
 
 ## Team leave cleanup workaround
 
-For server-initiated team leaves, the plugin webapp applies Mattermost's per-channel
+When **Enable team leave cleanup** is on in the General plugin, for
+server-initiated team leaves, the plugin webapp applies Mattermost's per-channel
 client cleanup and clears remaining stale post-order lists. This works around a
 Mattermost 11.11 issue when rejoining without a reload. It only applies while the
 plugin webapp is loaded; it does not make additional channel-leave API requests.
 
 * Issue related to this: https://github.com/mattermost/mattermost/issues/40273
+
+Team and member commands, `/mass_add` and team leave cleanup are provided by the
+[General plugin](plugins/general/README.md).
 
 Verify with `go test -race ./...`, `go vet ./...`, and `make dist`.

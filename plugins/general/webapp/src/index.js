@@ -3,6 +3,7 @@ import {SelectChannel, SelectChannels, SelectTeams} from '../../../../webapp/src
 import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
 
 import {createInterfaceFixes} from './interface_fixes';
+import {registerTeamLeaveCleanup} from './team_leave_cleanup';
 
 const ReactionChannels = lazyComponent(
     () => import('./settings').then(({ReactionChannels: Component}) => ({default: Component})),
@@ -19,6 +20,7 @@ class Plugin {
         registry.registerAdminConsoleCustomSetting('OnboardingDefaultTeams', SelectTeams, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('ModeratorBot_Channels', SelectChannels, {showTitle: true});
         registry.registerAdminConsoleCustomSetting('ReactionChannels', ReactionChannels, {showTitle: true});
+        registerTeamLeaveCleanup(registry, store);
         this.removeInterfaceFixes = createInterfaceFixes(registry, store);
     }
 

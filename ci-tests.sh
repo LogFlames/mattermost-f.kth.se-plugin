@@ -41,7 +41,7 @@ plugins=(
   fohseriet
   google-groups
   keycloak
-  team-channels
+  default-channels
   admin-dashboard
 )
 
