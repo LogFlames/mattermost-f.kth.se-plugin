@@ -93,20 +93,15 @@ func (a *threadConfigTestAPI) GetEmojiByName(name string) (*model.Emoji, *model.
 }
 func (a *threadConfigTestAPI) LogError(string, ...any) {}
 
-func TestThreadFeatureConfigurationRequiresEmoji(t *testing.T) {
+func TestThreadFeatureConfigurationSetsUpBot(t *testing.T) {
 	api := &threadConfigTestAPI{
-		bots:     map[string]*model.Bot{},
-		enabled:  true,
-		emojiErr: model.NewAppError("GetEmojiByName", "missing", nil, "", http.StatusNotFound),
+		bots:    map[string]*model.Bot{},
+		enabled: true,
 	}
 	p := &Plugin{pluginBot: model.Bot{UserId: "bot"}, configuration: &configuration{}}
 	p.SetAPI(api)
-	if err := p.OnConfigurationChange(); err == nil || !strings.Contains(err.Error(), "create it in Mattermost") || p.getConfiguration().ThreadLockingEnabled {
-		t.Fatal("missing emoji did not prevent thread locking")
-	}
-	api.emojiErr = nil
-	if err := p.OnConfigurationChange(); err != nil || !p.getConfiguration().ThreadLockingEnabled || api.emoji != "thread-locked" {
-		t.Fatalf("existing emoji did not enable thread locking: %v", err)
+	if err := p.OnConfigurationChange(); err != nil || !p.getConfiguration().ThreadLockingEnabled {
+		t.Fatalf("could not enable thread locking: %v", err)
 	}
 	account := api.bots["f.kth.se-thread-locked-bot"]
 	image, err := os.ReadFile("../assets/thread-locked-thin-128x128.png")
@@ -358,6 +353,16 @@ func TestMentionLockRequiresEmojiBeforeChangingFullLock(t *testing.T) {
 	})
 	if !strings.Contains(response.Text, threadMentionLockedEmoji) || len(api.logs) == 0 || len(api.reactions) != 1 || api.reactions[0].EmojiName != threadLockedEmoji {
 		t.Fatalf("missing emoji did not preserve the full lock: response=%q reactions=%+v", response.Text, api.reactions)
+	}
+}
+
+func TestFullLockRequiresEmojiBeforeChangingMentionLock(t *testing.T) {
+	p, api := newThreadTest()
+	api.reactions = []*model.Reaction{{UserId: "thread-bot", PostId: rootID, EmojiName: threadMentionLockedEmoji}}
+	api.emojiErr = model.NewAppError("GetEmojiByName", "missing", nil, "", http.StatusNotFound)
+	changed, err := p.setThreadLocked(api.posts[rootID], true)
+	if err == nil || changed || api.adds != 0 || len(api.reactions) != 1 || api.reactions[0].EmojiName != threadMentionLockedEmoji {
+		t.Fatalf("missing emoji did not preserve the mention lock: changed=%t err=%v reactions=%+v", changed, err, api.reactions)
 	}
 }
 

@@ -1,4 +1,4 @@
-// Package emoji provides shared custom emoji checks for plugins.
+// Package emoji provides shared custom emoji operations for plugins.
 package emoji
 
 import (

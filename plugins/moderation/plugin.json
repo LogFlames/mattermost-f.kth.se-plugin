@@ -34,7 +34,7 @@
                 "key": "thread-locking",
                 "title": "Thread locking",
                 "settings": [
-                    {"key": "ThreadLockingEnabled", "display_name": "Enable thread locking", "type": "bool", "default": false, "help_text": "Reserve thread-locking reactions and enforce full or mention-permitting locks. Create the custom emoji thread-locked before enabling; create thread-locked-allow-at-channel before using the mention-permitting lock."}
+                    {"key": "ThreadLockingEnabled", "display_name": "Enable thread locking", "type": "bool", "default": false, "help_text": "Reserve thread-locking reactions and enforce full or mention-permitting locks. Moderation creates missing required custom emoji using its bot's permissions."}
                 ]
             },
             {

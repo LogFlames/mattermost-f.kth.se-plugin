@@ -166,6 +166,11 @@ func (p *Plugin) setThreadLockMode(root *model.Post, mode string, preserveFull b
 			}
 		}
 	}
+	if mode != "" {
+		if err := emoji.Require(p.API, mode); err != nil {
+			return false, err
+		}
+	}
 	changed := false
 	hasMode := false
 	for _, reaction := range reactions {

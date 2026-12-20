@@ -1,12 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/moderation/assets"
@@ -36,6 +36,7 @@ type Plugin struct {
 	unfollowLock            sync.RWMutex
 	unfollowBot             model.Bot
 	unfollowWorker          *worker.Group
+	emojiWorker             *worker.Group
 	reporter                reporting.Reporter
 }
 
@@ -67,10 +68,6 @@ func (p *Plugin) OnConfigurationChange() error {
 	}
 	var threadBot *model.Bot
 	if config.ThreadLockingEnabled && p.pluginBot.UserId != "" {
-		if err := p.ensureThreadEmoji(); err != nil {
-			p.reportError("Could not verify thread-locked emoji; check it exists in Mattermost", "error", err)
-			return err
-		}
 		if !p.getConfiguration().ThreadLockingEnabled || p.getThreadBotID() == "" {
 			var err error
 			threadBot, err = p.ensureThreadBot()
@@ -106,10 +103,6 @@ func (p *Plugin) OnActivate() error {
 	}
 	p.pluginBot = *account
 	if p.getConfiguration().ThreadLockingEnabled {
-		if err := p.ensureThreadEmoji(); err != nil {
-			p.reportError("Could not verify thread-locked emoji; check it exists in Mattermost", "error", err)
-			return err
-		}
 		threadBot, err := p.ensureThreadBot()
 		if err != nil {
 			p.reportError("Could not set up thread-locked bot", "error", err)
@@ -131,6 +124,7 @@ func (p *Plugin) OnActivate() error {
 	}); err != nil {
 		return fmt.Errorf("register thread command: %w", err)
 	}
+	p.emojiWorker = worker.Start(context.Background(), p.runThreadEmojiWorker)
 	if err := p.startUnfollowWorker(); err != nil {
 		p.reportError("Could not start automatic unfollow worker", "error", err)
 	} else if config := p.getConfiguration(); config.MentionLimits_OnOffBool && config.limits.anyAutoUnfollow() {
@@ -142,6 +136,9 @@ func (p *Plugin) OnActivate() error {
 }
 
 func (p *Plugin) OnDeactivate() error {
+	if p.emojiWorker != nil {
+		p.emojiWorker.Stop()
+	}
 	if p.unfollowWorker != nil {
 		p.unfollowWorker.Stop()
 	}
@@ -217,10 +214,6 @@ func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 
 func main() {
 	plugin.ClientMain(&Plugin{})
-}
-
-func (p *Plugin) ensureThreadEmoji() error {
-	return emoji.Require(p.API, threadLockedEmoji)
 }
 
 func (p *Plugin) ensureThreadBot() (*model.Bot, error) {

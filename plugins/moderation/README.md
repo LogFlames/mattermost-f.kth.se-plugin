@@ -27,14 +27,17 @@ username is reused without changing its ownership, display name or profile
 image; if it is absent, moderation creates it with the display name
 `Thread Locked`.
 
-Before enabling thread locking, upload the supplied
-[image](assets/thread-locked-thin-128x128.png) as a custom emoji named
-`thread-locked` in Mattermost. To use the mention-permitting lock, also upload
-it as `thread-locked-allow-at-channel`. An administrator or other user with
-permission to create custom emoji must perform this step. The plugin checks
-the first emoji when enabling thread locking and the second when using the
-mention-permitting command. It does not create emoji or require the bot to have
-emoji-creation permission.
+When thread locking is enabled, moderation creates any missing `thread-locked`
+and `thread-locked-allow-at-channel` custom emoji using the supplied
+[image](assets/thread-locked-thin-128x128.png). Existing emoji are left
+unchanged. Creation runs in the background and retries while the feature is
+enabled; locking is unavailable until the relevant emoji exists. The moderation
+bot must have permission to create custom emoji. The plugin connects to
+Mattermost's local HTTP listener when available; otherwise its SiteURL must use
+HTTPS (or HTTP on loopback). It uses a short-lived bot session and revokes it
+after creation. Failures are reported to the error channel and server log; an
+administrator can also create the emoji manually. Other plugins can provision
+their own custom emoji with `internal/emoji.Ensure`.
 
 Both reactions are reserved for the thread-locked bot. Mattermost only notifies
 plugins after a reaction is saved, so other reactions are removed afterward and
