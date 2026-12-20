@@ -93,6 +93,12 @@ func TestActivationWithExistingBots(t *testing.T) {
 			if api.bots["reactions"].OwnerId != tc.reactionOwner || api.bots["reactions"].DisplayName != "unchanged" {
 				t.Fatal("foreign reactions bot was modified")
 			}
+			if err == nil {
+				moderatorBot := api.bots["moderator-bot"]
+				if moderatorBot == nil || moderatorBot.Description != "Reminds users in configured channels to add descriptive titles to top-level messages." {
+					t.Fatalf("moderator bot was not created with its description: %+v", moderatorBot)
+				}
+			}
 			if api.bots["f.kth.se-thread-locked-bot"] != nil || api.profileID != "" {
 				t.Fatal("message utilities initialized moderation bots")
 			}

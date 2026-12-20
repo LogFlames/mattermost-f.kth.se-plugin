@@ -9,6 +9,7 @@ import (
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mistral"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/translator/assets"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -75,12 +76,17 @@ func (p *Plugin) OnConfigurationChange() error {
 func (p *Plugin) OnActivate() error {
 	account, err := bot.EnsureAllowExisting(p.API, model.Bot{
 		Username: "translator-bot", DisplayName: "Translator",
-		Description: "Translates Swedish Mattermost messages into English.",
+		Description: "Translates Mattermost messages into English",
 	})
 	if err != nil {
 		return err
 	}
 	p.translatorBot = *account
+	if account.OwnerId == p.API.GetPluginID() {
+		if appErr := p.API.SetProfileImage(account.UserId, assets.TranslatorBotProfilePicture); appErr != nil {
+			return fmt.Errorf("set translator bot profile image: %w", appErr)
+		}
+	}
 	return nil
 }
 

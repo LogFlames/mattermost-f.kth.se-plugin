@@ -99,8 +99,15 @@ func (p *Plugin) OnActivate() error {
 	}
 	p.pluginBot = *account
 	_, err = bot.EnsureAllowExisting(p.API, model.Bot{
+		Username: "moderator-bot", DisplayName: "Moderator",
+		Description: "Reminds users in configured channels to add descriptive titles to top-level messages.",
+	})
+	if err != nil {
+		return err
+	}
+	_, err = bot.EnsureAllowExisting(p.API, model.Bot{
 		Username: "reactions", DisplayName: "Tagga @reactions först i meddelandet.",
-		Description: "Tagga alla som har reagerat på första meddelandet.",
+		Description: "Tagga alla som har reagerat på första meddelandet",
 	})
 	if err != nil {
 		return err

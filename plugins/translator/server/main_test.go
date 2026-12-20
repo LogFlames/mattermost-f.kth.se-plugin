@@ -1,21 +1,26 @@
 package main
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/translator/assets"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 type translatorTestAPI struct {
 	plugin.API
-	user   *model.User
-	bot    *model.Bot
-	config configuration
-	posts  []*model.Post
+	user        *model.User
+	bot         *model.Bot
+	config      configuration
+	posts       []*model.Post
+	profileID   string
+	profileData []byte
+	profileErr  *model.AppError
 }
 
 type translatorReactionTestAPI struct {
@@ -82,6 +87,11 @@ func (a *translatorTestAPI) PatchBot(_ string, patch *model.BotPatch) (*model.Bo
 	a.bot.Description = *patch.Description
 	return a.bot, nil
 }
+func (a *translatorTestAPI) SetProfileImage(userID string, data []byte) *model.AppError {
+	a.profileID = userID
+	a.profileData = append([]byte(nil), data...)
+	return a.profileErr
+}
 func (a *translatorTestAPI) LoadPluginConfiguration(target any) error {
 	*target.(*configuration) = a.config
 	return nil
@@ -135,10 +145,25 @@ func TestTranslatorBotOwnership(t *testing.T) {
 			if !tc.wantErr && (p.translatorBot.UserId != "bot" || api.bot.DeleteAt != 0) {
 				t.Fatalf("bot not ready: %+v", api.bot)
 			}
+			if !tc.wantErr && tc.name != "foreign" && (api.profileID != "bot" || !bytes.Equal(api.profileData, assets.TranslatorBotProfilePicture)) {
+				t.Fatal("translator bot profile image was not set")
+			}
+			if tc.name == "foreign" && api.profileID != "" {
+				t.Fatal("foreign bot profile image was modified")
+			}
 			if tc.name == "foreign inactive" && api.bot.DeleteAt != 1 {
 				t.Fatal("foreign bot was reactivated")
 			}
 		})
+	}
+}
+
+func TestTranslatorBotProfileImageFailurePreventsActivation(t *testing.T) {
+	api := &translatorTestAPI{profileErr: model.NewAppError("SetProfileImage", "failed", nil, "", http.StatusInternalServerError)}
+	p := &Plugin{}
+	p.SetAPI(api)
+	if err := p.OnActivate(); err == nil || !strings.Contains(err.Error(), "set translator bot profile image") {
+		t.Fatalf("profile image failure was not reported: %v", err)
 	}
 }
 
