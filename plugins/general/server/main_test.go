@@ -12,14 +12,16 @@ import (
 
 type messageTestAPI struct {
 	plugin.API
-	reactionCalls int
-	reactionErr   *model.AppError
-	reactions     []*model.Reaction
-	userErr       *model.AppError
-	failedUserID  string
-	missingUser   bool
-	errors        []string
-	posts         []*model.Post
+	reactionCalls  int
+	reactionErr    *model.AppError
+	reactions      []*model.Reaction
+	userErr        *model.AppError
+	failedUserID   string
+	missingUser    bool
+	botUser        bool
+	ephemeralCalls int
+	errors         []string
+	posts          []*model.Post
 }
 
 type messageBotTestAPI struct {
@@ -123,7 +125,11 @@ func (a *messageTestAPI) GetUser(id string) (*model.User, *model.AppError) {
 	if a.missingUser {
 		return nil, nil
 	}
-	return &model.User{Username: "alice"}, nil
+	return &model.User{Username: "alice", IsBot: a.botUser}, nil
+}
+func (a *messageTestAPI) SendEphemeralPost(string, *model.Post) *model.Post {
+	a.ephemeralCalls++
+	return &model.Post{}
 }
 func (a *messageTestAPI) LogDebug(string, ...any) {}
 func (a *messageTestAPI) LogError(message string, fields ...any) {
@@ -132,6 +138,26 @@ func (a *messageTestAPI) LogError(message string, fields ...any) {
 func (a *messageTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
 	a.posts = append(a.posts, post)
 	return post, nil
+}
+
+func TestModeratorIgnoresBotMessages(t *testing.T) {
+	api := &messageTestAPI{botUser: true}
+	p := &Plugin{
+		configuration: &configuration{ModeratorBot_Channels: []string{"channel"}},
+		pluginBot:     model.Bot{UserId: "moderator-bot"},
+	}
+	p.SetAPI(api)
+
+	p.moderatePostedMessage(&model.Post{
+		Id:        "post",
+		UserId:    "another-bot",
+		ChannelId: "channel",
+		Message:   "A message without a title",
+	}, p.getConfiguration())
+
+	if api.ephemeralCalls != 0 {
+		t.Fatalf("moderator sent %d reminders to a bot", api.ephemeralCalls)
+	}
 }
 
 func TestReactionFailuresAreReported(t *testing.T) {

@@ -1,7 +1,9 @@
 package channelselector
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
+	"github.com/gorilla/websocket"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -145,21 +148,43 @@ func (p *Feature) listen(ctx context.Context) error {
 	if session.Token == "" {
 		return errors.New("notification bot session has no token")
 	}
-	ws, err := model.NewWebSocketClient(endpoint, session.Token)
+	conn, _, err := websocket.DefaultDialer.Dial(endpoint+"/api/v4/websocket", nil)
 	if err != nil {
 		return fmt.Errorf("connect notification bot WebSocket: %w", err)
 	}
-	ws.Listen()
+	defer conn.Close()
+	if err := conn.WriteJSON(&model.WebSocketRequest{
+		Seq: 1, Action: string(model.WebsocketAuthenticationChallenge),
+		Data: map[string]any{"token": session.Token},
+	}); err != nil {
+		return fmt.Errorf("authenticate notification bot WebSocket: %w", err)
+	}
 	readerErrors := make(chan error, 1)
 	authenticated := make(chan struct{}, 1)
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
 		for {
-			select {
-			case response, ok := <-ws.ResponseChannel:
-				if !ok {
-					readerErrors <- errors.New("channel selector WebSocket closed")
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				if ctx.Err() == nil {
+					readerErrors <- fmt.Errorf("channel selector WebSocket closed: %w", err)
+				}
+				return
+			}
+			event, jsonErr := model.WebSocketEventFromJSON(bytes.NewReader(raw))
+			if jsonErr == nil && event.IsValid() {
+				if event.EventType() == model.WebsocketEventChannelMemberUpdated && p.getConfiguration().Enabled {
+					if err := p.recordEvent(event); err != nil {
+						readerErrors <- err
+						return
+					}
+					p.signal()
+				}
+			} else {
+				var response model.WebSocketResponse
+				if err := json.Unmarshal(raw, &response); err != nil {
+					readerErrors <- fmt.Errorf("decode channel selector WebSocket response: %w", err)
 					return
 				}
 				if response.Status != model.StatusOk {
@@ -170,23 +195,11 @@ func (p *Feature) listen(ctx context.Context) error {
 				case authenticated <- struct{}{}:
 				default:
 				}
-			case event, ok := <-ws.EventChannel:
-				if !ok {
-					readerErrors <- errors.New("channel selector WebSocket closed")
-					return
-				}
-				if event.EventType() == model.WebsocketEventChannelMemberUpdated && p.getConfiguration().Enabled {
-					if err := p.recordEvent(event); err != nil {
-						readerErrors <- err
-						return
-					}
-					p.signal()
-				}
 			}
 		}
 	}()
 	defer func() {
-		ws.Close()
+		conn.Close()
 		<-readerDone
 	}()
 	renew := time.NewTimer(9 * time.Minute)

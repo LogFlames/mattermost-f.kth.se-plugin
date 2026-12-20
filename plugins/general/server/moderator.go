@@ -20,6 +20,19 @@ func (p *Plugin) moderatePostedMessage(post *model.Post, configuration *configur
 		return
 	}
 
+	user, err := p.API.GetUser(post.UserId)
+	if err != nil {
+		p.reportError("Could not resolve message author for moderator", "post_id", post.Id, "user_id", post.UserId, "error", err)
+		return
+	}
+	if user == nil {
+		p.reportError("Could not resolve message author for moderator", "post_id", post.Id, "user_id", post.UserId, "error", "user lookup returned no user")
+		return
+	}
+	if user.IsBot {
+		return
+	}
+
 	if post.RootId != "" {
 		return
 	}
