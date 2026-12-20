@@ -1067,7 +1067,11 @@ func TestDigestIsGeneratedBeforeButPublishedAtScheduledTime(t *testing.T) {
 	}
 	p.config.DailyTime = "17:23"
 	p.config.WeeklySV, p.config.WeeklyEN = "", ""
-	publication := time.Date(2026, time.December, 14, 17, 23, 0, 0, location)
+	now := time.Now().In(location)
+	publication := time.Date(now.Year(), now.Month(), now.Day(), 17, 23, 0, 0, location)
+	if !now.Before(publication) {
+		publication = publication.AddDate(0, 0, 1)
+	}
 	generation := publication.Add(-5 * time.Minute)
 	previousSlot, err := latestDigestSlot("daily", p.config.DailyTime, "", "", generation, location)
 	if err != nil {
