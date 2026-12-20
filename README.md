@@ -53,6 +53,18 @@ Use the Node.js version in `.nvmrc` and the Go version specified in `go.mod`.
 The script temporarily raises the server's maximum upload size and restores it
 afterward.
 
+For a Mattermost server running locally in Docker, copy
+`set_secret.local.sh.example` to `set_secret.local.sh` and set `MM_LOCAL_PORT`
+to the published Mattermost port plus local admin credentials. Run
+`./deploy.sh --local <name>` for one plugin or `./deploy.sh --local all` for all
+plugins. Local deployment uses `http://localhost:<port>` by default. For local
+HTTPS with a private CA, set `MM_LOCAL_SCHEME=https` and `MM_LOCAL_CA_CERT` to
+the CA certificate path in `set_secret.local.sh`. Local deployment does not use
+SSH or change the server's maximum upload size. The ordinary deploy command
+still targets the configured server. Keep local settings and credentials in
+`set_secret.local.sh`; it is gitignored and explicitly allowed for agents to
+use for local deployment only. Do not put production credentials in it.
+
 Each plugin's frontend lives in `plugins/<name>/webapp/src`. The root `webapp/`
 workspace provides a single dependency lockfile, build and test tooling, and
 shared admin controls and factories; each frontend plugin builds its own

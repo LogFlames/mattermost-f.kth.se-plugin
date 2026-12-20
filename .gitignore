@@ -1,6 +1,7 @@
 bin/
 dist/
 set_secret.sh
+set_secret.local.sh
 .keycloak-admin-token
 
 # Local configuration and private keys

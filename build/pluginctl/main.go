@@ -3,11 +3,16 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -92,6 +97,9 @@ func getClient(ctx context.Context) (*model.Client4, error) {
 	}
 
 	client = model.NewAPIv4Client(siteURL)
+	if err := configureLocalCA(client, siteURL, os.Getenv("MM_LOCAL_CA_CERT")); err != nil {
+		return nil, err
+	}
 
 	if adminToken != "" {
 		log.Printf("Authenticating using token against %s.", siteURL)
@@ -100,7 +108,6 @@ func getClient(ctx context.Context) (*model.Client4, error) {
 	}
 
 	if adminUsername != "" && adminPassword != "" {
-		client := model.NewAPIv4Client(siteURL)
 		log.Printf("Authenticating as %s against %s.", adminUsername, siteURL)
 		_, _, err := client.Login(ctx, adminUsername, adminPassword)
 		if err != nil {
@@ -111,6 +118,57 @@ func getClient(ctx context.Context) (*model.Client4, error) {
 	}
 
 	return nil, errors.New("one of MM_ADMIN_TOKEN or MM_ADMIN_USERNAME/MM_ADMIN_PASSWORD must be defined")
+}
+
+func configureLocalCA(client *model.Client4, siteURL, caCertPath string) error {
+	if caCertPath == "" {
+		return nil
+	}
+
+	parsedURL, err := url.Parse(siteURL)
+	if err != nil {
+		return fmt.Errorf("invalid Mattermost URL: %w", err)
+	}
+	hostname := parsedURL.Hostname()
+	ip := net.ParseIP(hostname)
+	if parsedURL.Scheme != "https" || (!strings.EqualFold(hostname, "localhost") && (ip == nil || !ip.IsLoopback())) {
+		return errors.New("MM_LOCAL_CA_CERT is only supported for HTTPS localhost deployments")
+	}
+
+	caCert, err := os.ReadFile(caCertPath)
+	if err != nil {
+		return fmt.Errorf("failed to read MM_LOCAL_CA_CERT: %w", err)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return fmt.Errorf("failed to load system certificate pool: %w", err)
+	}
+	if roots == nil {
+		roots = x509.NewCertPool()
+	}
+	if !roots.AppendCertsFromPEM(caCert) {
+		return errors.New("MM_LOCAL_CA_CERT contains no valid PEM certificates")
+	}
+
+	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return errors.New("default HTTP transport is not configurable")
+	}
+	transport := defaultTransport.Clone()
+	tlsConfig := transport.TLSClientConfig
+	if tlsConfig == nil {
+		tlsConfig = &tls.Config{}
+	} else {
+		tlsConfig = tlsConfig.Clone()
+	}
+	tlsConfig.RootCAs = roots
+	transport.TLSClientConfig = tlsConfig
+
+	if client.HTTPClient == nil {
+		return errors.New("Mattermost API client has no HTTP client")
+	}
+	client.HTTPClient.Transport = transport
+	return nil
 }
 
 func getUnixClient(socketPath string) (*model.Client4, bool) {
