@@ -35,11 +35,13 @@ func (c *configuration) Clone() *configuration {
 type Plugin struct {
 	plugin.MattermostPlugin
 	configurationLock sync.RWMutex
+	categoryDirtyLock sync.Mutex
 	configuration     *configuration
 	settingsBaseline  *configuration
 	pluginBot         model.Bot
 	workers           *worker.Group
 	reporter          reporting.Reporter
+	categoryDirty     map[string]*categoryDirtyWork
 }
 
 func (p *Plugin) getConfiguration() *configuration {

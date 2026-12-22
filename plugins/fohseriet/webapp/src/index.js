@@ -1,16 +1,18 @@
 import manifest from '../../plugin.json';
-import {SelectChannel, SelectTeams, SelectUsers} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import {SelectTeams, SelectUsers} from '../../../../webapp/src/shared/components/admin_settings/selectors';
 import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
+import {registerReportingSettings, registerSettings} from '../../../../webapp/src/shared/register_settings';
 
 const EmojiRules = lazyComponent(() => import('./components/emoji_rules'));
 
 class Plugin {
     initialize(registry) {
-        registry.registerAdminConsoleCustomSetting('ErrorChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('Fohsare', SelectUsers, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('Teams', SelectTeams, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('EmojiRules', EmojiRules, {showTitle: true});
+        registerReportingSettings(registry);
+        registerSettings(registry, {
+            Fohsare: SelectUsers,
+            Teams: SelectTeams,
+            EmojiRules,
+        });
     }
 }
 

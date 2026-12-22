@@ -31,7 +31,7 @@ func (a *categoryTestAPI) CreateBot(bot *model.Bot) (*model.Bot, *model.AppError
 }
 
 func (a *categoryTestAPI) PatchBot(id string, patch *model.BotPatch) (*model.Bot, *model.AppError) {
-	a.bot.Username, a.bot.DisplayName, a.bot.Description = *patch.Username, *patch.DisplayName, *patch.Description
+	a.bot.DisplayName, a.bot.Description = *patch.DisplayName, *patch.Description
 	return a.GetBot(id, true)
 }
 
@@ -46,18 +46,12 @@ func (a *categoryTestAPI) UpdateUserRoles(_ string, roles string) (*model.User, 
 }
 
 func TestEnsureAdministrativeBot(t *testing.T) {
-	for _, state := range []string{"new", "saved-id", "missing-id", "stale-id", "inactive"} {
+	for _, state := range []string{"new", "existing", "inactive"} {
 		t.Run(state, func(t *testing.T) {
 			p, api := newCategoryTestPlugin(t)
 			api.user.Roles = "system_user custom_role"
 			if state != "new" {
 				api.bot = &model.Bot{UserId: "bot", Username: api.user.Username, OwnerId: "plugin-id"}
-			}
-			if state == "saved-id" {
-				api.kv["pluginBotId"] = []byte("bot")
-			}
-			if state == "stale-id" {
-				api.kv["pluginBotId"] = []byte("removed-bot")
 			}
 			if state == "inactive" {
 				api.bot.DeleteAt = 123
@@ -65,7 +59,7 @@ func TestEnsureAdministrativeBot(t *testing.T) {
 			if err := p.EnsureBot(); err != nil {
 				t.Fatal(err)
 			}
-			if p.pluginBot.UserId != "bot" || string(api.kv["pluginBotId"]) != "bot" || api.bot.DeleteAt != 0 || api.user.Roles != "system_user custom_role system_admin" {
+			if p.pluginBot.UserId != "bot" || api.bot.DeleteAt != 0 || api.user.Roles != "system_user custom_role system_admin" {
 				t.Fatalf("bot was not ensured/elevated correctly: bot=%+v roles=%s", p.pluginBot, api.user.Roles)
 			}
 			if err := p.EnsureBot(); err != nil || strings.Count(api.user.Roles, "system_admin") != 1 {

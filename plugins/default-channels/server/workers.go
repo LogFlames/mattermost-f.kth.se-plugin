@@ -9,9 +9,6 @@ import (
 )
 
 func (p *Plugin) startWorkers() error {
-	if _, err := p.categorySiteURL(); err != nil {
-		return err
-	}
 	lock, err := cluster.NewMutex(p.API, "category_worker")
 	if err != nil {
 		return err

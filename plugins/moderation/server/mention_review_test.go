@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -244,6 +245,7 @@ func TestMentionReviewReportsFailedLockConfirmation(t *testing.T) {
 	if err := p.sendMentionReview(post, p.evaluateThresholdMentions(post, p.getConfiguration())); err != nil {
 		t.Fatal(err)
 	}
+
 	var id string
 	for key := range api.values {
 		id = strings.TrimPrefix(key, mentionReviewPrefix)
@@ -261,6 +263,35 @@ func TestMentionReviewReportsFailedLockConfirmation(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "check the thread") ||
 		len(api.reactions) != 1 || api.logged == 0 {
 		t.Fatalf("failed confirmation must report the locked thread's partial outcome: %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestMentionReviewRemainsAvailableWhenLockFails(t *testing.T) {
+	api := &reviewTestAPI{mentionTestAPI: newMentionAPI(model.ChannelTypePrivate, 31), values: map[string][]byte{}}
+	api.failReaction = true
+	p := newMentionPlugin(api.mentionTestAPI, &configuration{MentionLimits_OnOffBool: true, ThreadLockingEnabled: true})
+	p.SetAPI(api)
+	p.threadBot = model.Bot{UserId: model.NewId()}
+	post := mentionPost(model.NewId(), "@channel")
+	post.RootId = mentionRootID
+	if err := p.sendMentionReview(post, p.evaluateThresholdMentions(post, p.getConfiguration())); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for key := range api.values {
+		id = strings.TrimPrefix(key, mentionReviewPrefix)
+	}
+	action := model.PostActionIntegrationRequest{
+		UserId: post.UserId, ChannelId: post.ChannelId, TeamId: mentionTeamID,
+		Context: map[string]any{"review_id": id, "action": "lock"},
+	}
+	data, _ := json.Marshal(action)
+	r := httptest.NewRequest(http.MethodPost, mentionReviewPath, bytes.NewReader(data))
+	r.Header.Set("Mattermost-User-Id", post.UserId)
+	w := httptest.NewRecorder()
+	p.ServeHTTP(nil, w, r)
+	if w.Code != http.StatusConflict || len(api.values[mentionReviewPrefix+id]) == 0 {
+		t.Fatalf("failed lock consumed review: status=%d body=%q", w.Code, w.Body.String())
 	}
 }
 
@@ -446,5 +477,77 @@ func TestMentionReviewCannotWeakenFullLock(t *testing.T) {
 	p.ServeHTTP(nil, w, r)
 	if w.Code == http.StatusOK || len(api.reactions) != 1 || api.reactions[0].EmojiName != threadLockedEmoji {
 		t.Fatalf("full lock was weakened: status=%d reactions=%v", w.Code, api.reactions)
+	}
+}
+
+func TestMentionReviewConcurrentCancelAndLockHaveOneWinner(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		api := &reviewTestAPI{mentionTestAPI: newMentionAPI(model.ChannelTypePrivate, 31), values: map[string][]byte{}}
+		auditChannelID := model.NewId()
+		p := newMentionPlugin(api.mentionTestAPI, &configuration{
+			MentionLimits_OnOffBool: true, ThreadLockingEnabled: true, AuditLevel: "all", AuditChannelID: auditChannelID,
+		})
+		p.SetAPI(api)
+		p.threadBot = model.Bot{UserId: model.NewId()}
+		post := mentionPost(model.NewId(), "@channel")
+		post.RootId = mentionRootID
+		if err := p.sendMentionReview(post, p.evaluateThresholdMentions(post, p.getConfiguration())); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		for key := range api.values {
+			id = strings.TrimPrefix(key, mentionReviewPrefix)
+		}
+		results := map[string]*httptest.ResponseRecorder{}
+		var mu sync.Mutex
+		var start, done sync.WaitGroup
+		start.Add(1)
+		for _, action := range []string{"cancel", "lock"} {
+			done.Add(1)
+			go func() {
+				defer done.Done()
+				data, _ := json.Marshal(model.PostActionIntegrationRequest{
+					UserId: post.UserId, ChannelId: post.ChannelId, TeamId: mentionTeamID,
+					Context: map[string]any{"review_id": id, "action": action},
+				})
+				r := httptest.NewRequest(http.MethodPost, mentionReviewPath, bytes.NewReader(data))
+				r.Header.Set("Mattermost-User-Id", post.UserId)
+				w := httptest.NewRecorder()
+				start.Wait()
+				p.ServeHTTP(nil, w, r)
+				mu.Lock()
+				results[action] = w
+				mu.Unlock()
+			}()
+		}
+		start.Done()
+		done.Wait()
+
+		cancel, lock := results["cancel"], results["lock"]
+		audits := 0
+		for _, created := range api.created {
+			if created.ChannelId == auditChannelID {
+				audits++
+			}
+		}
+		if len(api.values) != 0 {
+			t.Fatalf("review was not consumed by the winner: %v", api.values)
+		}
+		switch {
+		case lock.Code == http.StatusOK:
+			if cancel.Code != http.StatusConflict || len(api.reactions) != 1 || audits != 1 {
+				t.Fatalf("lock won but cancel=%d reactions=%d audits=%d", cancel.Code, len(api.reactions), audits)
+			}
+		case cancel.Code == http.StatusOK:
+			var response model.PostActionIntegrationResponse
+			if err := json.Unmarshal(cancel.Body.Bytes(), &response); err != nil || response.EphemeralText == "" {
+				t.Fatalf("cancel won without a confirmation: %q", cancel.Body.String())
+			}
+			if lock.Code != http.StatusConflict || len(api.reactions) != 0 || audits != 0 {
+				t.Fatalf("cancel won but lock=%d reactions=%d audits=%d", lock.Code, len(api.reactions), audits)
+			}
+		default:
+			t.Fatalf("no winner: cancel=%d lock=%d", cancel.Code, lock.Code)
+		}
 	}
 }

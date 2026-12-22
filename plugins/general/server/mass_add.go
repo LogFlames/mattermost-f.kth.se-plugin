@@ -47,32 +47,44 @@ func (p *Plugin) executeMassAddCommand(args *model.CommandArgs) (*model.CommandR
 		return &model.CommandResponse{}, nil
 	}
 
-	users, err := p.API.GetUsersInTeam(args.TeamId, 0, 10000)
-	if err != nil {
-		return nil, err
-	}
-
-	reporting.Debug(p.API, "Starting mass add", "user_id", args.UserId, "channel_id", args.ChannelId, "user_count", len(users))
+	reporting.Debug(p.API, "Starting mass add", "user_id", args.UserId, "channel_id", args.ChannelId)
 	added, failed, skipped := 0, 0, 0
 	stopped := false
-	for _, user := range users {
-		if config := p.getConfiguration(); !config.MassAddEnabled {
+	for page := 0; ; page++ {
+		if !p.getConfiguration().MassAddEnabled {
 			stopped = true
 			break
 		}
-		if user.Id == args.UserId {
-			skipped++
-			continue // skip the command issuer
+		users, appErr := p.API.GetUsersInTeam(args.TeamId, page, 100)
+		if appErr != nil {
+			return nil, appErr
 		}
-		member, addErr := p.API.AddUserToChannel(args.ChannelId, user.Id, args.UserId)
-		if addErr != nil {
-			failed++
-			p.reportError("Mass add could not add a user", "user_id", user.Id, "channel_id", args.ChannelId, "error", addErr)
-		} else if member == nil {
-			failed++
-			p.reportError("Mass add returned no membership", "user_id", user.Id, "channel_id", args.ChannelId)
-		} else {
-			added++
+		for _, user := range users {
+			if !p.getConfiguration().MassAddEnabled {
+				stopped = true
+				break
+			}
+			if user == nil || user.DeleteAt != 0 {
+				skipped++
+				continue
+			}
+			if user.Id == args.UserId {
+				skipped++
+				continue
+			}
+			member, addErr := p.API.AddUserToChannel(args.ChannelId, user.Id, args.UserId)
+			if addErr != nil {
+				failed++
+				p.reportError("Mass add could not add a user", "user_id", user.Id, "channel_id", args.ChannelId, "error", addErr)
+			} else if member == nil {
+				failed++
+				p.reportError("Mass add returned no membership", "user_id", user.Id, "channel_id", args.ChannelId)
+			} else {
+				added++
+			}
+		}
+		if stopped || len(users) < 100 {
+			break
 		}
 	}
 

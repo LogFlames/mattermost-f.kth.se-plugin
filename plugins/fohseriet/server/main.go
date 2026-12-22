@@ -168,9 +168,9 @@ func (p *Plugin) refreshStatuses(ctx context.Context) {
 			p.mu.RUnlock()
 			continue
 		}
-		status, appErr := p.API.UpdateUserStatus(userID, model.StatusOnline)
 		errorChannel, botID := p.config.ErrorChannelID, p.botID
 		p.mu.RUnlock()
+		status, appErr := p.API.UpdateUserStatus(userID, model.StatusOnline)
 		if appErr != nil {
 			p.reporter.Error(p.API, botID, errorChannel, "Could not refresh Föhseriet user status", "user_id", userID, "error", appErr)
 		} else if status == nil || status.Status != model.StatusOnline {
@@ -197,11 +197,8 @@ func (p *Plugin) channelInScope(channelID string, config configuration, botID st
 }
 
 func (p *Plugin) audit(config configuration, botID, message, userID, channelID, postID string) {
-	if !reporting.AuditLevelEnabled(config.AuditLevel) || config.AuditChannelID == "" {
-		return
-	}
 	text := fmt.Sprintf("%s User: `%s`; channel: `%s`; post: `%s`.", message, userID, channelID, postID)
-	if err := reporting.Audit(p.API, botID, config.AuditChannelID, text); err != nil {
+	if err := reporting.AuditAll(p.API, botID, config.AuditLevel, config.AuditChannelID, text); err != nil {
 		p.reporter.Error(p.API, botID, config.ErrorChannelID, "Could not report Föhseriet emoji enforcement", "user_id", userID, "channel_id", channelID, "post_id", postID, "error", err)
 	}
 }
@@ -241,7 +238,13 @@ func (p *Plugin) MessageWillBePosted(_ *plugin.Context, post *model.Post) (*mode
 	return p.filterPost(post)
 }
 
-func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, _ *model.Post) (*model.Post, string) {
+func (p *Plugin) MessageWillBeUpdated(_ *plugin.Context, post, oldPost *model.Post) (*model.Post, string) {
+	if post == nil {
+		return nil, ""
+	}
+	if oldPost != nil && post.Message == oldPost.Message {
+		return post, ""
+	}
 	return p.filterPost(post)
 }
 

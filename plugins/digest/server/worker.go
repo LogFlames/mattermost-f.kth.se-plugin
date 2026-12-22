@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mistral"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/digest/server/digestformat"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -31,9 +33,6 @@ type digestPart struct {
 	UserID    string `json:"user_id"`
 	ChannelID string `json:"channel_id"`
 	Message   string `json:"message"`
-	Attempted bool   `json:"attempted,omitempty"`
-	Posted    bool   `json:"posted"`
-	Skipped   bool   `json:"skipped,omitempty"`
 }
 
 type digestRun struct {
@@ -107,6 +106,9 @@ func (p *Plugin) readState(cadence string) (digestState, error) {
 		return state, fmt.Errorf("read %s digest state: %w", cadence, appErr)
 	}
 	if len(data) != 0 {
+		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return state, fmt.Errorf("%s digest state is JSON null", cadence)
+		}
 		if err := json.Unmarshal(data, &state); err != nil {
 			return state, fmt.Errorf("decode %s digest state: %w", cadence, err)
 		}
@@ -166,17 +168,13 @@ func (p *Plugin) runDue(ctx context.Context) {
 		if !latestConfig.Enabled {
 			return
 		}
-		if err := p.processCadence(latestConfig, botID, siteURL, cadence, now); err != nil {
+		if err := p.processCadence(ctx, latestConfig, botID, siteURL, cadence, now); err != nil {
 			p.report("Could not publish "+cadence+" digest", err)
 		}
 	}
 }
 
-func digestRunStarted(run *digestRun) bool {
-	return slices.ContainsFunc(run.Parts, func(part digestPart) bool { return part.Attempted || part.Posted || part.Skipped })
-}
-
-func (p *Plugin) processCadence(config configuration, botID, siteURL, cadence string, now time.Time) error {
+func (p *Plugin) processCadence(ctx context.Context, config configuration, botID, siteURL, cadence string, now time.Time) error {
 	destinations, err := digestDestinations(config, cadence)
 	if err != nil {
 		return err
@@ -229,14 +227,42 @@ func (p *Plugin) processCadence(config configuration, botID, siteURL, cadence st
 		p.report("Skipped a missed "+cadence+" digest slot", fmt.Errorf("slot %s is older than the permitted delay", generationSlot.Format(time.RFC3339)))
 		return nil
 	}
-	if state.Pending != nil && now.Sub(time.UnixMilli(state.Pending.Slot)) > grace && !digestRunStarted(state.Pending) {
-		slotAt := time.UnixMilli(state.Pending.Slot)
-		state.Slot, state.Pending = state.Pending.Slot, nil
-		if err := p.writeState(cadence, state); err != nil {
-			return err
+	if state.Pending != nil && now.Sub(time.UnixMilli(state.Pending.Slot)) > grace {
+		found, missing := 0, 0
+		for i := range state.Pending.Parts {
+			part := &state.Pending.Parts[i]
+			if part.PostID != "" {
+				found++
+				continue
+			}
+			post, err := p.findDigestPart(part, state.Pending.Through-int64(time.Hour/time.Millisecond))
+			if err != nil {
+				return fmt.Errorf("check stale digest part %s: %w", part.ID, err)
+			}
+			if post == nil {
+				missing++
+				continue
+			}
+			part.PostID = post.Id
+			found++
 		}
-		p.report("Discarded a stale pending "+cadence+" digest", fmt.Errorf("slot %s is older than the permitted delay", slotAt.Format(time.RFC3339)))
-		return nil
+		if found == 0 {
+			slotAt := time.UnixMilli(state.Pending.Slot)
+			state.Slot, state.Pending = state.Pending.Slot, nil
+			if err := p.writeState(cadence, state); err != nil {
+				return err
+			}
+			p.report("Discarded a stale pending "+cadence+" digest", fmt.Errorf("slot %s is older than the permitted delay", slotAt.Format(time.RFC3339)))
+			return nil
+		}
+		if missing > 0 {
+			if err := p.writeState(cadence, state); err != nil {
+				return err
+			}
+			return fmt.Errorf("stale digest was partially published and needs administrator review")
+		}
+		state.Slot, state.Through, state.Pending = state.Pending.Slot, state.Pending.Through, nil
+		return p.writeState(cadence, state)
 	}
 	if state.Pending == nil {
 		last := time.Time{}
@@ -247,6 +273,7 @@ func (p *Plugin) processCadence(config configuration, botID, siteURL, cadence st
 		if missed {
 			p.report("Digest catch-up exceeded the permitted age", fmt.Errorf("%s digest has older uncovered posts", cadence))
 		}
+		previousGeneration := state.GenerationSlot
 		reserveGeneration := func() error {
 			if state.GenerationSlot == generationSlot.UnixMilli() {
 				return nil
@@ -254,9 +281,19 @@ func (p *Plugin) processCadence(config configuration, botID, siteURL, cadence st
 			state.GenerationSlot = generationSlot.UnixMilli()
 			return p.writeState(cadence, state)
 		}
-		run, _, err := p.prepareDigest(config, botID, siteURL, cadence, since, now, generationSlot, destinations, destinations, "", reserveGeneration)
+		run, _, err := p.prepareDigest(ctx, config, botID, siteURL, cadence, since, now, generationSlot, destinations, destinations, "", reserveGeneration)
 		if err != nil {
 			if errors.Is(err, errDigestSourceDeleted) {
+				return nil
+			}
+			if ctx.Err() != nil {
+				// Deactivation cancelled generation; release this run's reservation so the slot is retried.
+				if state.GenerationSlot != previousGeneration {
+					state.GenerationSlot = previousGeneration
+					if writeErr := p.writeState(cadence, state); writeErr != nil {
+						return writeErr
+					}
+				}
 				return nil
 			}
 			return err
@@ -282,15 +319,13 @@ func (p *Plugin) processCadence(config configuration, botID, siteURL, cadence st
 	if err := p.writeState(cadence, state); err != nil {
 		return err
 	}
-	if reporting.AuditLevelEnabled(config.AuditLevel) {
-		if err := reporting.Audit(p.API, botID, config.AuditChannelID, fmt.Sprintf("Published %s digest for slot `%s`.", cadence, publishedSlot.Format(time.RFC3339))); err != nil {
-			p.report("Could not record digest audit", err)
-		}
+	if err := reporting.AuditAll(p.API, botID, config.AuditLevel, config.AuditChannelID, fmt.Sprintf("Published %s digest for slot `%s`.", cadence, publishedSlot.Format(time.RFC3339))); err != nil {
+		p.report("Could not record digest audit", err)
 	}
 	return nil
 }
 
-func (p *Plugin) prepareDigest(config configuration, botID, siteURL, cadence string, since, now, slot time.Time, destinations, expected []digestDestination, prefix string, beforeRequest func() error) (*digestRun, []digestExcludedCandidate, error) {
+func (p *Plugin) prepareDigest(ctx context.Context, config configuration, botID, siteURL, cadence string, since, now, slot time.Time, destinations, expected []digestDestination, prefix string, beforeRequest func() error) (*digestRun, []digestExcludedCandidate, error) {
 	current, err := p.collectCurrent(config, botID, siteURL, cadence, now)
 	if err != nil {
 		return nil, nil, err
@@ -331,11 +366,8 @@ func (p *Plugin) prepareDigest(config configuration, botID, siteURL, cadence str
 	if err != nil {
 		return nil, nil, err
 	}
-	client := mistral.NewClient(config.APIKey, config.Model.ID)
+	client := mistral.NewClient(config.APIKey, config.Model)
 	client.MaxRetries = 0
-	if config.Model.ReasoningEffort != "" {
-		client.ReasoningEffort = config.Model.ReasoningEffort
-	}
 	resultsByLanguage := make(map[string][]digestResult, len(candidatesByLanguage))
 	for _, language := range languages {
 		candidates := candidatesByLanguage[language]
@@ -348,7 +380,7 @@ func (p *Plugin) prepareDigest(config configuration, botID, siteURL, cadence str
 			" Output language: %s (%s). Write titles and text in it. Summarize source content already in this language without translating it; translate only details needed from other-language messages.",
 			languageName, language,
 		)
-		results, generateErr := generateDigest(enabledDigestClient{plugin: p, client: client, cadence: cadence, destinations: expected, beforeRequest: beforeRequest}, systemPrompt, userPrompt, candidates, cadence, []string{language}, now, maxPromptBytes)
+		results, generateErr := generateDigest(ctx, enabledDigestClient{plugin: p, client: client, cadence: cadence, destinations: expected, beforeRequest: beforeRequest}, systemPrompt, userPrompt, candidates, cadence, []string{language}, now, maxPromptBytes)
 		if generateErr != nil {
 			return nil, nil, generateErr
 		}
@@ -392,7 +424,7 @@ func (p *Plugin) prepareDigest(config configuration, botID, siteURL, cadence str
 			parts = []string{renderEmptyDigest(cadence, language, slot)}
 		} else {
 			var splitErr error
-			parts, splitErr = splitDigest(text, model.PostMessageMaxRunesV1-utf8.RuneCountInString(prefix))
+			parts, splitErr = digestformat.Split(text, model.PostMessageMaxRunesV1-utf8.RuneCountInString(prefix))
 			if splitErr != nil {
 				return nil, nil, splitErr
 			}
@@ -447,19 +479,9 @@ func (p *Plugin) captureReferences(candidates []digestCandidate, siteURL string,
 const digestPartProperty = "fysik_digest_part"
 
 func (p *Plugin) findDigestPart(part *digestPart, since int64) (*model.Post, error) {
-	var posts []*model.Post
-	if part.PostID != "" {
-		post, appErr := p.API.GetPost(part.PostID)
-		if appErr != nil || post == nil {
-			return nil, fmt.Errorf("load published digest post %s: %v", part.PostID, appErr)
-		}
-		posts = []*model.Post{post}
-	} else {
-		var err error
-		posts, err = p.channelPosts(part.ChannelID, since)
-		if err != nil {
-			return nil, err
-		}
+	posts, err := p.channelPosts(part.ChannelID, since)
+	if err != nil {
+		return nil, err
 	}
 	var found *model.Post
 	for _, post := range posts {
@@ -471,9 +493,6 @@ func (p *Plugin) findDigestPart(part *digestPart, since int64) (*model.Post, err
 			return nil, fmt.Errorf("digest part %s has conflicting publication records", part.ID)
 		}
 		found = post
-	}
-	if part.PostID != "" && found == nil {
-		return nil, fmt.Errorf("digest post %s no longer matches its publication record", part.PostID)
 	}
 	return found, nil
 }
@@ -534,93 +553,76 @@ func (p *Plugin) publishRun(cadence string, state *digestState) error {
 		}
 		return nil
 	}
-	if err := verify(); err != nil {
-		return p.invalidateUnpublishedRun(cadence, state, err)
+	if len(run.Parts) == 0 {
+		return verify()
 	}
-	for i := range run.Parts {
+	for i := 0; i < len(run.Parts); {
 		part := &run.Parts[i]
-		if part.Posted || part.Skipped {
+		if part.PostID != "" {
+			i++
+			continue
+		}
+		// Check the publication marker before any pruning: an earlier CreatePost may have committed without its PostID being saved.
+		existing, err := p.findDigestPart(part, run.Through-int64(time.Hour/time.Millisecond))
+		if err != nil {
+			return fmt.Errorf("check for existing digest part %s: %w", part.ID, err)
+		}
+		if existing != nil {
+			part.PostID = existing.Id
+			if err := p.writeState(cadence, *state); err != nil {
+				return err
+			}
+			i++
+			continue
+		}
+		config, _ := p.snapshot()
+		destinations, err := digestDestinations(config, cadence)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(destinations, func(destination digestDestination) bool {
+			return destination.ChannelID == part.ChannelID
+		}) {
+			run.Parts = append(run.Parts[:i], run.Parts[i+1:]...)
+			if err := p.writeState(cadence, *state); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := verify(); err != nil {
 			return p.invalidateUnpublishedRun(cadence, state, err)
 		}
-		if part.Attempted {
-			existing, err := p.findDigestPart(part, run.Through-int64(time.Hour/time.Millisecond))
-			if err != nil {
-				return fmt.Errorf("reconcile digest part %s: %w", part.ID, err)
-			}
-			if existing == nil {
-				return fmt.Errorf("publication outcome for digest part %s is unknown; administrator review is required", part.ID)
-			}
-			part.PostID, part.Posted = existing.Id, true
-		} else {
-			if err := verify(); err != nil {
-				return p.invalidateUnpublishedRun(cadence, state, err)
-			}
-			config, _ := p.snapshot()
-			if !config.Enabled {
-				return fmt.Errorf("digest disabled before publication")
-			}
-			destinations, err := digestDestinations(config, cadence)
-			if err != nil {
+		config, _ = p.snapshot()
+		if !config.Enabled {
+			return fmt.Errorf("digest disabled before publication")
+		}
+		destinations, err = digestDestinations(config, cadence)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(destinations, func(destination digestDestination) bool {
+			return destination.ChannelID == part.ChannelID
+		}) {
+			run.Parts = append(run.Parts[:i], run.Parts[i+1:]...)
+			if err := p.writeState(cadence, *state); err != nil {
 				return err
 			}
-			if len(destinations) == 0 {
-				return fmt.Errorf("%s digest has no configured destinations", cadence)
-			}
-			if !slices.ContainsFunc(destinations, func(destination digestDestination) bool {
-				return destination.ChannelID == part.ChannelID
-			}) {
-				part.Skipped = true
-			} else {
-				part.Attempted = true
-				if err := p.writeState(cadence, *state); err != nil {
-					return err
-				}
-				if err := verify(); err != nil {
-					part.Attempted = false
-					if writeErr := p.writeState(cadence, *state); writeErr != nil {
-						return fmt.Errorf("save unstarted digest part %s: %w", part.ID, writeErr)
-					}
-					return p.invalidateUnpublishedRun(cadence, state, err)
-				}
-				config, _ = p.snapshot()
-				destinations, err = digestDestinations(config, cadence)
-				if err != nil {
-					return err
-				}
-				if !config.Enabled || len(destinations) == 0 {
-					part.Attempted = false
-					if err := p.writeState(cadence, *state); err != nil {
-						return err
-					}
-					return fmt.Errorf("%s digest was disabled before publication", cadence)
-				}
-				if !slices.ContainsFunc(destinations, func(destination digestDestination) bool {
-					return destination.ChannelID == part.ChannelID
-				}) {
-					part.Attempted, part.Skipped = false, true
-					if err := p.writeState(cadence, *state); err != nil {
-						return err
-					}
-					continue
-				}
-				post := &model.Post{UserId: part.UserID, ChannelId: part.ChannelID, Message: part.Message}
-				post.AddProp(digestPartProperty, part.ID)
-				created, createErr := p.API.CreatePost(post)
-				if createErr != nil {
-					return fmt.Errorf("publication outcome for digest part %s is unknown: %w", part.ID, createErr)
-				}
-				if created == nil || !model.IsValidId(created.Id) {
-					return fmt.Errorf("publication outcome for digest part %s is unknown", part.ID)
-				}
-				part.PostID, part.Posted = created.Id, true
-			}
+			continue
 		}
+		post := &model.Post{UserId: part.UserID, ChannelId: part.ChannelID, Message: part.Message}
+		post.AddProp(digestPartProperty, part.ID)
+		created, createErr := p.API.CreatePost(post)
+		if createErr != nil {
+			return fmt.Errorf("publication outcome for digest part %s is unknown: %w", part.ID, createErr)
+		}
+		if created == nil || !model.IsValidId(created.Id) {
+			return fmt.Errorf("publication outcome for digest part %s is unknown", part.ID)
+		}
+		part.PostID = created.Id
 		if err := p.writeState(cadence, *state); err != nil {
 			return err
 		}
+		i++
 	}
 	return nil
 }
@@ -630,116 +632,20 @@ func (p *Plugin) invalidateUnpublishedRun(cadence string, state *digestState, re
 	if !config.Enabled {
 		return reason
 	}
-	destinations, err := digestDestinations(config, cadence)
-	if err != nil || len(destinations) == 0 {
-		return reason
-	}
-	anyPosted, allPosted := false, len(state.Pending.Parts) > 0
-	for i := range state.Pending.Parts {
-		part := &state.Pending.Parts[i]
-		if part.Skipped {
-			allPosted = false
-			continue
-		}
-		if !part.Attempted && !part.Posted {
-			allPosted = false
-			continue
-		}
-		existing, err := p.findDigestPart(part, state.Pending.Through-int64(time.Hour/time.Millisecond))
-		if err != nil {
-			return fmt.Errorf("cannot reconcile pending digest part %s: %w", part.ID, err)
-		}
-		if existing == nil {
-			return fmt.Errorf("pending digest part %s has an unknown outcome and needs administrator review", part.ID)
-		}
-		anyPosted = true
-		part.PostID, part.Posted = existing.Id, true
-	}
-	if allPosted {
-		if err := p.writeState(cadence, *state); err != nil {
-			return err
-		}
+	if len(state.Pending.Parts) == 0 {
 		return nil
 	}
-	if anyPosted {
-		if err := p.writeState(cadence, *state); err != nil {
-			return err
-		}
+	hasPublished := slices.ContainsFunc(state.Pending.Parts, func(part digestPart) bool { return part.PostID != "" })
+	hasUnpublished := slices.ContainsFunc(state.Pending.Parts, func(part digestPart) bool { return part.PostID == "" })
+	if hasPublished && hasUnpublished {
 		return fmt.Errorf("digest was partially published and needs administrator review: %w", reason)
+	}
+	if hasPublished {
+		return nil
 	}
 	state.Pending = nil
 	if err := p.writeState(cadence, *state); err != nil {
 		return err
 	}
 	return fmt.Errorf("unpublished digest will be regenerated: %w", reason)
-}
-
-func splitDigest(message string, maxRunes int) ([]string, error) {
-	if message == "" {
-		return nil, nil
-	}
-	var result []string
-	var current, title, section, subsection, emittedSection, emittedSubsection string
-	for _, line := range strings.Split(message, "\n") {
-		switch {
-		case strings.HasPrefix(line, "### "):
-			title = line
-		case strings.HasPrefix(line, "#### "):
-			section, subsection = line, ""
-		case strings.HasPrefix(line, "##### "):
-			subsection = line
-		case line == "":
-			continue
-		case strings.HasPrefix(line, "*") && strings.HasSuffix(line, "*") && title != "" && section == "" && !strings.Contains(title, "\n"):
-			title += "\n" + line
-		case strings.HasPrefix(line, "- "):
-			if title == "" || section == "" {
-				return nil, fmt.Errorf("digest item has no heading")
-			}
-			heading := section
-			if subsection != "" {
-				heading += "\n\n" + subsection
-			}
-			sectionChanged := section != emittedSection
-			// Each section heading is emitted once; follow-up posts only repeat it when a new section starts.
-			var lead string
-			switch {
-			case sectionChanged:
-				lead = "\n\n" + heading
-			case subsection != emittedSubsection:
-				lead = "\n\n" + subsection
-			}
-			emittedSection, emittedSubsection = section, subsection
-			if current == "" {
-				if len(result) == 0 {
-					current = title
-					lead = "\n\n" + heading
-				} else {
-					lead = ""
-					if subsection != "" {
-						lead = subsection
-					}
-				}
-			}
-			if utf8.RuneCountInString(current+lead+"\n"+line) > maxRunes && strings.Contains(current, "\n- ") {
-				result = append(result, current)
-				current = ""
-				lead = ""
-				if subsection != "" {
-					lead = subsection
-				}
-			}
-			current += lead
-			if utf8.RuneCountInString(current+"\n"+line) > maxRunes {
-				return nil, fmt.Errorf("a digest item exceeds the Mattermost post size limit")
-			}
-			current += "\n" + line
-		default:
-			return nil, fmt.Errorf("unexpected digest output format")
-		}
-	}
-	if strings.TrimSpace(current) != "" {
-		result = append(result, strings.TrimSpace(current))
-	}
-	return result, nil
 }

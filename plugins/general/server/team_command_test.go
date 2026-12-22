@@ -182,3 +182,15 @@ func TestMemberCommandRequiresOperationPermissionAndSupportsAtSign(t *testing.T)
 		t.Fatalf("explicit-team add response=%+v err=%v added=%s", response, err, api.added)
 	}
 }
+
+func TestMemberCommandHandlesNilRPCResults(t *testing.T) {
+	for _, command := range []string{"/member add @target", "/member add @target missing"} {
+		api := &memberCommandTestAPI{user: &model.User{Id: "user", Username: "target"}}
+		p := &Plugin{configuration: &configuration{TeamCommandsEnabled: true}}
+		p.SetAPI(api)
+		response, err := p.ExecuteCommand(nil, &model.CommandArgs{UserId: "admin", TeamId: "team", ChannelId: "channel", Command: command})
+		if err != nil || response == nil || response.Text == "" {
+			t.Fatalf("command %q response=%+v err=%v", command, response, err)
+		}
+	}
+}

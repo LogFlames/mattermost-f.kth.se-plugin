@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -11,7 +12,7 @@ import (
 )
 
 type completionClient interface {
-	Complete(systemPrompt, userPrompt string) (string, error)
+	Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error)
 }
 
 type digestPromptMessage struct {
@@ -70,7 +71,7 @@ func buildDigestSystemPrompt(systemPrompt, dictionary string) string {
 	return systemPrompt + "\n\n" + digestGlossaryHeading + "\n" + dictionary
 }
 
-func (c enabledDigestClient) Complete(systemPrompt, userPrompt string) (string, error) {
+func (c enabledDigestClient) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 	if err := c.plugin.checkDigestDestinations(c.cadence, c.destinations); err != nil {
 		return "", err
 	}
@@ -79,7 +80,7 @@ func (c enabledDigestClient) Complete(systemPrompt, userPrompt string) (string, 
 			return "", err
 		}
 	}
-	return c.client.Complete(systemPrompt, userPrompt)
+	return c.client.Complete(ctx, systemPrompt, userPrompt)
 }
 
 func (p *Plugin) checkDigestDestinations(cadence string, expected []digestDestination) error {
@@ -97,7 +98,7 @@ func (p *Plugin) checkDigestDestinations(cadence string, expected []digestDestin
 	return nil
 }
 
-func generateDigest(client completionClient, systemPrompt, userPrompt string, candidates []digestCandidate, cadence string, languages []string, now time.Time, maxBytes int) ([]digestResult, error) {
+func generateDigest(ctx context.Context, client completionClient, systemPrompt, userPrompt string, candidates []digestCandidate, cadence string, languages []string, now time.Time, maxBytes int) ([]digestResult, error) {
 	if strings.TrimSpace(systemPrompt) == "" || strings.TrimSpace(userPrompt) == "" {
 		return nil, fmt.Errorf("digest system and user prompts are required")
 	}
@@ -164,7 +165,7 @@ func generateDigest(client completionClient, systemPrompt, userPrompt string, ca
 			if attempt > 0 {
 				prompt += "\nYour previous response was invalid. Return only valid JSON with exactly one item per candidate id, following all rules above."
 			}
-			response, err := client.Complete(prompt, userPrompt+"\n"+string(input))
+			response, err := client.Complete(ctx, prompt, userPrompt+"\n"+string(input))
 			if err != nil {
 				return nil, fmt.Errorf("generate digest batch: %w", err)
 			}

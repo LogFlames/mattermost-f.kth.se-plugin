@@ -2,6 +2,7 @@ import React, {act} from 'react';
 
 import CreatableSelect from 'react-select/creatable';
 import AsyncSelect from 'react-select/async';
+import {fireEvent} from '@testing-library/dom';
 
 import {render, unmount} from 'test_utils/react_dom';
 
@@ -85,6 +86,30 @@ test('scrolls vertically past the default or overridden maximum height', async (
     const scroller = (container) => container.querySelector('div[style*="overflow"]');
     expect(scroller(await renderSetting({}, entries)).style.maxHeight).toBe('70vh');
     expect(scroller(await renderSetting({maxHeight: '300px'}, entries)).style.maxHeight).toBe('300px');
+});
+
+test('preserves an empty numeric value and exposes accessible row controls', async () => {
+    const onChange = jest.fn();
+    const Setting = createMatrixSetting({fields: [{name: 'limit', label: 'Limit', type: 'number'}]});
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    containers.push(container);
+    await act(async () => {
+        render(
+            <Setting
+                id='limits'
+                value={[{limit: 10}]}
+                onChange={onChange}
+                setSaveNeeded={jest.fn()}
+            />,
+            container,
+        );
+    });
+    const input = container.querySelector('input[type="number"]');
+    expect(input.getAttribute('aria-label')).toBe('Limit');
+    await act(async () => fireEvent.change(input, {target: {value: ''}}));
+    expect(onChange).toHaveBeenCalledWith('limits', [{limit: ''}]);
+    expect(container.querySelector('button[aria-label="Remove row 0"]')).not.toBeNull();
 });
 
 test('multi-string fields reject whitespace and emit selected strings', async () => {
@@ -187,4 +212,29 @@ test('keeps every selected channel when saved ids are re-hydrated', async () => 
         await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(selector().value.map((item) => item.id)).toEqual(['first', 'unfetchable']);
+});
+
+test('editing one field preserves saved unavailable channels and a hydrated single team', async () => {
+    const Setting = createMatrixSetting({fields: [
+        {name: 'alias', type: 'string'},
+        {name: 'channels', type: 'channels'},
+        {name: 'team', type: 'team'},
+    ]});
+    const onChange = jest.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    containers.push(container);
+    await act(async () => {
+        render(
+            <Setting
+                id='setting'
+                value={[{alias: 'old', channels: ['unfetchable', 'channel'], team: 'team'}]}
+                onChange={onChange}
+                setSaveNeeded={jest.fn()}
+            />,
+            container,
+        );
+    });
+    await act(async () => fireEvent.change(container.querySelector('input'), {target: {value: 'new'}}));
+    expect(onChange).toHaveBeenLastCalledWith('setting', [{alias: 'new', channels: ['unfetchable', 'channel'], team: 'team'}]);
 });

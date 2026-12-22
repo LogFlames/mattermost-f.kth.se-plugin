@@ -13,12 +13,6 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
-type Settings struct {
-	Enabled        bool
-	ErrorChannelID string
-	AuditChannelID string
-}
-
 type Reporter struct {
 	mu   sync.Mutex
 	last map[string]time.Time
@@ -135,4 +129,12 @@ func Audit(api plugin.API, botID, channelID, message string) error {
 		return fmt.Errorf("post audit: %w", err)
 	}
 	return nil
+}
+
+// AuditAll posts message only when the all-events audit level is selected.
+func AuditAll(api plugin.API, botID, level, channelID, message string) error {
+	if !AuditLevelEnabled(level) {
+		return nil
+	}
+	return Audit(api, botID, channelID, message)
 }

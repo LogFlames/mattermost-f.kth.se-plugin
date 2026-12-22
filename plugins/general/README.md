@@ -1,66 +1,132 @@
 # General
 
-Provides default-team onboarding, text-emoticon preservation, moderator
-reminders, `@reactions` expansion, team and member commands, `/mass_add` and
-team leave cleanup. Requires Mattermost 11.11 or later.
+Small community features: default-team onboarding, reaction channel joins,
+team and member commands, `/mass_add`, moderator reminders, `@reactions`
+mentions, text-emoticon preservation, and client fixes. Every feature is off
+by default and enabled separately.
 
-Install webapp dependencies, build with `make -C plugins/general dist`,
-then upload and enable the bundle. Configure each feature in the System Console.
-Moderator reminders use this plugin's `f.kth.se-general-bot`; invite it
-where needed. `@reactions` is
-represented by the `reactions` bot. The plugin reuses an existing active bot
-with that username, including one owned by a user or another plugin; otherwise
-it creates its own.
+## Requirements
 
-Onboarding is disabled by default and no authentication methods are selected.
-Enable it and select methods and teams to add newly created non-bot users to
-the teams in the configured order. Supported Mattermost authentication services
-are email/password, LDAP, SAML, OpenID Connect, GitLab, Google and Office 365.
-Selections match the stored Mattermost service, not an upstream provider
-behind OpenID or SAML. Existing users are not backfilled. General onboarding
-and Keycloak's international-student SAML onboarding run independently if both
-are enabled and applicable.
+Mattermost 11.11 or later. Build and upload the bundle as described in the
+[repository README](../../README.md#build-and-deploy).
 
-Failures are queued before team changes and retried after 30 seconds for the
-first three attempts, then hourly. Each failed attempt is logged and reported
-to the configured error channel, subject to duplicate-report rate limiting.
-Jobs expire 24 hours after account creation, even while disabled. Pending jobs
-pause while onboarding is disabled; retries use current team settings and
-discard expired jobs or users who are deleted or no longer match a selected
-authentication method. Partially completed memberships are retained.
+## Features
 
-Reaction channel joins are disabled by default. Enable them and add a rule for
-each post ID, selecting one or more emoji names in `:name:` format and
-destination channels. Repeat the post ID to map different
-reactions to different channels.
-Anyone able to react to that post can gain access to the selected channels,
-including private channels, so choose the post and destinations carefully.
-Only new reactions are processed; removing a reaction does not remove channel
-membership. Channel joins are subject to Mattermost's membership constraints.
-Failures are reported through the configured error channel and server log;
-successful joins can be recorded in the audit channel.
+### Onboarding
 
-Team and member commands are disabled by default. When enabled, `/team join|leave|list`
-and `/member add|remove` (team admins) are available. `/mass_add` and the admin
-dashboard's **Add team members** action are enabled separately under **Channel
-membership**; they add current team members to the channel without removing anyone.
-Team leave cleanup applies Mattermost's per-channel client cleanup after
-server-initiated team leaves, as described in the
-[root README](../../README.md#team-leave-cleanup-workaround). These actions can
-be recorded in the audit channel.
+Adds newly created, non-bot users whose Mattermost authentication method is
+selected to the **Default teams**, in order. Supported methods: email/password,
+LDAP, SAML, OpenID Connect, GitLab, Google, and Office 365. Selection matches
+the method stored in Mattermost, not an upstream provider behind OpenID or
+SAML. Existing users are not backfilled. Failures are reported and not
+retried; memberships already added are kept, so add missing teams manually.
+Keycloak's international-student onboarding runs independently if also
+enabled.
 
-The two **Interface fixes** are independently disabled by default. Profile
-popover wrapping removes the non-heading `white-space: nowrap` declaration.
-The System Console layout fix removes the targeted console overflow and wrapper
-height declarations, while retaining other applicable CSS rules. These
-compatibility fixes run in the web and desktop webapps, not native mobile
-apps. They depend on Mattermost's internal CSS selectors; verify profile text,
-System Console layout and scrolling after enabling them and after upgrades.
-Clients update when settings change or their connection is restored. Disable
-the corresponding setting to restore the original declarations.
-If the generated Mattermost CSS was previously edited directly, restore the
-original assets before using these switches; the plugin cannot restore a
-declaration already missing from the served stylesheet.
+### Reaction channel joins
 
-Thread locking, `/at-channel` and `@channel` limits are managed by the
-[Moderation plugin](../moderation/README.md).
+Each rule names a post ID, one or more emoji (`:name:`), and destination
+channels. Reacting to that post with a listed emoji adds the user to those
+channels. Repeat a post ID to map different emoji to different channels.
+
+> **Warning:** anyone who can react to the post gains access to the
+> destinations, including private channels. Choose posts and channels
+> carefully.
+
+Only new reactions are processed; removing a reaction does not remove
+membership. Mattermost's channel membership restrictions still apply.
+
+### Team and member commands
+
+- `/team list`: teams you belong to and public teams you can join.
+- `/team join <team>`: join a team that allows open invites.
+- `/team leave <team>`: leave a team.
+- `/member add|remove @<username> [team]`: add or remove another user. Without
+  `[team]`, it uses the team of the current channel. Requires Mattermost's
+  permission to add or remove team members in that team.
+
+Team names are URL names (as shown by `/team list`). Results are only visible
+to you.
+
+### Mass add
+
+`/mass_add` adds every active member of the current team to the current
+channel, without removing anyone. It requires permission to manage members of
+that channel and reports the number of additions, failures, and skipped users.
+The same setting enables the Admin dashboard's **Add team members** action.
+
+### Team leave cleanup
+
+After a server-initiated team leave (for example `/team leave` or removal by
+someone else), Mattermost 11.11's web and desktop apps keep stale channel data
+for that team, which breaks rejoining without a reload
+([mattermost/mattermost#40273](https://github.com/mattermost/mattermost/issues/40273)).
+**Enable team leave cleanup** applies Mattermost's per-channel client cleanup
+and clears the remaining stale post lists. It only works in clients where the
+plugin's webapp is loaded and makes no additional channel-leave API requests.
+
+### Moderator reminders
+
+In **Channels to moderate**, a top-level message from a human that does not
+start with a Markdown heading (`#` to `#####`) gets an ephemeral reminder,
+visible only to its author, asking them to add a `### Title`. No bot needs to
+be in the channel. The reminder text refers to ~evenemang and ~general.
+
+### `@reactions` mentions
+
+A thread reply starting with `@reactions` has it replaced, when posted or
+edited, with a mention of every user who reacted to the thread's root post.
+The `@reactions` bot account makes the name appear in mention autocomplete;
+an existing active bot with that username is reused.
+
+### Text emoticons
+
+**Prevent text-to-emoji conversion** inserts a zero-width space into text
+emoticons such as `:)`, `;)`, `:D`, `:P`, and `<3` when they stand alone
+between spaces, so Mattermost does not render them as emoji.
+
+### Interface fixes
+
+Two independent CSS compatibility fixes for the web and desktop apps (not
+native mobile apps):
+
+- **Wrap profile popover text** lets non-heading profile popover text wrap.
+- **Adjust System Console layout** removes the System Console's targeted
+  overflow and wrapper-height rules.
+
+They depend on Mattermost's internal CSS; check profile popovers and System
+Console scrolling after enabling them and after Mattermost upgrades. Clients
+update when the setting changes or they reconnect. If Mattermost's generated
+CSS was edited directly, restore the original assets first.
+
+## Configuration
+
+System Console sections and their switches:
+
+| Section | Settings |
+|---|---|
+| **General** | **Error reporting channel**, **Audit channel**, **Audit level** (**None** or **All supported events**) |
+| **Team membership** | **Enable team and member commands**, **Enable team leave cleanup** |
+| **Channel membership** | **Enable mass add** |
+| **Onboarding** | **Enable onboarding**, **Authentication methods** (none by default), **Default teams** |
+| **Interface fixes** | **Wrap profile popover text**, **Adjust System Console layout** |
+| **Text emoticons** | **Prevent text-to-emoji conversion** |
+| **Moderator reminders** | **Enable moderator reminders**, **Channels to moderate** |
+| **Reactions mentions** | **Enable reactions mentions** |
+| **Reaction channel joins** | **Enable reaction channel joins**, **Reaction channel rules** |
+
+Invalid reaction channel rules (missing post ID, emoji, or channel) prevent
+saving while the feature is enabled.
+
+## Reporting
+
+Add `@f.kth.se-general-bot` to the error and audit channels. Error posts
+include identifiers such as the rule entry number and HTTP status; full errors
+are in the server log, and `/mass_add` and `@reactions` diagnostics appear at
+the Mattermost **Debug** log level. With **All supported events**, the audit
+channel records moderator reminders, reaction channel joins, `/team` and
+`/member` changes, and mass adds.
+
+Thread locking and channel-wide mention limits are in the
+[Moderation plugin](../moderation/README.md). See
+[IMPLEMENTATION.md](IMPLEMENTATION.md) for internals.

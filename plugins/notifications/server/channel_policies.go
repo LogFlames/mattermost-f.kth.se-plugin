@@ -1,7 +1,9 @@
 package main
 
 import (
+	"hash/fnv"
 	"net/http"
+	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/channelselector"
 	"github.com/mattermost/mattermost/server/public/model"
@@ -11,7 +13,7 @@ import (
 func (p *Plugin) notificationFreeDefinition() channelselector.Definition {
 	return channelselector.Definition{
 		Name: "notification-free", IndexKey: "notification_free_channels",
-		ChannelPrefix: "notification_free_channel_", EventPrefix: "notification_free_event_",
+		ChannelPrefix: "notification_free_channel_",
 		UpdateMember: func(api plugin.API, channelID, userID string, admin bool) *model.AppError {
 			level := model.ChannelNotifyAll
 			if admin {
@@ -28,7 +30,7 @@ func (p *Plugin) notificationFreeDefinition() channelselector.Definition {
 func (p *Plugin) mutedChannelDefinition() channelselector.Definition {
 	return channelselector.Definition{
 		Name: "muted", IndexKey: "muted_channel_channels",
-		ChannelPrefix: "muted_channel_channel_", EventPrefix: "muted_channel_event_",
+		ChannelPrefix: "muted_channel_channel_",
 		UpdateMember: func(api plugin.API, channelID, userID string, admin bool) *model.AppError {
 			level := model.ChannelMarkUnreadAll
 			if admin {
@@ -41,11 +43,13 @@ func (p *Plugin) mutedChannelDefinition() channelselector.Definition {
 }
 
 func (p *Plugin) updateChannelNotifications(api plugin.API, channelID, userID string, changes map[string]string, enabled func(configuration) bool) *model.AppError {
-	p.notificationMu.Lock()
-	defer p.notificationMu.Unlock()
+	lock := p.notificationLock(channelID, userID)
+	lock.Lock()
+	defer lock.Unlock()
 	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if !enabled(p.config) {
+	config := p.config
+	p.mu.RUnlock()
+	if !enabled(config) {
 		return model.NewAppError("updateChannelNotifications", "channel handling disabled", nil, "", http.StatusServiceUnavailable)
 	}
 	member, err := api.GetChannelMember(channelID, userID)
@@ -64,4 +68,12 @@ func (p *Plugin) updateChannelNotifications(api plugin.API, channelID, userID st
 	}
 	_, err = api.UpdateChannelMemberNotifications(channelID, userID, props)
 	return err
+}
+
+// Serialize read-modify-write notification updates for one member while allowing
+// independent channel members to proceed without a global API-call lock.
+func (p *Plugin) notificationLock(channelID, userID string) *sync.Mutex {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(channelID + "\x00" + userID))
+	return &p.notificationLocks[hash.Sum32()%uint32(len(p.notificationLocks))]
 }

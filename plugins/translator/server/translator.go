@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mistral"
@@ -27,6 +30,9 @@ func (p *Plugin) translatorEnabled() bool {
 func validateTranslatorConfiguration(configuration *configuration) error {
 	seen := make(map[string]struct{})
 	for index, channel := range configuration.TranslatorBot_Custom_ChannelList {
+		if strings.TrimSpace(channel.Name) == "" {
+			return fmt.Errorf("translator channel %d has no identifying name", index+1)
+		}
 		if len(channel.ChannelIDs) == 0 {
 			return fmt.Errorf("translator channel %d has no channel IDs", index+1)
 		}
@@ -153,6 +159,21 @@ func (p *Plugin) translatorReactionHasBeenAdded(reaction *model.Reaction) {
 		p.notifyTranslationFailure(reaction.UserId, post, "dm")
 		return
 	}
+	// Re-read the post so an edit or deletion during translation is not overwritten.
+	current, appErr := p.API.GetPost(reaction.PostId)
+	if appErr != nil && appErr.StatusCode != http.StatusNotFound {
+		p.translatorError("re-read reaction target post", appErr, "channel_id", reaction.ChannelId, "post_id", reaction.PostId)
+		p.sendTranslationNotice(reaction.UserId, post, "dm",
+			"Could not check the post after translation, so the translation was not added. React again to retry.")
+		return
+	}
+	if appErr != nil || current == nil || current.DeleteAt != 0 ||
+		current.EditAt != post.EditAt || current.Message != post.Message {
+		p.sendTranslationNotice(reaction.UserId, post, "dm",
+			"This post was edited or deleted while it was being translated, so the translation was not added. React again to translate the current version.")
+		return
+	}
+	post = current
 	quoted := "> ###### :english: Translation by @translator-bot\n>\n"
 	for _, line := range strings.Split(translation, "\n") {
 		quoted += "> " + line + "\n"
@@ -189,30 +210,33 @@ func (p *Plugin) translate(message string, configuration *configuration, modelOv
 	if userPrompt == configuration.TranslatorBot_UserPrompt {
 		userPrompt += message
 	}
-	model := modelOverride
-	if model == "" {
-		model = configuration.TranslatorBot_MistralModel.ID
+	model := configuration.TranslatorBot_MistralModel
+	if modelOverride != "" && modelOverride != model.ID {
+		model = mistral.ModelSettings{ID: modelOverride}
 	}
 	client := mistral.NewClient(configuration.TranslatorBot_APIKey, model)
 	client.LogError = func(message string, fields ...any) { p.API.LogError(message, fields...) }
-	if model == configuration.TranslatorBot_MistralModel.ID && configuration.TranslatorBot_MistralModel.ReasoningEffort != "" {
-		client.ReasoningEffort = configuration.TranslatorBot_MistralModel.ReasoningEffort
-	}
-	return client.Complete(
+	return client.Complete(context.Background(),
 		configuration.TranslatorBot_SystemPrompt+"\n"+configuration.TranslatorBot_Dictionary,
 		userPrompt,
 	)
 }
 
 func (p *Plugin) notifyTranslationFailure(userID string, post *model.Post, delivery string) {
-	message := "The translation of post [" + post.Id + "](https://mattermost.fysiksektionen.se/fysiksektionen/pl/" + post.Id + ") could not be produced. Please contact the Mattermost administrators for assistance."
+	p.sendTranslationNotice(userID, post, delivery, "The translation of this post could not be produced. Please contact the Mattermost administrators for assistance.")
+}
+
+func (p *Plugin) sendTranslationNotice(userID string, post *model.Post, delivery, message string) {
+	if permalink := p.postPermalink(post); permalink != "" {
+		message += " [View the post](" + permalink + ")."
+	}
 
 	switch delivery {
 	case "reply":
 		if p.API.SendEphemeralPost(userID, &model.Post{
 			UserId: p.translatorBot.UserId, ChannelId: post.ChannelId, RootId: post.Id, Message: message,
 		}) == nil {
-			p.translatorError("notify user of translation failure", fmt.Errorf("send ephemeral reply failed"), "user_id", userID, "post_id", post.Id)
+			p.translatorError("notify user about translation", fmt.Errorf("send ephemeral reply failed"), "user_id", userID, "post_id", post.Id)
 		}
 	case "dm":
 		dm, err := p.API.GetDirectChannel(userID, p.translatorBot.UserId)
@@ -223,11 +247,51 @@ func (p *Plugin) notifyTranslationFailure(userID string, post *model.Post, deliv
 		if p.API.SendEphemeralPost(userID, &model.Post{
 			UserId: p.translatorBot.UserId, ChannelId: dm.Id, Message: message,
 		}) == nil {
-			p.translatorError("notify user of translation failure", fmt.Errorf("send ephemeral direct message failed"), "user_id", userID, "post_id", post.Id)
+			p.translatorError("notify user about translation", fmt.Errorf("send ephemeral direct message failed"), "user_id", userID, "post_id", post.Id)
 		}
 	default:
-		p.translatorError("notify user of translation failure", fmt.Errorf("unsupported delivery mode %q", delivery), "user_id", userID, "post_id", post.Id)
+		p.translatorError("notify user about translation", fmt.Errorf("unsupported delivery mode %q", delivery), "user_id", userID, "post_id", post.Id)
 	}
+}
+
+func postPermalink(siteURL, teamName, postID string) string {
+	if !model.IsValidId(postID) {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimRight(siteURL, "/"))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	path := "/pl/" + postID
+	if teamName != "" {
+		path = "/" + url.PathEscape(teamName) + path
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + path
+	return u.String()
+}
+
+func (p *Plugin) postPermalink(post *model.Post) string {
+	if post == nil {
+		return ""
+	}
+	config := p.API.GetConfig()
+	if config == nil || config.ServiceSettings.SiteURL == nil {
+		return ""
+	}
+	teamName := ""
+	channel, appErr := p.API.GetChannel(post.ChannelId)
+	if appErr != nil || channel == nil {
+		return ""
+	}
+	if channel.TeamId != "" {
+		team, appErr := p.API.GetTeam(channel.TeamId)
+		if appErr != nil || team == nil {
+			return ""
+		}
+		teamName = team.Name
+	}
+	return postPermalink(*config.ServiceSettings.SiteURL, teamName, post.Id)
 }
 
 func (p *Plugin) deliverTranslation(post *model.Post, translation string, channel translatorChannel, configuration *configuration) {
@@ -264,13 +328,8 @@ func (p *Plugin) deliverTranslation(post *model.Post, translation string, channe
 }
 
 func (p *Plugin) translatorAudit(post *model.Post, configuration *configuration) {
-	if !reporting.AuditLevelEnabled(configuration.TranslatorBot_AuditLevel) || configuration.TranslatorBot_AuditChannelID == "" {
-		return
-	}
-	if _, err := p.API.CreatePost(&model.Post{
-		UserId: p.translatorBot.UserId, ChannelId: configuration.TranslatorBot_AuditChannelID,
-		Message: fmt.Sprintf("Translated post `%s` in channel `%s`.", post.Id, post.ChannelId),
-	}); err != nil {
+	message := fmt.Sprintf("Translated post `%s` in channel `%s`.", post.Id, post.ChannelId)
+	if err := reporting.AuditAll(p.API, p.translatorBot.UserId, configuration.TranslatorBot_AuditLevel, configuration.TranslatorBot_AuditChannelID, message); err != nil {
 		p.translatorError("write translation audit", err, "channel_id", post.ChannelId, "post_id", post.Id)
 	}
 }

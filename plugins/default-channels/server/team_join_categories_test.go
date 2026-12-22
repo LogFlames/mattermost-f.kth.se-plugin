@@ -105,16 +105,16 @@ func TestTeamJoinPlacesDefaultCategoriesForAnyUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.UserHasJoinedTeam(nil, &model.TeamMember{TeamId: "team", UserId: "new-user"}, nil)
-	if len(api.kv) != 2 {
-		t.Fatalf("queued %d jobs, want two built-in channels", len(api.kv))
+	if len(p.categoryDirty) != 2 || len(api.kv) != 0 {
+		t.Fatalf("coalesced %d channels and wrote %d jobs; want two dirty channels and no per-event KV", len(p.categoryDirty), len(api.kv))
 	}
 	api.settings["teamjoincategories_onoffbool"] = false
 	if err := p.OnConfigurationChange(); err != nil {
 		t.Fatal(err)
 	}
 	p.runCategoryJobs(context.Background())
-	if len(api.kv) != 2 {
-		t.Fatal("disabled category fix did not pause queued jobs")
+	if len(api.kv) != 0 || len(p.categoryDirty) != 2 {
+		t.Fatal("disabled category fix did not retain coalesced work")
 	}
 	api.settings["teamjoincategories_onoffbool"] = true
 	if err := p.OnConfigurationChange(); err != nil {
@@ -155,6 +155,9 @@ func TestTeamJoinCategoryFailuresAreLogged(t *testing.T) {
 			api.channelListError = failure == "lookup"
 			api.failSave = failure == "queue"
 			p.UserHasJoinedTeam(nil, &model.TeamMember{TeamId: "team", UserId: "user"}, nil)
+			if failure == "queue" {
+				p.runCategoryJobs(context.Background())
+			}
 			if len(api.errors) != 1 || len(api.kv) != 0 {
 				t.Fatalf("failure not surfaced: errors=%v jobs=%d", api.errors, len(api.kv))
 			}

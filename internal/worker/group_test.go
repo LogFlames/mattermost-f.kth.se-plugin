@@ -39,3 +39,12 @@ func TestGroupCancelsAndWaitsForEveryWorker(t *testing.T) {
 	}
 	group.Stop()
 }
+
+func TestGroupIgnoresNilJobs(t *testing.T) {
+	ran := make(chan struct{})
+	group := Start(context.Background(), nil, func(context.Context) { close(ran) })
+	<-ran
+	group.Stop()
+	var missing *Group
+	missing.Stop()
+}

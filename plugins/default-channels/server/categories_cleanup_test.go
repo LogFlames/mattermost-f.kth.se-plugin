@@ -126,8 +126,8 @@ func TestLeftChannelCategoryCleanup(t *testing.T) {
 				api.categories["user"][0].Channels = []string{"missing"}
 			}
 			p.UserHasLeftChannel(nil, &model.ChannelMember{ChannelId: "channel", UserId: "user"}, nil)
-			if len(api.kv) != 1 {
-				t.Fatal("leave did not queue cleanup")
+			if len(p.categoryDirty) != 1 || len(api.kv) != 0 {
+				t.Fatal("leave was not coalesced before worker persistence")
 			}
 			if state == "lookup-error" {
 				api.failChannel = ""

@@ -22,6 +22,7 @@ func (a *contractAPI) PluginHTTP(r *http.Request) *http.Response {
 
 func TestSetContract(t *testing.T) {
 	rootID := strings.Repeat("a", 26)
+	postID := strings.Repeat("b", 26)
 	for _, tc := range []struct {
 		name string
 		body string
@@ -36,14 +37,21 @@ func TestSetContract(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := &contractAPI{response: &http.Response{StatusCode: tc.code, Body: io.NopCloser(strings.NewReader(tc.body))}}
-			result, err := Set(api, "post", true)
+			result, err := Set(api, postID, true)
 			if (err == nil) != tc.ok || (tc.ok && (result.RootID != rootID || !result.Changed)) {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
 			body, _ := io.ReadAll(api.request.Body)
-			if api.request.URL.Path != "/"+PluginID+Path || !strings.Contains(string(body), `"locked":true`) || !strings.Contains(string(body), `"post_id":"post"`) {
+			if api.request.URL.Path != "/"+PluginID+Path || !strings.Contains(string(body), `"locked":true`) || !strings.Contains(string(body), `"post_id":"`+postID+`"`) {
 				t.Fatalf("request=%s body=%s", api.request.URL, body)
 			}
 		})
+	}
+}
+
+func TestSetRejectsInvalidPostIDWithoutCallingModeration(t *testing.T) {
+	api := &contractAPI{}
+	if _, err := Set(api, "post", true); err == nil || api.request != nil {
+		t.Fatalf("err=%v request=%v", err, api.request)
 	}
 }

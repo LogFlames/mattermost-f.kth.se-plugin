@@ -38,8 +38,8 @@ func TestNotificationFreeRoleEvent(t *testing.T) {
 	if err := p.processEvents(); err != nil {
 		t.Fatal(err)
 	}
-	if len(api.updates) != 0 {
-		t.Fatalf("superseded role event applied: %#v", api.updates)
+	if len(api.updates) != 1 || api.updates["alice"]["desktop"] != "all" {
+		t.Fatalf("reconciliation did not converge to the current role: %#v", api.updates)
 	}
 }
 

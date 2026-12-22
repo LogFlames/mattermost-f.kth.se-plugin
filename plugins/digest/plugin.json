@@ -52,9 +52,9 @@
             {"key": "timing", "title": "Advanced timing", "settings": [
                 {"key": "LeadTimeMinutes", "display_name": "Generation lead time (minutes)", "type": "text", "default": "5", "help_text": "How long before the scheduled time generation starts (0-120). Prepared digests are held until their slot."},
                 {"key": "SlotGraceMinutes", "display_name": "Missed slot grace period (minutes)", "type": "text", "default": "60", "help_text": "A digest is skipped, with an error report, if it could not be published within this many minutes of its slot (for example after downtime or re-enabling). Skipped posts stay covered by the next digest (1-1440)."},
-                {"key": "DailyInitialHours", "display_name": "Daily initial look-back (hours)", "type": "text", "default": "24", "help_text": "How far back the first daily digest, a coverage reset and test digests look (1-336). May not exceed the maximum catch-up age."},
+                {"key": "DailyInitialHours", "display_name": "Daily initial look-back (hours)", "type": "text", "default": "24", "help_text": "How far back a coverage reset and test digests look (1-336). May not exceed the maximum catch-up age."},
                 {"key": "DailyMaxAgeHours", "display_name": "Daily maximum catch-up (hours)", "type": "text", "default": "48", "help_text": "Posts older than this are never included in a daily digest, even after downtime. Also limits reply context and the age of a pending digest (1-336)."},
-                {"key": "WeeklyInitialDays", "display_name": "Weekly initial look-back (days)", "type": "text", "default": "7", "help_text": "How far back the first weekly digest, a coverage reset and test digests look (1-90). May not exceed the maximum catch-up age."},
+                {"key": "WeeklyInitialDays", "display_name": "Weekly initial look-back (days)", "type": "text", "default": "7", "help_text": "How far back a coverage reset and test digests look (1-90). May not exceed the maximum catch-up age."},
                 {"key": "WeeklyMaxAgeDays", "display_name": "Weekly maximum catch-up (days)", "type": "text", "default": "14", "help_text": "Posts older than this are never included in a weekly digest, even after downtime. Also limits reply context and the age of a pending digest (1-90)."}
             ]}
         ]

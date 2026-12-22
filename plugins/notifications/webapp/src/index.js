@@ -1,7 +1,6 @@
 import manifest from '../../plugin.json';
-
-import {SelectChannel} from '../../../../webapp/src/shared/components/admin_settings/selectors';
 import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
+import {registerReportingSettings, registerSettings} from '../../../../webapp/src/shared/register_settings';
 
 const NotificationFreeChannels = lazyComponent(
     () => import('./selector_bot_channels').then(({NotificationFreeChannels: Component}) => ({default: Component})),
@@ -12,10 +11,11 @@ const MutedChannels = lazyComponent(
 
 class Plugin {
     initialize(registry) {
-        registry.registerAdminConsoleCustomSetting('ErrorChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('NotificationFreeChannels', NotificationFreeChannels, {showTitle: false});
-        registry.registerAdminConsoleCustomSetting('MutedChannels', MutedChannels, {showTitle: false});
+        registerReportingSettings(registry);
+        registerSettings(registry, {
+            NotificationFreeChannels: [NotificationFreeChannels, {showTitle: false}],
+            MutedChannels: [MutedChannels, {showTitle: false}],
+        });
     }
 }
 

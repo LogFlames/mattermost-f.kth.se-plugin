@@ -1,136 +1,178 @@
 # Moderation
 
-Provides thread locking, `/at-channel`, and size limits and review workflows for
-`@channel`, `@here` and `@all`. Requires Mattermost 11.11 or later.
+Thread locking, the `/at-channel` command, and member-count limits for
+`@channel`, `@here` and `@all`, with a review flow and automatic thread
+unfollowing for large channels.
 
-Install webapp dependencies, build with `make -C plugins/moderation dist`, then
-upload and enable the bundle. All feature switches default to off. This plugin
-owns its settings, bots, audit output and error reporting. Moderation creates a
-new bot named `f.kth.se-moderation-bot` with the same display name,
-`f.kth.se-plugin`. Moderation-owned bots use new usernames; existing bot
-accounts are left unchanged.
+## Requirements
 
-## Thread locking
+- Mattermost 11.11 or later, with **SiteURL** configured. Automatic unfollowing
+  and emoji creation call the Mattermost REST API, which requires an HTTPS
+  SiteURL (or HTTP on loopback); emoji creation uses the local HTTP listener
+  instead when it is available.
+- A single Mattermost server node (see [Limitations](#limitations)).
 
-Thread locking is off by default. When enabled, a `:thread-locked:` reaction
-on a thread's root prevents new replies, including those from administrators
-and bots; existing replies can still be edited. System administrators can run
-`/thread lock`, `/thread lock-but-allow-channel` or `/thread unlock` inside a
-thread, or provide a post ID as an argument. The second lock allows replies
-containing `@channel`, `@all` or `@here` when the author is not above the
-mention deny limit.
-The command operates on the root and requires access to its channel. Unlocking
-removes both locking reactions from the root.
-The `f.kth.se-thread-locked-bot` adds the marker reaction and sends
-locked-thread notices and confirmations. An existing active bot with this
-username is reused without changing its ownership, display name or profile
-image; if it is absent, moderation creates it with the display name
-`Thread Locked`.
+Build with `make -C plugins/moderation dist`, upload the bundle from `dist/` in
+the System Console and enable the plugin. Every feature switch defaults to off.
 
-When thread locking is enabled, moderation creates any missing `thread-locked`
-and `thread-locked-allow-at-channel` custom emoji using the supplied
-[image](assets/thread-locked-thin-128x128.png). Existing emoji are left
-unchanged. Creation runs in the background and retries while the feature is
-enabled; locking is unavailable until the relevant emoji exists. The moderation
-bot must have permission to create custom emoji. The plugin connects to
-Mattermost's local HTTP listener when available; otherwise its SiteURL must use
-HTTPS (or HTTP on loopback). It uses a short-lived bot session and revokes it
-after creation. Failures are reported to the error channel and server log; an
-administrator can also create the emoji manually. Other plugins can provision
-their own custom emoji with `internal/emoji.Ensure`.
+## Features
 
-Both reactions are reserved for the thread-locked bot. Mattermost only notifies
-plugins after a reaction is saved, so other reactions are removed afterward and
-can be briefly visible. If removal fails, the reaction may remain and restrict
-the thread; check the error channel or server log and unlock it. If both markers
-are present, the full lock takes precedence. Locking and posting are
-not atomic, so concurrent operations can race. If the root's reactions cannot
-be loaded, replies are allowed and the failure is reported. Disabling the
-feature stops enforcement but leaves reactions in place; they take effect
-again when the feature is enabled.
+### Thread locking
 
-Other plugins can use `internal/threadlocking.Set` with a post ID and desired
-state. Add their plugin IDs to the moderation allowlist first. The allowlist is
-hardcoded in the server and is initially empty. The version 2 inter-plugin
-endpoint rejects other callers and disabled-feature requests; each calling
-plugin is responsible for authorizing its own actions. Errors can indicate a
-partial or unknown outcome and should not be treated as success.
+A `:thread-locked:` reaction on a thread's root post blocks new replies,
+including from administrators and bots; existing replies can still be edited.
+A `:thread-locked-allow-at-channel:` reaction instead allows only replies
+containing `@channel`, `@here` or `@all` (still subject to the deny limits
+below). If both are present, the full lock wins.
 
-## `/at-channel` and `@channel` restrictions
+| Command | Effect |
+| --- | --- |
+| `/thread lock [post-id]` | Fully lock the thread. |
+| `/thread lock-but-allow-channel [post-id]` | Lock except for channel-wide mention replies. |
+| `/thread unlock [post-id]` | Remove both lock reactions. |
 
-These features are off by default and configured in the System Console.
+Requires system administrator (`manage_system`) permission and read access to
+the thread's channel. Run it inside a thread, or pass any post ID in the
+thread. Users trying to reply to a locked thread get an ephemeral notice.
 
-`/at-channel <text>` run inside a thread posts the text, a blank line and a
-permalink (`<site URL>/<team>/pl/<root post ID>`) as the user in the thread's
-channel. The text can be any length and any channel member may use it. It gets
-no special treatment: if the text contains `@channel`, `@here` or `@all` the
-rules below apply to it as to any post.
+Both reactions are reserved for the `f.kth.se-thread-locked-bot` bot
+(*Thread Locked*); reactions added by anyone else are removed, but may be
+briefly visible. Disabling the feature stops enforcement and leaves reactions
+in place; they apply again when it is re-enabled.
 
-**Size limits** apply to `@channel`, `@here` and `@all` outside code in public
-and private channels. Separate require-lock and deny thresholds use Mattermost's
-channel member count and apply strictly above the configured value. In role
-order user, channel admin, team admin, system admin, require-lock defaults to
-30, 100, 100, -1 for both channel types; deny defaults to 30, -1, -1, -1 for
-public and 100, -1, -1, -1 for private channels. -1 means unlimited. Equal
-thresholds are allowed; require-lock cannot exceed deny. Each team can override
-individual values and higher roles inherit the most permissive lower-role
-allowance. Direct and group messages are not limited.
+When enabled, the plugin creates the `thread-locked` and
+`thread-locked-allow-at-channel` custom emoji if missing (using
+[this image](assets/thread-locked-thin-128x128.png)) and retries in the
+background until it succeeds. Existing emoji are not changed. Locking is
+unavailable until the emoji exists. `f.kth.se-moderation-bot` must be allowed
+to create custom emoji; otherwise create the emoji manually with those names.
 
-Above deny, posts and edits are rejected. Between require-lock and deny, edits
-are permitted. For an interactive reply, the post is rejected and an ephemeral
-message offers **Lock thread**, **Don't lock**, or **Lock & shorten warning next
-time**. Shortened warnings offer only **Lock thread** and **Don't lock**.
-Locking restricts replies to those with a channel-wide mention; afterward click
-**Retry**. Deny limits still apply to each user's posts and edits in a locked
-thread; denied users attempting to reply receive the standard locked-thread
-notice. The plugin does not retain or post the message. Lock & shorten stores a
-global preference for shorter future warnings, not permission to skip the
-choice. A full thread lock always takes precedence. Integrations and other
-posts that cannot make this choice are rejected. The `/at-channel` suggestion
-is shown only when the command is enabled and usable in that thread.
+### `/at-channel`
 
-For intermediate-range root posts, automatic unfollowing is on by default and
-can be overridden per team. The plugin queues durable work before accepting
-the post. When the root uses `@channel`, its author receives an ephemeral
-channel notice that replies will not notify everyone, while the root mention
-still works normally. The worker starts processing after a short delay without
-waiting for a reply. On Mattermost 11.11 an unfollow creates a non-following
-membership; the first ordinary reply respects it when automatically following
-root mentions. It preserves the author, reply authors, individually mentioned
-users, mentioned group members, channel auto-follow preferences, users who
-disabled channel mention auto-follow, and identifiable explicitly followed or
-viewed threads. Before the first reply, Mattermost's thread lookup can return
-404 even for an explicit follower, so an early unfollow may override their
-follow.
-Attribution is not always possible. Replies arriving before processing,
-concurrent manual follows, and later replies that explicitly mention users or
-the channel can still cause notifications or renew follows. This is best
-effort, not a notification guarantee. Pending jobs are discarded when the
-worker observes the feature or team setting disabled, expire after seven days
-and retry failures at most five times per page. Partial or unknown outcomes
-are reported.
+`/at-channel <text>`, run inside a thread, posts the text followed by a blank
+line and a permalink (`<SiteURL>/<team>/pl/<root-id>`) in the thread's channel,
+as the user. Any member who can post in the channel may use it; Mattermost's
+maximum message length applies. It is not exempt from the mention limits: if
+the text contains `@channel`, `@here` or `@all`, the limits below apply. Only
+available in team channels. Rejection messages suggest `/at-channel` where it
+is usable.
 
-Automatic unfollowing provisions the plugin-owned
-`f.kth.se-moderation-unfollow-bot` with the **system administrator** role so it
-can access private threads and change other users' follow state. Its display
-name remains `Thread notification protection`. It uses short-lived in-memory
-sessions, explicitly revoked after use, and never stores their tokens in plugin
-state. Set Mattermost's SiteURL to HTTPS, or HTTP on loopback. The role remains
-on the bot when the feature is disabled; administrators may remove it, but
-enabling the feature again grants it back. If protection is unavailable or
-switched off, an intermediate-range root is rejected: there is no existing
-thread to lock.
+### `@channel` size limits
 
-Scheduled posts are checked when scheduled and again at delivery, but
-Mattermost 11.11 does not expose trustworthy scheduled-delivery provenance to
-the plugin. Intermediate-range scheduled replies are rejected when scheduled.
-When an interactive review is available, the author can lock the thread from
-the ephemeral review and then schedule the message again. Otherwise, thread
-locking must be enabled and a system administrator can run
-`/thread lock-but-allow-channel` in the thread. Scheduled root posts can use
-automatic unfollowing when available. Edits to scheduled posts are not checked
-when saved, so a user can add a channel-wide mention after scheduling; the
-delivery-time check still applies and may reject the post. API clients and
-scheduled posts may not display the rejection reason. Locking and posting are
-not atomic. Failures are reported through the configured error channel and
-server log.
+Applies to `@channel`, `@here` and `@all` (outside code) in public and private
+channels; direct and group messages are not limited. For each role there are
+two member-count thresholds, applied strictly above the configured value:
+
+- **Deny**: posts and edits containing the mention are rejected.
+- **Require lock** (between require-lock and deny): edits are allowed. A reply
+  is held back until the thread is locked to mention replies; a new root post
+  is allowed only with automatic unfollowing.
+
+The user is told why a post was rejected; the plugin does not retain or repost
+the message. If the channel size or role cannot be checked, the post is
+rejected. Posts in the configured error and audit channels are exempt.
+
+**Review.** For a reply in the require-lock range from an interactive session,
+the author gets an ephemeral message with **Lock thread**, **Don't lock** and
+**Lock & shorten warning next time**. Locking adds the mention-permitting lock;
+the author then clicks **Retry** to send. **Lock & shorten** saves a per-user
+preference for shorter future warnings (it does not skip the choice). Reviews
+expire after five minutes. Reviews need thread locking enabled; otherwise, and
+for bots, integrations, OAuth apps and access tokens, such replies are
+rejected. A full thread lock always takes precedence.
+
+**Automatic unfollowing.** For a new root post in the require-lock range, the
+plugin accepts the post, tells the author that replies will not notify
+everyone, and about ten seconds later unfollows the thread for channel
+members, so replies don't notify the whole channel while the root mention
+still works. It keeps the author, reply authors, individually mentioned users,
+members of mentioned groups, users whose channel or account preferences follow
+threads on mentions, and users who identifiably followed or viewed the thread.
+This is best effort, not a guarantee: early replies, concurrent follows and
+later explicit mentions can still notify or re-follow users, and an early
+unfollow can override a user's explicit follow. If automatic unfollowing is
+off or unavailable, such root posts are rejected (there is no thread to lock
+yet).
+
+It uses `f.kth.se-moderation-unfollow-bot` (*Thread notification protection*),
+which the plugin grants the **system administrator** role so it can act in
+private channels and on other users' follow state. The role stays when the
+feature is disabled; you may remove it, but enabling the feature grants it
+again. Pending work is discarded when the feature or the team's unfollow
+setting is turned off, and expires after seven days.
+
+**Scheduled posts** are checked when scheduled and again at delivery. Replies
+in the require-lock range cannot be scheduled until the thread is locked (via
+the review, or `/thread lock-but-allow-channel` by a system administrator).
+Scheduled root posts can use automatic unfollowing. Edits to scheduled posts
+are only checked at delivery, which may then reject them. API clients and
+scheduled posts may not show the rejection reason.
+
+## Configuration
+
+### General
+
+- **Error reporting channel**, **Audit channel** and **Audit level** (**None**
+  or **All supported events**: mention-rule rejections, `/at-channel` use,
+  thread lock changes and completed automatic unfollows). See
+  [Reporting](#reporting).
+
+### Thread locking
+
+- **Enable thread locking**.
+
+### /at-channel
+
+- **Enable /at-channel**.
+
+### @channel size limits
+
+- **Enable size limits**.
+- **Limits**: a table of **Require lock** and **Deny** member counts per role
+  (**Users**, **Channel admins**, **Team admins**, **System admins**) and
+  channel type (**Public**, **Private**). `-1` is unlimited. Require-lock may
+  not exceed deny; equal values mean there is no review range. A higher role
+  always gets at least the most permissive allowance of the roles below it.
+
+  Built-in defaults:
+
+  | Role | Require lock (public and private) | Deny (public) | Deny (private) |
+  | --- | --- | --- | --- |
+  | Users | 30 | 30 | 100 |
+  | Channel admins | 100 | -1 | -1 |
+  | Team admins | 100 | -1 | -1 |
+  | System admins | -1 | -1 | -1 |
+
+  For example, with these defaults a user cannot use `@channel` in a public
+  channel of more than 30 members, and must lock the thread first in a private
+  channel of 31–100 members.
+
+- **Add team** adds per-team overrides; blank values inherit the defaults.
+- **Automatically unfollow on new threads**: **On (default)**, **On** or
+  **Off** for the defaults, plus **Use default** per team.
+
+Channel admins are users who can manage channel roles; team admins are users
+who can manage the team.
+
+## Reporting
+
+The error channel receives safe reports with identifiers (users, channels,
+posts) and flags outcomes that may be partial or unknown; full errors stay in
+the server log. Restrict access to it. The plugin's bots post through the
+server API and need no channel membership. Set Mattermost's server log level
+to Debug for diagnostic messages.
+
+## Limitations
+
+- **Single server node.** Review decisions are serialized with an in-process
+  lock, so **Lock thread** and **Don't lock** have exactly one winner only when
+  Mattermost runs on one node.
+- Mattermost notifies plugins only after a reaction is saved, so unauthorized
+  lock reactions are removed afterwards. If removal fails, the reaction may
+  remain and restrict the thread; check the error channel and unlock it.
+- Locking and posting are not atomic; concurrent operations can race. If a
+  root post's reactions cannot be loaded, replies are allowed and the failure
+  is reported.
+- Automatic unfollowing cannot prevent every notification or follow.
+
+See [IMPLEMENTATION.md](IMPLEMENTATION.md) for design and internals.

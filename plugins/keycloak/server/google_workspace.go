@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -287,7 +288,7 @@ func googleOrgUnitKeys(units []string) []string {
 	return keys
 }
 
-func randomPassword(length int) string {
+func randomPassword(length int) (string, error) {
 	if length < 4 {
 		length = 4
 	}
@@ -302,16 +303,35 @@ func randomPassword(length int) string {
 	groups := []string{upper, lower, digits, symbols}
 	alphabet := upper + lower + digits + symbols
 	password := make([]byte, length)
-	random := make([]byte, length)
-	_, _ = rand.Read(random)
-
+	index := func(size int) (int, error) {
+		value, err := rand.Int(rand.Reader, big.NewInt(int64(size)))
+		if err != nil {
+			return 0, fmt.Errorf("generate temporary password: %w", err)
+		}
+		return int(value.Int64()), nil
+	}
 	for i := range password {
-		password[i] = alphabet[int(random[i])%len(alphabet)]
+		position, err := index(len(alphabet))
+		if err != nil {
+			return "", err
+		}
+		password[i] = alphabet[position]
 	}
 	for i, group := range groups {
-		password[i] = group[int(random[i])%len(group)]
+		position, err := index(len(group))
+		if err != nil {
+			return "", err
+		}
+		password[i] = group[position]
 	}
-	return string(password)
+	for i := len(password) - 1; i > 0; i-- {
+		j, err := index(i + 1)
+		if err != nil {
+			return "", err
+		}
+		password[i], password[j] = password[j], password[i]
+	}
+	return string(password), nil
 }
 
 func (p *Plugin) migrationMattermostUser(reference string) (*model.User, error) {

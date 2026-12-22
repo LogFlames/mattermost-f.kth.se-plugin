@@ -103,7 +103,8 @@ func AccessToken(serviceAccountKey, adminEmail string, scopes []string) (string,
 		return "", fmt.Errorf("create Google token request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := DoWithRetry(&http.Client{Timeout: 15 * time.Second}, request)
+	// Token requests are side-effect free, so transient failures may be replayed.
+	response, err := doWithRetry(&http.Client{Timeout: 15 * time.Second}, request, true)
 	if err != nil {
 		return "", fmt.Errorf("request Google access token: %w", err)
 	}
@@ -150,7 +151,7 @@ func Request(serviceAccountKey, adminEmail, method, endpoint string, payload, re
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := DoWithRetry(&http.Client{Timeout: 15 * time.Second}, request)
+	response, err := doWithRetry(&http.Client{Timeout: 15 * time.Second}, request, idempotent(method))
 	if err != nil {
 		return fmt.Errorf("call Google API: %w", err)
 	}

@@ -267,13 +267,14 @@ func TestNotificationFreeJoinDuringInitialBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	api.members = append(api.members, model.ChannelMember{UserId: "bob"})
-	if err := p.reconcileChannel(channel, true); err != nil {
+	role := true
+	if err := p.reconcileChannelWithInitialRole(channel, true, &role); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.processEvents(); err != nil {
 		t.Fatal(err)
 	}
-	if len(api.updates) != 1 || api.updates["bob"]["desktop"] != "mention" {
+	if len(api.updates) != 2 || api.updates["alice"]["desktop"] != "mention" || api.updates["bob"]["desktop"] != "mention" {
 		t.Fatalf("baseline join updates: %#v", api.updates)
 	}
 	api.updates = make(map[string]map[string]string)

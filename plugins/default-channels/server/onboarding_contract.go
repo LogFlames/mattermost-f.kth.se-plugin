@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"io"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
 	"net/http"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/defaultchannels"
@@ -40,14 +40,7 @@ func (p *Plugin) serveOnboardingContract(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		var input defaultchannels.CategoryPlacement
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || !model.IsValidId(input.UserID) || !model.IsValidId(input.ChannelID) {
-			http.Error(w, "Invalid placement request", http.StatusBadRequest)
-			return
-		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
+		if err := httputil.DecodeStrict(http.MaxBytesReader(w, r.Body, 4096), &input); err != nil || !model.IsValidId(input.UserID) || !model.IsValidId(input.ChannelID) {
 			http.Error(w, "Invalid placement request", http.StatusBadRequest)
 			return
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -48,8 +49,12 @@ func TestOnboardingContract(t *testing.T) {
 		t.Fatalf("message utilities placement got %d", got)
 	}
 	w = request(http.MethodPost, defaultchannels.Placement, defaultchannels.KeycloakID, body)
-	if w.Code != http.StatusOK || len(api.kv) != 1 {
-		t.Fatalf("placement not queued: %d %s jobs=%d", w.Code, w.Body.String(), len(api.kv))
+	if w.Code != http.StatusOK || len(api.kv) != 0 || len(p.categoryDirty) != 1 {
+		t.Fatalf("placement was not coalesced: %d %s jobs=%d dirty=%d", w.Code, w.Body.String(), len(api.kv), len(p.categoryDirty))
+	}
+	p.flushCategoryDirtyJobs(context.Background())
+	if len(api.kv) != 1 {
+		t.Fatalf("coalesced placement was not persisted: jobs=%d", len(api.kv))
 	}
 	for _, data := range api.kv {
 		var job categoryJob
@@ -61,8 +66,12 @@ func TestOnboardingContract(t *testing.T) {
 		}
 	}
 	api.failSave = true
-	if got := request(http.MethodPost, defaultchannels.Placement, defaultchannels.KeycloakID, body).Code; got != http.StatusServiceUnavailable {
-		t.Fatalf("queue failure returned %d", got)
+	if got := request(http.MethodPost, defaultchannels.Placement, defaultchannels.KeycloakID, body).Code; got != http.StatusOK {
+		t.Fatalf("coalesced placement request returned %d", got)
+	}
+	p.flushCategoryDirtyJobs(context.Background())
+	if len(p.categoryDirty) != 1 {
+		t.Fatal("failed persistence did not retain dirty work")
 	}
 	api.failSave = false
 	api.members = nil

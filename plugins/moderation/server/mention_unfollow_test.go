@@ -24,6 +24,7 @@ type unfollowTestAPI struct {
 	siteURL     string
 	revoked     string
 	denyPosting bool
+	kvSets      int
 }
 
 func (a *unfollowTestAPI) HasPermissionToChannel(_ string, _ string, permission *model.Permission) bool {
@@ -47,8 +48,9 @@ func (a *unfollowTestAPI) GetPostsForChannel(string, int, int) (*model.PostList,
 func (a *unfollowTestAPI) GetPostThread(string) (*model.PostList, *model.AppError) {
 	return a.thread, nil
 }
-func (a *unfollowTestAPI) GetChannelMembers(string, int, int) (model.ChannelMembers, *model.AppError) {
-	return a.members, nil
+func (a *unfollowTestAPI) GetChannelMembers(_ string, page, perPage int) (model.ChannelMembers, *model.AppError) {
+	start := min(page*perPage, len(a.members))
+	return a.members[start:min(start+perPage, len(a.members))], nil
 }
 func (a *unfollowTestAPI) GetChannelMember(_ string, userID string) (*model.ChannelMember, *model.AppError) {
 	for _, member := range a.members {
@@ -97,6 +99,12 @@ func (a *unfollowTestAPI) KVList(page, perPage int) ([]string, *model.AppError) 
 	return keys[start:min(start+perPage, len(keys))], nil
 }
 
+func (a *unfollowTestAPI) KVSet(key string, value []byte) *model.AppError {
+	a.kvSets++
+	a.values[key] = bytes.Clone(value)
+	return nil
+}
+
 func (a *unfollowTestAPI) KVCompareAndSet(key string, old, updated []byte) (bool, *model.AppError) {
 	if !bytes.Equal(a.values[key], old) {
 		return false, nil
@@ -135,6 +143,7 @@ func TestUnfollowProtectsIdentifiableFollowers(t *testing.T) {
 			} else {
 				_, _ = w.Write([]byte(`{"last_viewed_at":0}`))
 			}
+
 			return
 		}
 		if r.Method != http.MethodDelete {
@@ -172,8 +181,79 @@ func TestUnfollowProtectsIdentifiableFollowers(t *testing.T) {
 	if err != nil || !done || len(targets) != 1 || !strings.Contains(targets[0], target) {
 		t.Fatalf("unexpected unfollow outcome: done=%t err=%v targets=%v", done, err, targets)
 	}
-	if !job.Handled[target] || len(api.values[unfollowJobPrefix+job.ID]) == 0 {
-		t.Fatal("successful progress was not persisted")
+	if !job.Handled[target] {
+		t.Fatal("successful progress was not recorded")
+	}
+}
+
+func TestUnfollowProgressIsSavedOncePerPage(t *testing.T) {
+	p, api, job := newUnfollowTest()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasSuffix(r.URL.Path, "/users/me") {
+				_ = json.NewEncoder(w).Encode(map[string]string{"id": p.unfollowBot.UserId})
+				return
+			}
+			_, _ = w.Write([]byte(`{"last_viewed_at":0}`))
+			return
+		}
+		if r.Method != http.MethodDelete {
+			t.Errorf("unexpected method %s", r.Method)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	api.siteURL = server.URL
+	api.users[p.unfollowBot.UserId] = &model.User{Id: p.unfollowBot.UserId, IsBot: true, Roles: "system_user system_admin"}
+	for i := 0; i < unfollowPageSize+1; i++ {
+		id := model.NewId()
+		api.members = append(api.members, model.ChannelMember{UserId: id, ChannelId: job.ChannelID})
+		api.users[id] = &model.User{Id: id, Username: "member-" + id}
+	}
+	if err := p.saveUnfollowJob(job); err != nil {
+		t.Fatal(err)
+	}
+	startingWrites := api.kvSets
+
+	p.runUnfollowJobs(context.Background())
+	writes := api.kvSets - startingWrites
+	if writes != 1 {
+		t.Fatalf("completed page caused %d KV writes, want one progress checkpoint", writes)
+	}
+	var persisted unfollowJob
+	if err := json.Unmarshal(api.values[unfollowJobPrefix+job.ID], &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted.Handled) != unfollowPageSize || persisted.Page != 1 {
+		t.Fatalf("saved progress = %+v; want %d handled, page 1", persisted, unfollowPageSize)
+	}
+}
+
+func TestUserMentionKeysRequireExactMentionTokens(t *testing.T) {
+	user := &model.User{
+		Username:    "different",
+		NotifyProps: map[string]string{model.MentionKeysNotifyProp: "alias, a phrase, @explicit"},
+	}
+	for _, test := range []struct {
+		message string
+		want    bool
+	}{
+		{"@explicit", true},
+		{"@alias", true},
+		{"explicit", false},
+		{"@aliasx", false},
+		{"@aliasö", false},
+		{"the alias", true},
+		{"hello, a phrase!", true},
+		{"malias", false},
+		{"email@alias", false},
+	} {
+		post := &model.Post{Id: model.NewId(), Message: test.message}
+		thread := &model.PostList{Posts: map[string]*model.Post{post.Id: post}}
+		if got := userMentioned(user, mentionedNames(thread), thread); got != test.want {
+			t.Errorf("userMentioned(%q) = %t; want %t", test.message, got, test.want)
+		}
 	}
 }
 

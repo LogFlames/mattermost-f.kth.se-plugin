@@ -75,7 +75,65 @@ it('offers only public channels when publicOnly is set', async () => {
         jest.runAllTimers();
         await Promise.resolve();
     });
+
     expect(callback).toHaveBeenCalledWith([expect.objectContaining({id: 'public'})]);
+    unmount(container);
+    container.remove();
+    jest.useRealTimers();
+});
+
+it('tolerates a channel whose team is missing from the current team page', async () => {
+    jest.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const actions = {
+        searchChannels: jest.fn().mockResolvedValue({data: [{id: 'channel', type: 'O', team_id: 'old-team'}]}),
+        getTeams: jest.fn().mockResolvedValue({data: []}),
+    };
+    const callback = jest.fn();
+    const input = React.createRef();
+    render(
+        <ChannelsInput
+            ref={input}
+            actions={actions}
+        />,
+        container,
+    );
+    await act(async () => {
+        input.current.searchChannels('test', callback);
+        jest.runAllTimers();
+        await Promise.resolve();
+    });
+    expect(callback).toHaveBeenCalledWith([expect.objectContaining({id: 'channel', team_display_name: 'old-team'})]);
+    unmount(container);
+    container.remove();
+    jest.useRealTimers();
+});
+
+it('returns no options when the channel or team request rejects', async () => {
+    jest.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const actions = {
+        searchChannels: jest.fn().mockRejectedValue(new Error('network failure')),
+        getTeams: jest.fn().mockResolvedValue({data: []}),
+    };
+    const callback = jest.fn();
+    const input = React.createRef();
+    render(
+        <ChannelsInput
+            ref={input}
+            actions={actions}
+        />,
+        container,
+    );
+    await act(async () => {
+        input.current.searchChannels('test', callback);
+        jest.runAllTimers();
+        await Promise.resolve();
+        await Promise.resolve();
+    });
+    expect(callback).toHaveBeenCalledWith([]);
     unmount(container);
     container.remove();
     jest.useRealTimers();

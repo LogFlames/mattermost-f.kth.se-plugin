@@ -91,7 +91,9 @@ func TestMessageProtection(t *testing.T) {
 			p, api := newTestPlugin()
 			call := func(post *model.Post) (*model.Post, string) {
 				if update {
-					return p.MessageWillBeUpdated(nil, post, post.Clone())
+					old := post.Clone()
+					old.Message = "previous message"
+					return p.MessageWillBeUpdated(nil, post, old)
 				}
 				return p.MessageWillBePosted(nil, post)
 			}
@@ -154,6 +156,15 @@ func TestMessageProtection(t *testing.T) {
 				t.Fatal("disabled protection modified a message")
 			}
 		})
+	}
+}
+
+func TestMessageUpdateWithUnchangedTextDoesNotLookUpChannel(t *testing.T) {
+	p, api := newTestPlugin()
+	post := &model.Post{Id: "post", UserId: "user", ChannelId: "missing", Message: "unchanged"}
+	got, reason := p.MessageWillBeUpdated(nil, post, post.Clone())
+	if got != post || reason != "" || len(api.logs) != 0 || len(api.reports) != 0 {
+		t.Fatalf("unchanged edit triggered processing: got=%+v reason=%q logs=%v reports=%v", got, reason, api.logs, api.reports)
 	}
 }
 

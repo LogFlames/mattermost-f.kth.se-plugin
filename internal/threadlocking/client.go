@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
+
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -32,6 +34,9 @@ type Response struct {
 
 // Set changes thread locking using the caller plugin's configured authority.
 func Set(api plugin.API, postID string, locked bool) (*Response, error) {
+	if !model.IsValidId(postID) {
+		return nil, fmt.Errorf("invalid thread locking post ID")
+	}
 	data, err := json.Marshal(Request{Version: Version, PostID: postID, Locked: &locked})
 	if err != nil {
 		return nil, fmt.Errorf("encode thread locking request: %w", err)
@@ -57,12 +62,10 @@ func Set(api plugin.API, postID string, locked bool) (*Response, error) {
 		RootID  string `json:"root_id"`
 		Changed *bool  `json:"changed"`
 	}
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
-	if err := decoder.Decode(&result); err != nil {
+	if err := httputil.DecodeValue(io.LimitReader(response.Body, 4096), &result); err != nil {
 		return nil, fmt.Errorf("invalid thread locking response: %w", err)
 	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF || result.Version != Version || !model.IsValidId(result.RootID) || result.Changed == nil {
+	if result.Version != Version || !model.IsValidId(result.RootID) || result.Changed == nil {
 		return nil, fmt.Errorf("incompatible thread locking response")
 	}
 	return &Response{Version: result.Version, RootID: result.RootID, Changed: *result.Changed}, nil

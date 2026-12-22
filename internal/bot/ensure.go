@@ -2,8 +2,11 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -20,7 +23,30 @@ func EnsureAllowExisting(api plugin.API, desired model.Bot) (*model.Bot, error) 
 	return ensure(api, desired, true)
 }
 
+// EnsureSystemAdmin ensures a bot owned by this plugin and grants it the system administrator role.
+func EnsureSystemAdmin(api plugin.API, desired model.Bot) (*model.Bot, error) {
+	account, err := ensure(api, desired, false)
+	if err != nil {
+		return nil, err
+	}
+	user, appErr := api.GetUser(account.UserId)
+	if appErr != nil || user == nil {
+		return nil, fmt.Errorf("load bot %q user: %v", desired.Username, appErr)
+	}
+	roles := strings.Fields(user.GetRawRoles())
+	if !slices.Contains(roles, model.SystemAdminRoleId) {
+		roles = append(roles, model.SystemAdminRoleId)
+		if _, appErr = api.UpdateUserRoles(user.Id, strings.Join(roles, " ")); appErr != nil {
+			return nil, fmt.Errorf("grant bot %q system administrator role: %w", desired.Username, appErr)
+		}
+	}
+	return account, nil
+}
+
 func ensure(api plugin.API, desired model.Bot, allowExisting bool) (*model.Bot, error) {
+	if api == nil || strings.TrimSpace(desired.Username) == "" {
+		return nil, errors.New("bot setup requires an API and a username")
+	}
 	lock, err := cluster.NewMutex(api, "bot_setup_"+desired.Username)
 	if err != nil {
 		return nil, err

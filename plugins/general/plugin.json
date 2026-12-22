@@ -48,7 +48,7 @@
                 "settings": [
                     {"key": "OnboardingEnabled", "display_name": "Enable onboarding", "type": "bool", "default": false, "help_text": "Only newly created users are considered."},
                     {"key": "OnboardingAuthMethods", "display_name": "Authentication methods", "type": "custom", "help_text": "Select the Mattermost authentication methods to include. No methods are selected by default."},
-                    {"key": "OnboardingDefaultTeams", "display_name": "Default teams", "type": "custom", "help_text": "Selected users are added to these teams in order. Failed onboarding is retried for up to 24 hours."}
+                    {"key": "OnboardingDefaultTeams", "display_name": "Default teams", "type": "custom", "help_text": "Selected users are added to these teams in order when their account is created. Failures are reported and not retried."}
                 ]
             },
             {
@@ -99,7 +99,7 @@
                         "display_name": "Enable moderator reminders",
                         "type": "bool",
                         "default": false,
-                        "help_text": "This module complains at posts that are not in the correct format (uses @moderator-bot as a front man)."
+                        "help_text": "Send an ephemeral reminder when a post does not match the configured format."
                     },
                     {
                         "key": "ModeratorBot_Channels",

@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-func TestNotificationFreeRapidRejoin(t *testing.T) {
+func TestNotificationFreeRapidRejoinUsesCurrentMembership(t *testing.T) {
 	p, api, channel := notificationFreeTestPlugin()
 	api.members[0].SchemeAdmin = true
 	if err := p.reconcileChannel(channel, true); err != nil {
@@ -19,7 +19,8 @@ func TestNotificationFreeRapidRejoin(t *testing.T) {
 	if err := p.processEvents(); err != nil {
 		t.Fatal(err)
 	}
-	if len(api.updates) != 1 || api.updates["alice"]["desktop"] != "mention" {
-		t.Fatalf("rejoin updates: %#v", api.updates)
+	state, err := p.loadState(channel.Id)
+	if err != nil || !state.Members["alice"] || len(api.updates) != 0 {
+		t.Fatalf("reconciled current membership: state=%+v updates=%#v err=%v", state, api.updates, err)
 	}
 }

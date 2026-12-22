@@ -12,6 +12,8 @@ import {wrappedSelectStyles} from '../select_styles';
 export default class ChannelsInput extends React.PureComponent {
     static propTypes = {
         placeholder: PropTypes.string,
+        id: PropTypes.string,
+        'aria-label': PropTypes.string,
         channels: PropTypes.array,
         onChange: PropTypes.func,
         onInputChange: PropTypes.func,
@@ -74,17 +76,34 @@ export default class ChannelsInput extends React.PureComponent {
                 callback([]);
                 return;
             }
+            if (!Array.isArray(channelsData) || !Array.isArray(teamsData)) {
+                // eslint-disable-next-line no-console
+                console.error('Invalid channel or team response in dropdown.');
+                callback([]);
+                return;
+            }
 
-            // eslint-disable-next-line max-nested-callbacks
-            const data = channelsData.filter((channel) => !this.props.publicOnly || channel.type === 'O').map((channel) => {
-                return {
+            const teamsById = new Map();
+            for (const team of teamsData) {
+                teamsById.set(team.id, team);
+            }
+            const data = [];
+            for (const channel of channelsData) {
+                if (this.props.publicOnly && channel.type !== 'O') {
+                    continue;
+                }
+                const team = teamsById.get(channel.team_id);
+                data.push({
                     ...channel,
-                    // eslint-disable-next-line max-nested-callbacks
-                    team_display_name: teamsData.find((team) => team.id === channel.team_id).display_name,
-                };
-            });
+                    team_display_name: team?.display_name || channel.team_id || '',
+                });
+            }
 
             callback(data);
+        }).catch((error) => {
+            // eslint-disable-next-line no-console
+            console.error('Could not load channel selector options.', error);
+            callback([]);
         });
     }, 150);
 
@@ -103,6 +122,8 @@ export default class ChannelsInput extends React.PureComponent {
                 openMenuOnClick={false}
                 isClearable={this.props.isMulti === false}
                 placeholder={this.props.placeholder}
+                inputId={this.props.id}
+                aria-label={this.props['aria-label'] || this.props.placeholder}
                 value={this.props.channels}
                 components={{DropdownIndicator: () => null, IndicatorSeparator: () => null}}
                 menuPortalTarget={document.body}

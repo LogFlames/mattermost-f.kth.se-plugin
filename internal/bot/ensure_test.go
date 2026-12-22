@@ -137,3 +137,9 @@ func TestEnsureReportsProfileUpdateFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureRejectsMissingUsername(t *testing.T) {
+	if _, err := Ensure(&botTestAPI{}, model.Bot{}); err == nil {
+		t.Fatal("expected an error for an empty username")
+	}
+}

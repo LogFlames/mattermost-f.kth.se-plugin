@@ -12,8 +12,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/kvutil"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mentions"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
@@ -67,24 +70,12 @@ func (p *Plugin) setupUnfollowBot() error {
 	if _, err := p.unfollowSiteURL(); err != nil {
 		return err
 	}
-	account, err := bot.Ensure(p.API, model.Bot{
+	account, err := bot.EnsureSystemAdmin(p.API, model.Bot{
 		Username: "f.kth.se-moderation-unfollow-bot", DisplayName: "Thread notification protection",
 		Description: "Protects new threads from automatic channel-mention follows.",
 	})
 	if err != nil {
 		return err
-	}
-	user, appErr := p.API.GetUser(account.UserId)
-	if appErr != nil || user == nil {
-		return fmt.Errorf("load unfollow bot user: %v", appErr)
-	}
-	roles := strings.Fields(user.GetRawRoles())
-	if !slices.Contains(roles, model.SystemAdminRoleId) {
-		roles = append(roles, model.SystemAdminRoleId)
-		user, appErr = p.API.UpdateUserRoles(user.Id, strings.Join(roles, " "))
-		if appErr != nil || user == nil {
-			return fmt.Errorf("grant unfollow bot system administrator role: %v", appErr)
-		}
 	}
 	// REST authentication is deferred to the job worker: the server's HTTP
 	// listener is often not reachable yet during plugin activation (HTTP 502).
@@ -302,7 +293,7 @@ func (r *unfollowREST) ensureSession(ctx context.Context) error {
 	return nil
 }
 
-var individualMentionPattern = regexp.MustCompile(`(?i)@([a-z0-9][a-z0-9._-]*)`)
+var individualMentionPattern = regexp.MustCompile(`(?i)(?:^|[^\pL\pN._-])@([\pL\pN][\pL\pN._-]*)`)
 
 func mentionedNames(thread *model.PostList) map[string]bool {
 	names := make(map[string]bool)
@@ -359,9 +350,17 @@ func userMentioned(user *model.User, names map[string]bool, thread *model.PostLi
 		return true
 	}
 	for _, key := range user.GetMentionKeys() {
-		key = strings.ToLower(key)
+		if alias, explicit := strings.CutPrefix(key, "@"); explicit {
+			if names[alias] {
+				return true
+			}
+			continue
+		}
+		if names[key] {
+			return true
+		}
 		for _, post := range thread.Posts {
-			if post != nil && post.DeleteAt == 0 && strings.Contains(strings.ToLower(post.Message), key) {
+			if post != nil && post.DeleteAt == 0 && containsMentionKey(strings.ToLower(post.Message), key) {
 				return true
 			}
 		}
@@ -369,22 +368,30 @@ func userMentioned(user *model.User, names map[string]bool, thread *model.PostLi
 	return false
 }
 
+func containsMentionKey(message, key string) bool {
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || r == '_' }
+	for offset := 0; offset < len(message); {
+		index := strings.Index(message[offset:], key)
+		if index < 0 {
+			return false
+		}
+		start := offset + index
+		before, _ := utf8.DecodeLastRuneInString(message[:start])
+		after, _ := utf8.DecodeRuneInString(message[start+len(key):])
+		if before != '@' && !word(before) && !word(after) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(message[start:])
+		offset = start + size
+	}
+	return false
+}
+
 func (p *Plugin) runUnfollowJobs(ctx context.Context) {
-	var keys []string
-	for page := 0; ; page++ {
-		batch, appErr := p.API.KVList(page, unfollowPageSize)
-		if appErr != nil {
-			p.reportError("Could not list unfollow jobs", "error", appErr)
-			return
-		}
-		for _, key := range batch {
-			if strings.HasPrefix(key, unfollowJobPrefix) {
-				keys = append(keys, key)
-			}
-		}
-		if len(batch) < unfollowPageSize {
-			break
-		}
+	keys, err := kvutil.ListKeys(p.API, unfollowJobPrefix, unfollowPageSize)
+	if err != nil {
+		p.reportError("Could not list unfollow jobs", "error", err)
+		return
 	}
 	rest := &unfollowREST{plugin: p}
 	defer rest.close()
@@ -586,10 +593,9 @@ func (p *Plugin) runUnfollowJob(ctx context.Context, rest *unfollowREST, job *un
 			job.Handled = make(map[string]bool)
 		}
 		job.Handled[member.UserId] = true
-		if err := p.saveUnfollowJob(job); err != nil {
-			return false, fmt.Errorf("save unfollow progress after user %s: %w", member.UserId, err)
-		}
 	}
+	// runUnfollowJobs saves the handled set once after this page. Replaying a
+	// successful DELETE after a crash is safe.
 	job.Attempts = 0
 	job.Page++
 	job.NextAttempt = 0

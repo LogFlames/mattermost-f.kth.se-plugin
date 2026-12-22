@@ -1,17 +1,15 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/onboarding"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -44,8 +42,6 @@ type Plugin struct {
 	pluginBot               model.Bot
 	emojiRegexes            []*regexp.Regexp
 	reporter                reporting.Reporter
-	workers                 *worker.Group
-	onboardingWake          chan struct{}
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -115,28 +111,16 @@ func (p *Plugin) OnActivate() error {
 	for _, command := range []*model.Command{
 		p.massAddCommand(),
 		{Trigger: "team", AutoComplete: true, AutoCompleteHint: "join|leave|list", AutoCompleteDesc: "Join, leave, or list teams"},
-		{Trigger: "member", AutoComplete: true, AutoCompleteHint: "add|remove @<user> [team]", AutoCompleteDesc: "Add or remove a member from a team (team admins only)"},
+		{Trigger: "member", AutoComplete: true, AutoCompleteHint: "add|remove @<user> [team]", AutoCompleteDesc: "Add or remove a member from a team (requires team member management permission)"},
 	} {
 		if err := p.API.RegisterCommand(command); err != nil {
 			return err
 		}
 	}
-	p.onboardingWake = make(chan struct{}, 1)
-	p.workers = worker.Start(context.Background(), func(ctx context.Context) {
-		for {
-			p.runOnboardingRetries(ctx)
-			if _, ok := worker.Wait(ctx, p.onboardingWake, 30*time.Second); !ok {
-				return
-			}
-		}
-	})
 	return nil
 }
 
 func (p *Plugin) OnDeactivate() error {
-	if p.workers != nil {
-		p.workers.Stop()
-	}
 	return nil
 }
 
@@ -173,13 +157,15 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 	if user == nil || user.IsBot || user.DeleteAt != 0 || !p.getConfiguration().onboards(user.AuthService) {
 		return
 	}
-	if err := p.queueOnboarding(user); err != nil {
-		p.reportError("Could not queue onboarding", "user_id", user.Id, "error", err)
-		return
+	config := p.getConfiguration()
+	teams, err := onboarding.GetTeams(p.API, slices.Clone(config.OnboardingDefaultTeams))
+	if err == nil {
+		err = onboarding.AddUserToTeams(p.API, user.Id, teams, func() bool {
+			return p.getConfiguration().onboards(user.AuthService)
+		})
 	}
-	select {
-	case p.onboardingWake <- struct{}{}:
-	default:
+	if err != nil {
+		p.reportError("Could not onboard user", "user_id", user.Id, "error", err)
 	}
 }
 

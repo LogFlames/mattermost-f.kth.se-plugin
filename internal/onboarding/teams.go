@@ -25,7 +25,10 @@ func GetTeams(api plugin.API, teamIDs []string) ([]*model.Team, error) {
 	return teams, nil
 }
 
-func AddUserToTeams(api plugin.API, userID string, teams []*model.Team, enabled func() bool) error {
+// AddUserToTeams adds the user to each team, stopping once stillEnabled reports
+// false. A nil stillEnabled never stops early.
+func AddUserToTeams(api plugin.API, userID string, teams []*model.Team, stillEnabled func() bool) error {
+	enabled := func() bool { return stillEnabled == nil || stillEnabled() }
 	var firstErr error
 	for _, team := range teams {
 		if !enabled() {

@@ -1,8 +1,9 @@
 import React from 'react';
 
 import manifest from '../../plugin.json';
-import {SelectChannel, SelectTeams} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import {SelectTeams} from '../../../../webapp/src/shared/components/admin_settings/selectors';
 import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
+import {registerReportingSettings, registerSettings} from '../../../../webapp/src/shared/register_settings';
 
 const DefaultChannelsSettings = lazyComponent(() => import('./components/default_channels_settings'));
 
@@ -15,10 +16,11 @@ const TeamDefaultChannels = (props) => (
 
 class Plugin {
     initialize(registry) {
-        registry.registerAdminConsoleCustomSetting('ErrorChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('DefaultChannels_JoinLeaveFreeTeams', SelectTeams, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('DefaultChannels_Custom', TeamDefaultChannels);
+        registerReportingSettings(registry);
+        registerSettings(registry, {
+            DefaultChannels_JoinLeaveFreeTeams: SelectTeams,
+            DefaultChannels_Custom: [TeamDefaultChannels, {}],
+        });
     }
 }
 

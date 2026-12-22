@@ -1,47 +1,210 @@
 # Google Groups
 
-Manage Google Groups with `/google group` or `/ggroup`, and synchronize group
-membership with Mattermost teams, channels and usergroups. Requires Mattermost
-11.11 or later.
+Use Google Workspace groups from Mattermost: add group members to channels and
+teams once or on a schedule, keep Mattermost usergroups in sync with Google
+Groups, and manage Google Group membership with `/google group` (alias
+`/ggroup`).
 
-Install webapp dependencies, build with `make -C plugins/google-groups dist`,
-then upload and enable the bundle. Configure a delegated service account,
-domains, administrator and sync options in the System Console. The
-`f.kth.se-groups-bot` posts reports and must be able to post in the report
-channel. Group management uses Cloud Identity and the caller's delegated
-account; channel sync also reads derived membership through the Directory API.
+## Requirements
 
-Group aliases in the System Console supersede the actual lookup: with the
-alias `fn` for `generalsekreterare`, commands naming `fn` use
-`generalsekreterare` even if a group `fn` exists. Group details confirmations
-also show the group description when it is not empty.
+- Mattermost 11.11 or later. Build and upload the bundle as described in the
+  [repository README](../../README.md#build-and-deploy).
+- A Google Cloud service account with **domain-wide delegation** for these
+  scopes, and the **Cloud Identity API** enabled in its project:
+  - `https://www.googleapis.com/auth/admin.directory.group.readonly`
+  - `https://www.googleapis.com/auth/admin.directory.user.readonly`
+  - `https://www.googleapis.com/auth/cloud-identity.groups.readonly`
+  - `https://www.googleapis.com/auth/cloud-identity.groups`
+- Mattermost users are matched to Google accounts by email address.
+- Do not run it alongside the old monolithic plugin; commands and scheduled
+  jobs overlap. Configuration and sync state are not migrated.
 
-The optional audit channel has four cumulative audit levels, plus **None**
-(the default) to disable audit posts:
+## Features
 
-- **Large actions only** records confirmed team or channel operations on a
-  group with more members than the team admin size threshold, including manual
-  syncs. For a sync of multiple groups, any one group exceeding the threshold
-  makes it a large action. The verified group size, not the number of members
-  actually changed, is used.
-- **Large actions and sync starts/stops** also records configured team,
-  channel and usergroup syncs being added or removed, and team/channel syncs
-  stopped by expiry or an inactive target. Usergroup configuration changes
-  do not identify the administrator who saved them.
-- **All user actions** also records other confirmed changes, manual usergroup
-  sync runs, group member and sync list views, and sync overview views. Failed
-  confirmations and incomplete manual usergroup runs are identified as such.
-- **All actions, including scheduled sync changes** also records
-  automatic membership changes, including partial changes. Unchanged syncs do
-  not produce membership-change posts.
+`/ggroup ...` is equivalent to `/google group ...`. Group arguments may omit the
+domain: `team` means `team@<Organization domain>`. **Group aliases** take
+precedence over real groups. Every change opens a confirmation dialog showing
+the group, its member count, and the first five members; confirmations expire
+after five minutes and the group is re-read before applying.
 
-Automatic usergroup syncs include startup and configuration-triggered runs.
-Error reporting is separate from the audit level. Clear the audit channel to
-disable audit posts entirely; ensure the bot can post to the configured channel.
+### One-off channel and team changes
 
-Do not run this plugin alongside the old monolith: commands and scheduled jobs
-overlap. Fresh installs only; configuration and sync state are not migrated.
+| Command | Effect |
+|---|---|
+| `/google group add <group>` | Add the group's users to the current channel. |
+| `/google group remove <group>` | Remove the group's users from the current channel (never you). |
+| `/google group team add <group>` | Add the group's users to the current team. |
+| `/google group team remove <group>` | Remove the group's users from the current team (never you). |
 
-For channel leave and re-addition policy options, see [readded.md](readded.md).
+Direct and nested (indirect) group members are included; only users are
+added, never groups. Channel additions only include users already in the team.
+An active sync may add removed users again.
 
-See the [Google Groups configuration and operations guide](../../README.md#google-groups).
+### Recurring syncs
+
+| Command | Effect |
+|---|---|
+| `/google group sync start <group> <YYYY-MM-DD> [--also-invite-to-team]` | Add group users to the current channel now, then on schedule until 23:59:59 UTC on the date. The flag also creates a team sync, run first. |
+| `/google group team sync start <group> <YYYY-MM-DD>` | The same for the current team. |
+| `/google group sync stop <group>`, `/google group team sync stop <group>` | Stop future additions. |
+| `/google group sync list` | Active syncs for the current channel and team, with creator, scheduled Google account, expiry, and last/next run. |
+| `/google group sync now` | Run all active syncs for the current channel immediately, without changing schedules or deadlines. |
+
+- Syncs are **add-only**: nobody is removed by a sync or by stopping it, and
+  users who leave are added again while still eligible.
+- Users added by a later scheduled run, or a channel's `sync now`, receive a
+  DM from the plugin bot naming the group and the sync creator. The initial
+  run and one-off commands send no DM; a paired channel and team sync can send
+  two.
+- A sync is stopped automatically at its deadline or when its channel or team
+  is archived or deleted. Each target can have one sync per group; stop it to
+  change the deadline.
+- System admins can view all syncs across teams and stop them under
+  **Configured team and channel syncs** in the System Console.
+
+### Usergroup syncs
+
+Configured in the System Console, not by command. Each entry links a
+Mattermost `@usergroup` to a Google group; members are added and removed to
+match the group (including nested members), minus excluded users. They run
+daily at 17:23 Europe/Stockholm, on plugin start, and when the usergroup
+settings change, never expire, and use **Delegated administrator email**.
+Removing an entry leaves the current membership unchanged. Press **Sync now**
+to run the saved configuration immediately.
+
+With **Report usergroup changes instead**, nothing is changed; the bot keeps
+one report post per usergroup report channel up to date, plus an `@channel`
+alert that is replaced whenever a non-empty report changes and deleted once no
+changes remain. Changing the report channel leaves the old report and alert
+behind.
+
+### Google Group management
+
+| Command | Effect |
+|---|---|
+| `/google group manage <group> get` | List the group's direct members (users and groups), visible only to you. |
+| `/google group manage <group> add @<username>` | Add the user's Google account to the group as a member. |
+| `/google group manage <group> remove @<username>` | Remove the user's direct membership (not yourself). |
+
+Both you and the target user need an account in the organization domain.
+Google alone decides whether you may read or change the group, using your own
+account (never the administrator or fallback account), so group owners and
+managers can use this without admin rights.
+
+## Permissions
+
+| Action | Who can run it |
+|---|---|
+| Channel `add`/`remove` | Members of the channel with permission to manage its members. |
+| Team `add`/`remove` | Team or system admins who are members of the channel they run it in and have permission to add/remove team members. |
+| `sync start`, `sync now`, `sync list` | Team or system admins who are members of the current channel. Channel syncs also need channel member-management permission, team syncs need team add permission. `sync list` also needs access to every listed group. |
+| `sync stop` | The sync creator or a team/system admin, from the target channel (or any team channel for team syncs). No Google access needed. |
+| Deadline more than one year ahead (UTC) | System admins only. |
+| Groups above **Team admin group size threshold** (default 30) | Team or system admins. |
+| Groups above **System admin group size threshold** (default 100) | System admins only. |
+
+All commands must be run in an active public or private team channel. The
+size thresholds also apply to every scheduled run. Scheduled runs re-check
+that the creator is still a team admin, still has the needed Mattermost
+permissions, and can still see the group's direct members with their own
+Google account; if not, the run is skipped and an error is reported until
+access is restored or the sync expires.
+
+### Which Google account is used
+
+- Channel and team operations read the group as the caller's own account in
+  the **Organization domain**. Users without one use **Fallback account
+  email**. Users listed in **Administrator delegation users** use **Delegated
+  administrator email** instead.
+- If Google denies reading the full (nested) membership but the caller can see
+  the direct members, the read is retried as **Delegated administrator email**.
+- Scheduled runs use the account recorded when the sync started (including the
+  administrator account if it was needed). If the creator is later added to
+  **Administrator delegation users**, their syncs switch to the administrator
+  account.
+
+## Configuration
+
+**General**
+
+- **Error reporting channel**, **Audit channel**: optional; add
+  `@f.kth.se-groups-bot` so it can post. Restrict access to the error channel.
+- **Audit level** (each level includes the previous ones):
+  - **None** (default).
+  - **Large actions only**: confirmed operations, including manual syncs, on
+    groups larger than the team admin threshold (by group size, not by the
+    number of members changed).
+  - **Large actions and sync starts/stops**: also syncs added, stopped,
+    expired, or removed because their target became inactive, and usergroup
+    sync entries added or removed (without the editing admin's identity).
+  - **All user actions**: also all other confirmed changes, failed
+    confirmations, member and sync list views, sync overview views, and manual
+    usergroup runs.
+  - **All actions, including scheduled sync changes**: also automatic
+    membership changes, including partial ones; unchanged runs post nothing.
+
+**Google Workspace access**
+
+- **Service account JSON key**: the delegated service account's key.
+- **Delegated administrator email**: Workspace admin used for usergroup syncs
+  and, as described above, channel and team reads.
+- **Administrator delegation users**: Mattermost users whose channel and team
+  operations always use the administrator account.
+- **Organization domain** (default `fysiksektionen.se`): domain for user
+  accounts and for group names given without a domain.
+- **Alternate Mattermost email domain** (default `f.kth.se`): Mattermost
+  addresses in this domain are treated as the same local part in the
+  organization domain. If both addresses exist in Mattermost, the exact Google
+  address wins. Clear to disable.
+- **Group aliases**: e.g. alias `fn` → group `generalsekreterare` makes `fn`
+  resolve to `generalsekreterare@<domain>` even if a group `fn` exists.
+- **Fallback account email**: account used only to read groups for users
+  without an organization address. Never add it to a group.
+
+**Group management**: **Enable group management** (the `manage` commands).
+
+**Teams and channels**
+
+- **Enable team and channel group operations**: all other `/google group`
+  commands and recurring syncs.
+- **Team admin group size threshold**, **System admin group size threshold**:
+  see [Permissions](#permissions); non-negative, and the system admin value
+  must be at least the team admin value.
+- **Sync mode**: **Hourly** (default; at minute 23 of every hour) or
+  **Continuous**, which runs one team or channel sync at a time in rotation
+  (team syncs first), waiting **Continuous sync delay in seconds** (default 10)
+  after each, including failures. The sync list shows the minimum cycle length
+  (active syncs × delay); slow operations and expired syncs make it longer.
+  Mode changes apply without a restart.
+- **Channel sync addition DM**, **Team sync addition DM**: required
+  placeholders `{{channel}}` or `{{team}}`, and `{{creator}}`; the optional
+  `{{group}}` is appended if missing. Empty uses the default text.
+- **Configured team and channel syncs**: the system admin overview, grouped by
+  team, including expired syncs awaiting cleanup.
+
+**Usergroup sync**
+
+- **Enable usergroup sync**.
+- **Usergroup syncs**: rows of an existing `@usergroup`, a full Google group
+  address ending in `@fysiksektionen.se`, and excluded users. Each usergroup
+  may appear once.
+- **Report usergroup changes instead**, **Usergroup report channel ID**: the
+  report-only mode above; the channel is required in this mode.
+
+Example: to keep `@styrelsen` equal to `styrelsen@fysiksektionen.se` except
+for a technical account, add a row with usergroup `@styrelsen`, Google group
+`styrelsen@fysiksektionen.se`, and that user excluded.
+
+## Reporting and limitations
+
+- Error posts include identifiers such as group, channel, team, entry number,
+  and HTTP status; full errors stay in the server log. Notification DM
+  failures are reported but not retried, and the membership is kept.
+- Disabling a feature pauses its syncs. Deadlines are absolute: a sync that
+  expires while disabled does not run after re-enabling.
+- Failed scheduled channel and team syncs are retried on their next turn;
+  failed usergroup runs after one minute.
+- A server interruption right after posting a usergroup alert can leave an
+  untracked alert that must be deleted manually.
+
+See [IMPLEMENTATION.md](IMPLEMENTATION.md) for design and internals.

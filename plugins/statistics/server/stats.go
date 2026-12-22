@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
 	"net/http"
 	"net/url"
 	"sort"
@@ -172,13 +172,7 @@ func (p *Plugin) serveStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q statsRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&q); err != nil {
-		fail(http.StatusBadRequest, "Invalid statistics request.")
-		return
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if err := httputil.DecodeStrict(http.MaxBytesReader(w, r.Body, 32<<10), &q); err != nil {
 		fail(http.StatusBadRequest, "Invalid statistics request.")
 		return
 	}

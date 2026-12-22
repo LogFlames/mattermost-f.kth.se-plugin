@@ -22,6 +22,10 @@ func (p *Plugin) memberCommand(args *model.CommandArgs) (*model.CommandResponse,
 		if err != nil {
 			return nil, err
 		}
+		if channel == nil {
+			response.Text = "Could not load this channel. Please try again."
+			return response, nil
+		}
 		if channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate {
 			response.Text = "Specify the team or run /member from a team channel."
 			return response, nil
@@ -36,6 +40,10 @@ func (p *Plugin) memberCommand(args *model.CommandArgs) (*model.CommandResponse,
 		if err != nil {
 			return nil, err
 		}
+		if team == nil {
+			response.Text = fmt.Sprintf("Team %q was not found.", fields[3])
+			return response, nil
+		}
 		teamID = team.Id
 	}
 	team, err := p.API.GetTeam(teamID)
@@ -43,7 +51,7 @@ func (p *Plugin) memberCommand(args *model.CommandArgs) (*model.CommandResponse,
 		return nil, err
 	}
 	if team == nil || team.DeleteAt != 0 {
-		response.Text = fmt.Sprintf("Team %q was not found.", team.Name)
+		response.Text = fmt.Sprintf("Team %q was not found.", teamID)
 		return response, nil
 	}
 	teamID = team.Id

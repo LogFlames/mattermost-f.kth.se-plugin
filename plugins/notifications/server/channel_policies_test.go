@@ -57,7 +57,8 @@ func TestChannelPoliciesPreserveEachOthersPreferences(t *testing.T) {
 func TestDisabledPolicyDoesNotRunAfterWaitingForUpdateLock(t *testing.T) {
 	p := &Plugin{config: configuration{MutedChannelEnabled: true}}
 	api := &policyTestAPI{member: model.ChannelMember{NotifyProps: map[string]string{model.MarkUnreadNotifyProp: model.ChannelMarkUnreadAll}}}
-	p.notificationMu.Lock()
+	lock := p.notificationLock("channel", "user")
+	lock.Lock()
 	result := make(chan *model.AppError, 1)
 	go func() {
 		result <- p.mutedChannelDefinition().UpdateMember(api, "channel", "user", true)
@@ -65,7 +66,7 @@ func TestDisabledPolicyDoesNotRunAfterWaitingForUpdateLock(t *testing.T) {
 	p.mu.Lock()
 	p.config.MutedChannelEnabled = false
 	p.mu.Unlock()
-	p.notificationMu.Unlock()
+	lock.Unlock()
 	if err := <-result; err == nil {
 		t.Fatal("disabled policy succeeded")
 	}

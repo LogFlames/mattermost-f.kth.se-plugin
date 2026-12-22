@@ -86,3 +86,9 @@ test('adds and removes teams', async () => {
     fireEvent.click(container.querySelector('button[aria-label="Remove Alpha"]'));
     expect(onChange).toHaveBeenLastCalledWith('MentionLimits_Config', {defaults: {}, teams: {}});
 });
+
+test('removes an empty team override after its last setting is cleared', async () => {
+    await mount({defaults: {}, teams: {a: {deny: {private: {user: 80}}}}});
+    fireEvent.change(container.querySelector('input[aria-label="Alpha Deny Private Users"]'), {target: {value: ''}});
+    expect(onChange).toHaveBeenLastCalledWith('MentionLimits_Config', {defaults: {}, teams: {}});
+});

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,16 +19,18 @@ import (
 
 type digestTestAPI struct {
 	plugin.API
-	channels   map[string]*model.Channel
-	posts      map[string]*model.Post
-	postErrors map[string]*model.AppError
-	kv         map[string][]byte
-	creates    int
-	created    []*model.Post
-	kvGets     int
-	kvSetHook  func(string, []byte)
-	failBefore bool
-	failAfter  bool
+	channels      map[string]*model.Channel
+	posts         map[string]*model.Post
+	postErrors    map[string]*model.AppError
+	kv            map[string][]byte
+	creates       int
+	created       []*model.Post
+	kvGets        int
+	postPageReads int
+	postPageErrs  map[string]*model.AppError
+	postsHook     func()
+	failBefore    bool
+	failAfter     bool
 }
 
 func (a *digestTestAPI) GetChannel(id string) (*model.Channel, *model.AppError) {
@@ -49,6 +52,13 @@ func (a *digestTestAPI) GetPost(id string) (*model.Post, *model.AppError) {
 }
 
 func (a *digestTestAPI) GetPostsForChannel(channelID string, _, _ int) (*model.PostList, *model.AppError) {
+	a.postPageReads++
+	if a.postsHook != nil {
+		a.postsHook()
+	}
+	if err := a.postPageErrs[channelID]; err != nil {
+		return nil, err
+	}
 	list := &model.PostList{Posts: make(map[string]*model.Post)}
 	for id, post := range a.posts {
 		if post.ChannelId == channelID {
@@ -92,9 +102,6 @@ func (a *digestTestAPI) LogError(string, ...any) {}
 
 func (a *digestTestAPI) KVSet(key string, value []byte) *model.AppError {
 	a.kv[key] = value
-	if a.kvSetHook != nil {
-		a.kvSetHook(key, value)
-	}
 	return nil
 }
 
@@ -136,6 +143,14 @@ func testDigestPlugin(t *testing.T) (*Plugin, *digestTestAPI, digestState) {
 	return &Plugin{MattermostPlugin: plugin.MattermostPlugin{API: api}, config: config, botID: "bot", swedishBotID: "sv-bot", englishBotID: "en-bot"}, api, state
 }
 
+func TestReadStateRejectsJSONNull(t *testing.T) {
+	p, api, _ := testDigestPlugin(t)
+	api.kv["digest_state_daily"] = []byte("null")
+	if _, err := p.readState("daily"); err == nil {
+		t.Fatal("JSON null should not be treated as an uninitialized digest state")
+	}
+}
+
 func setDigestScheduleBefore(p *Plugin, cadence string, now time.Time) {
 	scheduled := now.Add(-10 * time.Minute)
 	switch cadence {
@@ -152,19 +167,22 @@ func TestPublishRunRecoversUnknownOutcomeWithoutDuplicate(t *testing.T) {
 	state.Pending.Parts = append(state.Pending.Parts, digestPart{
 		ID: model.NewId(), UserID: "en-bot", ChannelID: "daily-en", Message: "english digest",
 	})
+	if err := p.writeState("daily", state); err != nil {
+		t.Fatal(err)
+	}
 	api.failAfter = true
 	if err := p.publishRun("daily", &state); err == nil {
 		t.Fatal("unknown publication outcome should be reported")
 	}
 	var err error
 	state, err = p.readState("daily")
-	if err != nil || state.Pending == nil || !state.Pending.Parts[0].Attempted {
-		t.Fatalf("publication attempt was not persisted: %+v, %v", state, err)
+	if err != nil || state.Pending == nil || state.Pending.Parts[0].PostID != "" {
+		t.Fatalf("unknown outcome should remain searchable by post property: %+v, %v", state, err)
 	}
 	if err := p.publishRun("daily", &state); err != nil {
 		t.Fatal(err)
 	}
-	if api.creates != 2 || !state.Pending.Parts[0].Posted || !state.Pending.Parts[1].Posted {
+	if api.creates != 2 || state.Pending.Parts[0].PostID == "" || state.Pending.Parts[1].PostID == "" {
 		t.Fatalf("creates=%d state=%+v", api.creates, state)
 	}
 	if api.posts[state.Pending.Parts[0].PostID].UserId != "sv-bot" {
@@ -175,23 +193,46 @@ func TestPublishRunRecoversUnknownOutcomeWithoutDuplicate(t *testing.T) {
 	}
 }
 
-func TestPublishRunDoesNotRetryUnresolvedAttempt(t *testing.T) {
+func TestPublishRunChecksEachDestinationOnceBeforePosting(t *testing.T) {
+	p, api, state := testDigestPlugin(t)
+	state.Pending.Parts = append(state.Pending.Parts, digestPart{
+		ID: model.NewId(), UserID: "en-bot", ChannelID: "daily-en", Message: "english digest",
+	})
+	if err := p.publishRun("daily", &state); err != nil {
+		t.Fatal(err)
+	}
+	if api.postPageReads != len(state.Pending.Parts) || api.creates != len(state.Pending.Parts) {
+		t.Fatalf("duplicate lookups=%d posts=%d parts=%d", api.postPageReads, api.creates, len(state.Pending.Parts))
+	}
+}
+
+func TestPublishRunRetriesOnlyAfterDuplicateLookup(t *testing.T) {
 	for _, invalidated := range []bool{false, true} {
 		t.Run(fmt.Sprintf("invalidated=%t", invalidated), func(t *testing.T) {
 			p, api, state := testDigestPlugin(t)
+			if err := p.writeState("daily", state); err != nil {
+				t.Fatal(err)
+			}
 			api.failBefore = true
 			if err := p.publishRun("daily", &state); err == nil {
 				t.Fatal("failed publication should be reported")
 			}
 			state, err := p.readState("daily")
-			if err != nil || state.Pending == nil || !state.Pending.Parts[0].Attempted {
-				t.Fatalf("publication attempt was not persisted: %+v, %v", state, err)
+			if err != nil || state.Pending == nil || state.Pending.Parts[0].PostID != "" {
+				t.Fatalf("failed post should remain pending without an attempt flag: %+v, %v", state, err)
 			}
 			if invalidated {
 				api.posts[state.Pending.References[0].ID].UpdateAt++
 			}
-			if err := p.publishRun("daily", &state); err == nil || state.Pending == nil || api.creates != 1 {
-				t.Fatalf("unresolved publication must not be retried or discarded: %v, %+v", err, state.Pending)
+			err = p.publishRun("daily", &state)
+			if invalidated {
+				if err == nil || state.Pending != nil || api.creates != 1 {
+					t.Fatalf("invalid unpublished work should be discarded: %v, %+v", err, state.Pending)
+				}
+				return
+			}
+			if err != nil || state.Pending == nil || state.Pending.Parts[0].PostID == "" || api.creates != 2 {
+				t.Fatalf("post was not retried after duplicate lookup found nothing: %v, %+v", err, state.Pending)
 			}
 		})
 	}
@@ -199,17 +240,14 @@ func TestPublishRunDoesNotRetryUnresolvedAttempt(t *testing.T) {
 
 func TestPublishRunRechecksDisabledAfterSavingAttempt(t *testing.T) {
 	p, api, state := testDigestPlugin(t)
-	api.kvSetHook = func(_ string, data []byte) {
-		if strings.Contains(string(data), `"attempted":true`) {
-			p.config.Enabled = false
-		}
+	api.postsHook = func() {
+		p.config.Enabled = false
 	}
 	if err := p.publishRun("daily", &state); err == nil || api.creates != 0 {
-		t.Fatal("disabled digest must not publish")
+		t.Fatal("disabled digest must stop after the duplicate lookup")
 	}
-	saved, err := p.readState("daily")
-	if err != nil || saved.Pending == nil || saved.Pending.Parts[0].Attempted {
-		t.Fatalf("unstarted publication should remain resumable: %+v, %v", saved, err)
+	if state.Pending == nil {
+		t.Fatal("unpublished digest should remain resumable")
 	}
 }
 
@@ -250,7 +288,7 @@ func TestUnconfiguredCadenceDoesNotRunOrResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := string(api.kv["digest_state_daily"])
-	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", time.Now()); err != nil {
+	if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if api.kvGets != 0 || api.creates != 0 || string(api.kv["digest_state_daily"]) != before {
@@ -278,16 +316,15 @@ func TestPendingRunSkipsOnlyDisabledDestination(t *testing.T) {
 			state.Pending.Parts = append(state.Pending.Parts, digestPart{
 				ID: model.NewId(), UserID: "en-bot", ChannelID: "daily-en", Message: "english digest",
 			})
-			disabled, enabled := 1, 0
+			disabled := 1
 			if test.disableSV {
 				p.config.DailySV = ""
-				disabled, enabled = 0, 1
+				disabled = 0
 			} else {
 				p.config.DailyEN = ""
 			}
 			if test.alreadySent {
 				part := &state.Pending.Parts[disabled]
-				part.Attempted = true
 				post := &model.Post{Id: model.NewId(), UserId: part.UserID, ChannelId: part.ChannelID, Message: part.Message}
 				post.AddProp(digestPartProperty, part.ID)
 				api.posts[post.Id] = post
@@ -295,12 +332,13 @@ func TestPendingRunSkipsOnlyDisabledDestination(t *testing.T) {
 			if err := p.publishRun("daily", &state); err != nil {
 				t.Fatal(err)
 			}
-			if api.creates != 1 || !state.Pending.Parts[enabled].Posted {
-				t.Fatalf("enabled post was not published exactly once: %+v", state.Pending.Parts)
+			wantParts := 1
+			if test.alreadySent {
+				// The committed post for the removed destination is recorded rather than discarded.
+				wantParts = 2
 			}
-			part := state.Pending.Parts[disabled]
-			if part.Skipped == test.alreadySent || part.Posted != test.alreadySent {
-				t.Fatalf("disabled post was not safely reconciled: %+v", part)
+			if api.creates != 1 || len(state.Pending.Parts) != wantParts || slices.ContainsFunc(state.Pending.Parts, func(part digestPart) bool { return part.PostID == "" }) {
+				t.Fatalf("enabled post was not published exactly once: %+v", state.Pending.Parts)
 			}
 		})
 	}
@@ -311,6 +349,70 @@ func TestNewDestinationRegeneratesUnpublishedPendingRun(t *testing.T) {
 	state.Pending.Destinations = state.Pending.Destinations[:1]
 	if err := p.publishRun("daily", &state); err == nil || state.Pending != nil || api.creates != 0 {
 		t.Fatalf("new destination should regenerate unpublished work: err=%v state=%+v", err, state.Pending)
+	}
+}
+
+func TestRemovedDestinationKeepsUnknownOutcomePublication(t *testing.T) {
+	for _, test := range []string{"published", "partial", "lookup-failure"} {
+		t.Run(test, func(t *testing.T) {
+			p, api, state := testDigestPlugin(t)
+			now := time.Now()
+			setDigestScheduleBefore(p, "daily", now)
+			p.config.WeeklySV, p.config.WeeklyEN = "", ""
+			previousThrough := now.Add(-24 * time.Hour).UnixMilli()
+			state.Slot, state.Through = now.Add(-24*time.Hour).UnixMilli(), previousThrough
+			state.Pending.Slot = now.Add(-time.Minute).UnixMilli()
+			state.Pending.Parts = append(state.Pending.Parts, digestPart{
+				ID: model.NewId(), UserID: "en-bot", ChannelID: "daily-en", Message: "english digest",
+			})
+			if err := p.writeState("daily", state); err != nil {
+				t.Fatal(err)
+			}
+			api.failAfter = true
+			if err := p.publishRun("daily", &state); err == nil {
+				t.Fatal("unknown publication outcome should be reported")
+			}
+			var swedishPostID string
+			for id, post := range api.posts {
+				if post.ChannelId == "daily-sv" {
+					swedishPostID = id
+				}
+			}
+			p.config.DailySV = ""
+
+			switch test {
+			case "published":
+				state, err := p.readState("daily")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := p.publishRun("daily", &state); err != nil {
+					t.Fatal(err)
+				}
+				if api.creates != 2 || len(state.Pending.Parts) != 2 || state.Pending.Parts[0].PostID != swedishPostID || state.Pending.Parts[1].PostID == "" {
+					t.Fatalf("committed post for removed destination was discarded: creates=%d parts=%+v", api.creates, state.Pending.Parts)
+				}
+				return
+			case "partial":
+				api.posts[state.Pending.References[0].ID].UpdateAt++
+			case "lookup-failure":
+				api.postPageErrs = map[string]*model.AppError{"daily-sv": model.NewAppError("GetPostsForChannel", "unavailable", nil, "", http.StatusServiceUnavailable)}
+			}
+			if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", now); err == nil {
+				t.Fatal("unresolved publication should not complete the run")
+			}
+			state, err := p.readState("daily")
+			if err != nil || state.Pending == nil || len(state.Pending.Parts) != 2 || state.Through != previousThrough || api.creates != 1 {
+				t.Fatalf("unresolved run was pruned or advanced coverage: state=%+v creates=%d err=%v", state, api.creates, err)
+			}
+			wantSwedishID := swedishPostID
+			if test == "lookup-failure" {
+				wantSwedishID = ""
+			}
+			if state.Pending.Parts[0].PostID != wantSwedishID || state.Pending.Parts[1].PostID != "" {
+				t.Fatalf("publication records are wrong: %+v", state.Pending.Parts)
+			}
+		})
 	}
 }
 
@@ -373,7 +475,7 @@ func TestConfiguredDestinationRunsWithoutOtherLanguage(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(response)))}, nil
 			})
-			if err := p.processCadence(p.config, "bot", "https://chat.example", test.cadence, now); err != nil {
+			if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", test.cadence, now); err != nil {
 				t.Fatal(err)
 			}
 			if requests != 1 || api.creates != 1 {
@@ -418,7 +520,7 @@ func TestEmptyDigestPublication(t *testing.T) {
 					if err := p.writeState(cadence, digestState{Slot: 1, Through: now.Add(-24 * time.Hour).UnixMilli()}); err != nil {
 						t.Fatal(err)
 					}
-					if err := p.processCadence(p.config, "bot", "https://chat.example", cadence, now); err != nil {
+					if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", cadence, now); err != nil {
 						t.Fatal(err)
 					}
 					wantRequests := 0
@@ -495,7 +597,7 @@ func TestEmptyDigestIsDecidedPerLanguageAndUsesPublicationDate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, err := p.prepareDigest(p.config, "bot", "https://chat.example", "daily", now.Add(-24*time.Hour), now, slot, destinations, destinations, "", nil)
+	run, _, err := p.prepareDigest(context.Background(), p.config, "bot", "https://chat.example", "daily", now.Add(-24*time.Hour), now, slot, destinations, destinations, "", nil)
 	if err != nil || len(run.Parts) != 2 {
 		t.Fatalf("unexpected run: %+v, %v", run, err)
 	}
@@ -570,7 +672,7 @@ func TestPrepareDigestUsesLanguageSpecificSourcesAndSwedishDictionary(t *testing
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(response)))}, nil
 	})
 
-	run, _, err := p.prepareDigest(p.config, "bot", "https://chat.example", "daily", now.Add(-24*time.Hour), now, now, destinations, destinations, "", nil)
+	run, _, err := p.prepareDigest(context.Background(), p.config, "bot", "https://chat.example", "daily", now.Add(-24*time.Hour), now, now, destinations, destinations, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +715,7 @@ func TestDisablingDuringGenerationDoesNotQueueOrPublish(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(response)))}, nil
 			})
-			if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", now); err == nil {
+			if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", now); err == nil {
 				t.Fatal("a disabled digest must stop after the in-flight request")
 			}
 			if stored, err := p.readState("daily"); err != nil || stored.Pending != nil || api.creates != 0 {
@@ -745,14 +847,14 @@ func TestDeletedPendingSourceRegeneratesWithoutReportingFailure(t *testing.T) {
 			}
 			now := time.Now()
 			setDigestScheduleBefore(p, "daily", now)
-			if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", now); err != nil {
+			if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", now); err != nil {
 				t.Fatalf("deleted source caused a failure: %v", err)
 			}
 			saved, err := p.readState("daily")
 			if err != nil || saved.Pending != nil || saved.Through != 0 || api.creates != 0 {
 				t.Fatalf("invalid run not safely cleared: %+v, %v", saved, err)
 			}
-			if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", now); err != nil {
+			if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", now); err != nil {
 				t.Fatalf("regeneration failed: %v", err)
 			}
 			saved, err = p.readState("daily")
@@ -781,7 +883,7 @@ func TestSourceDeletedDuringGenerationIsRegenerated(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(response)))}, nil
 	})
 	for i := 0; i < 2; i++ {
-		if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", now); err != nil {
+		if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", now); err != nil {
 			t.Fatalf("cycle %d: %v", i, err)
 		}
 	}
@@ -794,10 +896,10 @@ func TestSourceDeletedDuringGenerationIsRegenerated(t *testing.T) {
 func TestDeletedSourceAfterPartialPublicationRequiresReview(t *testing.T) {
 	p, api, state := testDigestPlugin(t)
 	part := &state.Pending.Parts[0]
-	part.Attempted = true
 	post := &model.Post{Id: model.NewId(), UserId: part.UserID, ChannelId: part.ChannelID, Message: part.Message}
 	post.AddProp(digestPartProperty, part.ID)
 	api.posts[post.Id] = post
+	part.PostID = post.Id
 	state.Pending.Parts = append(state.Pending.Parts, digestPart{
 		ID: model.NewId(), UserID: "en-bot", ChannelID: "daily-en", Message: "english digest",
 	})
@@ -805,11 +907,11 @@ func TestDeletedSourceAfterPartialPublicationRequiresReview(t *testing.T) {
 	if err := p.writeState("daily", state); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", time.Now()); err == nil || !strings.Contains(err.Error(), "partially published") {
+	if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", time.Now()); err == nil || !strings.Contains(err.Error(), "partially published") {
 		t.Fatalf("partial publication must require review: %v", err)
 	}
 	saved, err := p.readState("daily")
-	if err != nil || saved.Pending == nil || !saved.Pending.Parts[0].Posted || api.creates != 0 {
+	if err != nil || saved.Pending == nil || saved.Pending.Parts[0].PostID != post.Id || api.creates != 0 {
 		t.Fatalf("partial publication not preserved: %+v, %v", saved, err)
 	}
 }
@@ -822,7 +924,7 @@ func TestSourceLookupFailureIsReported(t *testing.T) {
 	if err := p.writeState("daily", state); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", time.Now()); err == nil {
+	if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", time.Now()); err == nil {
 		t.Fatal("server error must not be treated as a deleted source")
 	}
 }
@@ -882,10 +984,10 @@ func TestInvalidPendingRunsReconcileBeforeRecovery(t *testing.T) {
 			})
 			for i := 0; i < posted; i++ {
 				part := &state.Pending.Parts[i]
-				part.Attempted = true
 				post := &model.Post{Id: model.NewId(), UserId: part.UserID, ChannelId: part.ChannelID, Message: part.Message}
 				post.AddProp(digestPartProperty, part.ID)
 				api.posts[post.Id] = post
+				part.PostID = post.Id
 			}
 			api.posts[state.Pending.References[0].ID].UpdateAt++
 			err := p.publishRun("daily", &state)
@@ -898,11 +1000,11 @@ func TestInvalidPendingRunsReconcileBeforeRecovery(t *testing.T) {
 					t.Fatalf("unpublished work should be cleared: %v %+v", err, state.Pending)
 				}
 			case 1:
-				if err == nil || state.Pending == nil || !state.Pending.Parts[0].Posted || state.Pending.Parts[1].Posted {
+				if err == nil || state.Pending == nil || state.Pending.Parts[0].PostID == "" || state.Pending.Parts[1].PostID != "" {
 					t.Fatalf("partial work should be preserved: %v %+v", err, state.Pending)
 				}
 			case 2:
-				if err != nil || !state.Pending.Parts[0].Posted || !state.Pending.Parts[1].Posted {
+				if err != nil || state.Pending.Parts[0].PostID == "" || state.Pending.Parts[1].PostID == "" {
 					t.Fatalf("completed work should be reconciled: %v %+v", err, state.Pending)
 				}
 			}
@@ -930,78 +1032,11 @@ func TestEmptyPendingRunRechecksEnabledAndReferences(t *testing.T) {
 	}
 }
 
-func TestSplitDigestPreservesItemsAndSectionHeadings(t *testing.T) {
-	message := "### Digest\n\n#### Recent posts\n\n- " + strings.Repeat("a", 30) +
-		"\n- " + strings.Repeat("b", 30) + "\n\n#### Current information\n\n- " + strings.Repeat("c", 30)
-	parts, err := splitDigest(message, 70)
-	if err != nil || len(parts) != 3 {
-		t.Fatalf("parts=%q error=%v", parts, err)
-	}
-	if !strings.HasPrefix(parts[0], "### Digest\n\n#### Recent posts") {
-		t.Errorf("first part should retain its title and section heading: %s", parts[0])
-	}
-	for index, part := range parts[1:] {
-		if strings.Contains(part, "###") || strings.Contains(part, "####") || strings.Contains(part, "#####") {
-			t.Errorf("continuation part %d should not repeat headings: %s", index+1, part)
-		}
-	}
-	if _, err := splitDigest(fmt.Sprintf("### Digest\n#### Recent posts\n- %s", strings.Repeat("a", 100)), 70); err == nil {
-		t.Fatal("oversized item should not be truncated")
-	}
-}
-
-func TestSplitDigestEmitsSectionHeadingOncePerPost(t *testing.T) {
-	message := "### Digest\n\n#### Recent posts\n\n##### Studies\n\n- a\n\n##### Events\n\n- b\n- c"
-	parts, err := splitDigest(message, 1000)
-	if err != nil || len(parts) != 1 || strings.Count(parts[0], "#### Recent posts") != 1 ||
-		!strings.Contains(parts[0], "##### Studies") || !strings.Contains(parts[0], "##### Events") {
-		t.Fatalf("parts=%q error=%v", parts, err)
-	}
-}
-
-func TestSplitDigestRepeatsOnlySubsectionHeadingInContinuationParts(t *testing.T) {
-	message := "### Digest\n\n#### Recent posts\n\n##### Studies\n\n- " + strings.Repeat("a", 30) +
-		"\n- " + strings.Repeat("b", 30) + "\n\n#### Recent posts\n\n##### Events\n\n- " + strings.Repeat("c", 30)
-	parts, err := splitDigest(message, 90)
-	if err != nil || len(parts) != 3 {
-		t.Fatalf("parts=%q error=%v", parts, err)
-	}
-	if !strings.Contains(parts[0], "### Digest") || !strings.Contains(parts[0], "#### Recent posts") ||
-		!strings.Contains(parts[0], "##### Studies") {
-		t.Errorf("first part is missing its headings: %s", parts[0])
-	}
-	if !strings.HasPrefix(parts[1], "##### Studies\n- ") ||
-		!strings.HasPrefix(parts[2], "##### Events\n- ") {
-		t.Errorf("continuation parts should retain only their subsection heading: %q", parts)
-	}
-	for _, part := range parts[1:] {
-		if strings.Contains(part, "### Digest") || strings.Contains(part, "#### Recent posts") {
-			t.Errorf("continuation part repeated a title or section heading: %s", part)
-		}
-	}
-}
-
-func TestSplitDigestPreservesWarningOnlyInFirstPart(t *testing.T) {
-	warning := "*AI-summarized information may be incorrect or outdated.*"
-	message := "### Digest\n" + warning + "\n\n#### Recent posts\n\n- " + strings.Repeat("a", 30) +
-		"\n- " + strings.Repeat("b", 30)
-	parts, err := splitDigest(message, 130)
-	if err != nil || len(parts) != 2 {
-		t.Fatalf("parts=%q error=%v", parts, err)
-	}
-	if !strings.HasPrefix(parts[0], "### Digest\n"+warning+"\n") {
-		t.Errorf("first part is missing title or warning: %q", parts[0])
-	}
-	if strings.Contains(parts[1], "### Digest") || strings.Contains(parts[1], warning) {
-		t.Errorf("continuation part repeated title or warning: %q", parts[1])
-	}
-}
-
 func TestFirstEnabledRunWaitsForNextScheduledSlot(t *testing.T) {
 	p, api, _ := testDigestPlugin(t)
 	now := time.Now()
 	p.config.DailyTime = "00:00"
-	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", now); err != nil {
+	if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", now); err != nil {
 		t.Fatal(err)
 	}
 	if api.creates != 0 {
@@ -1035,7 +1070,7 @@ func TestFailedGenerationWaitsForNextSlot(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"{\"items\":[invalid]}"}}]}`))}, nil
 			})
-			if err := p.processCadence(p.config, "bot", "https://chat.example", cadence, now); err == nil || requests != 2 {
+			if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", cadence, now); err == nil || requests != 2 {
 				t.Fatalf("expected one retry, requests=%d error=%v", requests, err)
 			}
 			state, err := p.readState(cadence)
@@ -1043,7 +1078,7 @@ func TestFailedGenerationWaitsForNextSlot(t *testing.T) {
 				t.Fatalf("failed attempt not saved safely: %+v, %v", state, err)
 			}
 			for _, at := range []time.Time{now.Add(time.Minute), now.Add(5 * time.Minute), now.Add(time.Hour)} {
-				if err := p.processCadence(p.config, "bot", "https://chat.example", cadence, at); err != nil || requests != 2 {
+				if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", cadence, at); err != nil || requests != 2 {
 					t.Fatalf("retried within the same slot: requests=%d error=%v", requests, err)
 				}
 			}
@@ -1052,10 +1087,37 @@ func TestFailedGenerationWaitsForNextSlot(t *testing.T) {
 				next = now.AddDate(0, 0, 7)
 			}
 			api.posts[existing.Pending.References[0].ID].CreateAt = next.Add(-30 * time.Minute).UnixMilli()
-			if err := p.processCadence(p.config, "bot", "https://chat.example", cadence, next); err == nil || requests != 4 {
+			if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", cadence, next); err == nil || requests != 4 {
 				t.Fatalf("next slot did not try once plus one retry: requests=%d error=%v", requests, err)
 			}
 		})
+	}
+}
+
+func TestCancelledGenerationReleasesSlotReservation(t *testing.T) {
+	originalTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	p, api, existing := testDigestPlugin(t)
+	now := time.Date(2026, 12, 14, 12, 10, 0, 0, time.UTC)
+	p.config.DailyTime = "12:15"
+	previous := now.Add(-time.Hour)
+	if err := p.writeState("daily", digestState{Slot: previous.UnixMilli(), Through: previous.UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	api.posts[existing.Pending.References[0].ID].CreateAt = now.Add(-30 * time.Minute).UnixMilli()
+	ctx, cancel := context.WithCancel(context.Background())
+	requests := 0
+	http.DefaultTransport = digestRoundTripper(func(request *http.Request) (*http.Response, error) {
+		requests++
+		cancel()
+		return nil, request.Context().Err()
+	})
+	if err := p.processCadence(ctx, p.config, "bot", "https://chat.example", "daily", now); err != nil || requests != 1 {
+		t.Fatalf("cancellation should end quietly: requests=%d error=%v", requests, err)
+	}
+	state, err := p.readState("daily")
+	if err != nil || state.GenerationSlot != 0 || state.Pending != nil {
+		t.Fatalf("cancelled generation kept its slot reservation: %+v, %v", state, err)
 	}
 }
 
@@ -1081,7 +1143,7 @@ func TestDigestIsGeneratedBeforeButPublishedAtScheduledTime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", generation); err != nil {
+	if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", generation); err != nil {
 		t.Fatal(err)
 	}
 	state, err := p.readState("daily")
@@ -1093,7 +1155,7 @@ func TestDigestIsGeneratedBeforeButPublishedAtScheduledTime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", publication.Add(-time.Second)); err != nil {
+	if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", publication.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	state, err = p.readState("daily")
@@ -1101,7 +1163,7 @@ func TestDigestIsGeneratedBeforeButPublishedAtScheduledTime(t *testing.T) {
 		t.Fatalf("digest was published before its scheduled time: state=%+v creates=%d err=%v", state, api.creates, err)
 	}
 
-	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", publication); err != nil {
+	if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", publication); err != nil {
 		t.Fatal(err)
 	}
 	state, err = p.readState("daily")
@@ -1122,7 +1184,7 @@ func TestResetOrStaleStateDoesNotPublishMissedSlot(t *testing.T) {
 			if err := p.writeState("daily", initial); err != nil {
 				t.Fatal(err)
 			}
-			if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", now); err != nil {
+			if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", now); err != nil {
 				t.Fatal(err)
 			}
 			state, err := p.readState("daily")
@@ -1139,7 +1201,7 @@ func TestStalePendingRunIsDiscardedUnlessStarted(t *testing.T) {
 	if err := p.writeState("daily", state); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.processCadence(p.config, "bot", "https://chat.example", "daily", time.Now()); err != nil {
+	if err := p.processCadence(context.Background(), p.config, "bot", "https://chat.example", "daily", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := p.readState("daily")

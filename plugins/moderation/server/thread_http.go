@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
 	"net/http"
 	"slices"
 
@@ -45,14 +45,7 @@ func (p *Plugin) serveThreadContract(w http.ResponseWriter, r *http.Request, cal
 		return
 	}
 	var input threadlocking.Request
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || input.Version != threadlocking.Version || input.Locked == nil || !model.IsValidId(input.PostID) {
-		http.Error(w, "Invalid thread locking request", http.StatusBadRequest)
-		return
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := httputil.DecodeStrict(http.MaxBytesReader(w, r.Body, 4096), &input); err != nil || input.Version != threadlocking.Version || input.Locked == nil || !model.IsValidId(input.PostID) {
 		http.Error(w, "Invalid thread locking request", http.StatusBadRequest)
 		return
 	}

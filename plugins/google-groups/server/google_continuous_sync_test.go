@@ -1,15 +1,16 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
-	"math"
-	"strings"
-	"sync"
-	"testing"
-	"time"
+"context"
+"encoding/json"
+"math"
+"strings"
+"sync"
+"testing"
+"time"
 
-	"github.com/mattermost/mattermost/server/public/model"
+"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/groupapi"
+"github.com/mattermost/mattermost/server/public/model"
 )
 
 func TestGoogleGroupSyncCycleDescription(t *testing.T) {
@@ -80,7 +81,7 @@ func TestExpiredGoogleSyncDoesNotResumeAfterDisabledPeriod(t *testing.T) {
 
 func TestGoogleSyncStopsAtDeadline(t *testing.T) {
 	p := &Plugin{configuration: &configuration{ChannelSyncEnabled: true}}
-	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{{Email: "user@example.org", Type: "USER"}}}
+	snapshot := &groupapi.Snapshot{Members: []groupapi.Member{{Email: "user@example.org", Type: "USER"}}}
 	deadline := time.Now().Add(-time.Second).UnixMilli()
 	if n, err := p.syncGoogleGroupMembers(snapshot, googleGroupSync{DeadlineAt: deadline}, false); n != 0 || err == nil {
 		t.Fatalf("expired channel sync: count=%d error=%v", n, err)

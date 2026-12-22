@@ -1,44 +1,42 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
 type configuration struct {
-	ErrorChannelID                            string
-	AuditChannelID                            string
-	AuditLevel                                string
-	KeycloakEnabled                           bool
-	KeycloakAllowInternationalCreation        bool
-	MigrationEnabled                          bool
-	InternationalStudents_Users               []string
-	InternationalStudents_EnglishChannels     []string
-	InternationalStudents_DefaultSwedishTeams []string
-	InternationalStudents_DefaultEnglishTeams []string
-	InternationalStudents_DefaultChannels     []string
-	InternationalStudents_OnOffBool           bool
-	KeycloakClientID                          string
-	KeycloakClientSecret                      string
-	KeycloakModerationLogChannelID            string
-	KeycloakMigrationGoogleServiceAccountKey  string
-	KeycloakMigrationGoogleAdminEmail         string
-	KeycloakMigrationDMText                   string
-	KeycloakMigrationEmailText                string
-	KeycloakMigrationKTHDMText                string
-	KeycloakMigrationKTHEmailText             string
-	KeycloakMigrationExternalDMText           string
-	KeycloakMigrationExternalEmailText        string
+	ErrorChannelID                                string
+	AuditChannelID                                string
+	AuditLevel                                    string
+	KeycloakEnabled                               bool
+	KeycloakAllowInternationalCreation            bool
+	MigrationEnabled                              bool
+	InternationalStudents_Users                   []string
+	InternationalStudents_EnglishChannels         []string
+	InternationalStudents_DefaultSwedishTeams     []string
+	InternationalStudents_DefaultEnglishTeams     []string
+	InternationalStudents_DefaultChannels         []string
+	InternationalStudents_OnOffBool               bool
+	InternationalStudents_ForceSyncCommandEnabled bool
+	KeycloakClientID                              string
+	KeycloakClientSecret                          string
+	KeycloakModerationLogChannelID                string
+	KeycloakMigrationGoogleServiceAccountKey      string
+	KeycloakMigrationGoogleAdminEmail             string
+	KeycloakMigrationDMText                       string
+	KeycloakMigrationEmailText                    string
+	KeycloakMigrationKTHDMText                    string
+	KeycloakMigrationKTHEmailText                 string
+	KeycloakMigrationExternalDMText               string
+	KeycloakMigrationExternalEmailText            string
 }
 
 func (c *configuration) Clone() *configuration {
@@ -56,7 +54,6 @@ type Plugin struct {
 	configurationLock sync.RWMutex
 	configuration     *configuration
 	pluginBot         model.Bot
-	workers           *worker.Group
 	reporter          reporting.Reporter
 }
 
@@ -84,7 +81,7 @@ func (p *Plugin) OnConfigurationChange() error {
 		return fmt.Errorf("load Keycloak configuration: %w", err)
 	}
 	p.setConfiguration(config.Clone())
-	return nil
+	return p.syncForceSyncInternationalsCommand()
 }
 
 func (p *Plugin) OnActivate() error {
@@ -99,28 +96,7 @@ func (p *Plugin) OnActivate() error {
 	if err := p.registerKeycloakCommand(); err != nil {
 		return err
 	}
-	if err := p.API.RegisterCommand(&model.Command{
-		Trigger: "force_sync_internationals", AutoComplete: true,
-		AutoCompleteDesc: "Re-add international students in this team to configured international channels (team admins only)",
-	}); err != nil {
-		return err
-	}
-	p.workers = worker.Start(context.Background(), func(ctx context.Context) {
-		for {
-			p.runOnboardingRetries(ctx)
-			if _, ok := worker.Wait(ctx, nil, 30*time.Second); !ok {
-				return
-			}
-		}
-	})
-	return nil
-}
-
-func (p *Plugin) OnDeactivate() error {
-	if p.workers != nil {
-		p.workers.Stop()
-	}
-	return nil
+	return p.syncForceSyncInternationalsCommand()
 }
 
 func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
@@ -136,10 +112,7 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "This Keycloak feature is disabled."}, nil
 		}
 		return p.keycloakCommand(args)
-	case "force_sync_internationals":
-		if config := p.getConfiguration(); !config.InternationalStudents_OnOffBool {
-			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "International onboarding is disabled."}, nil
-		}
+	case forceSyncInternationalsTrigger:
 		return p.forceSyncInternationals(args)
 	default:
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: fmt.Sprintf("Unknown command: %s", args.Command)}, nil
@@ -150,11 +123,8 @@ func (p *Plugin) UserHasBeenCreated(_ *plugin.Context, user *model.User) {
 	if user == nil {
 		return
 	}
-	config := p.getConfiguration()
-	if config.InternationalStudents_OnOffBool {
-		if err := p.onboardInternationalStudent(user); err != nil {
-			p.reportError("International student setup failed", "user_id", user.Id, "error", err)
-		}
+	if p.internationalOnboardingEnabled() {
+		p.onboardNewInternationalStudent(user)
 	}
 }
 

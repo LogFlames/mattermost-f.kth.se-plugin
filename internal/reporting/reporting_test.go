@@ -140,3 +140,22 @@ func TestDebugWritesToServerLogNotChannel(t *testing.T) {
 		t.Fatalf("debug=%v errors=%v posts=%v", api.debug, api.logs, api.posts)
 	}
 }
+
+func TestAuditAllSkipsUnselectedLevelsAndMissingChannels(t *testing.T) {
+	api := &testAPI{}
+	if err := AuditAll(api, "bot", "none", "channel", "message"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AuditAll(api, "bot", "all", "", "message"); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.posts) != 0 {
+		t.Fatalf("posted %d audit messages, want none", len(api.posts))
+	}
+	if err := AuditAll(api, "bot", "all", "channel", "message"); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.posts) != 1 || api.posts[0].UserId != "bot" || api.posts[0].ChannelId != "channel" || api.posts[0].Message != "message" {
+		t.Fatalf("unexpected audit posts: %+v", api.posts)
+	}
+}

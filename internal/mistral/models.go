@@ -43,6 +43,14 @@ type Model struct {
 	Cost             json.RawMessage `json:"cost,omitempty"`
 }
 
+// defaultReasoningEffort is sent when a saved selection has no explicit effort.
+func defaultReasoningEffort(model string) string {
+	if model == "mistral-large-4" || model == "mistral-large-4-0" {
+		return "low"
+	}
+	return ""
+}
+
 func mistralReasoningEfforts(name string) []string {
 	switch name {
 	case "mistral-large-4", "mistral-large-4-0":

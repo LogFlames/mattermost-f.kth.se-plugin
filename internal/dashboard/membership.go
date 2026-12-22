@@ -48,7 +48,7 @@ func TeamOptions(api plugin.API, userID string) (teams []map[string]any, systemA
 	}
 	teams = []map[string]any{}
 	for _, team := range all {
-		if team.DeleteAt == 0 {
+		if team != nil && team.DeleteAt == 0 {
 			teams = append(teams, map[string]any{"id": team.Id, "name": team.DisplayName, "can_manage": api.HasPermissionToTeam(userID, team.Id, model.PermissionManageTeam)})
 		}
 	}
@@ -56,8 +56,14 @@ func TeamOptions(api plugin.API, userID string) (teams []map[string]any, systemA
 }
 
 // AddMissingMembers appends an add_member change for every active team member
-// who is absent from the channels. skipUserID, if set, is never added.
-func AddMissingMembers(ctx context.Context, api plugin.API, preview *Preview, teamID string, channels []*model.Channel, skipUserID string) *model.AppError {
+// who is absent from the channels. When include is set, only users it accepts are considered.
+func AddMissingMembers(ctx context.Context, api plugin.API, preview *Preview, teamID string, channels []*model.Channel, include func(*model.User) bool) *model.AppError {
+	tooManyChanges := func() *model.AppError {
+		return Error(http.StatusBadRequest, "This preview exceeds 10,000 changes. Narrow the scope before retrying.")
+	}
+	if len(preview.Changes) > MaxChanges {
+		return tooManyChanges()
+	}
 	for page := 0; ; page++ {
 		if ctx.Err() != nil {
 			return Error(http.StatusRequestTimeout, "Preview cancelled. Nothing was changed.")
@@ -67,21 +73,27 @@ func AddMissingMembers(ctx context.Context, api plugin.API, preview *Preview, te
 			return Error(http.StatusInternalServerError, "Could not list team members.")
 		}
 		for _, user := range users {
-			if user.DeleteAt != 0 || (skipUserID != "" && user.Id == skipUserID) {
+			if user == nil || user.DeleteAt != 0 || (include != nil && !include(user)) {
 				continue
 			}
 			for _, channel := range channels {
+				if ctx.Err() != nil {
+					return Error(http.StatusRequestTimeout, "Preview cancelled. Nothing was changed.")
+				}
+				if channel == nil {
+					return Error(http.StatusInternalServerError, "Could not load a channel for this preview. Nothing was changed.")
+				}
 				_, err := api.GetChannelMember(channel.Id, user.Id)
 				if err != nil && err.StatusCode != http.StatusNotFound {
 					return Error(http.StatusInternalServerError, "Could not check channel membership. Nothing was changed.")
 				}
 				if err != nil {
+					if len(preview.Changes) == MaxChanges {
+						return tooManyChanges()
+					}
 					preview.Changes = append(preview.Changes, Change{Kind: "add_member", UserID: user.Id, Username: user.Username, ChannelID: channel.Id, Channel: channel.DisplayName, Before: "Not a member", After: "Channel member"})
 				}
 			}
-		}
-		if len(preview.Changes) > MaxChanges {
-			return Error(http.StatusBadRequest, "This preview exceeds 10,000 changes. Narrow the scope before retrying.")
 		}
 		if len(users) < 100 {
 			return nil

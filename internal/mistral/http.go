@@ -33,7 +33,7 @@ func ServeModels(api modelAuthorizer, apiKey string, w http.ResponseWriter, r *h
 		fail(http.StatusMethodNotAllowed, "Method not allowed.")
 		return
 	}
-	models, err := NewClient(apiKey, "").Models(r.Context())
+	models, err := NewClient(apiKey, ModelSettings{}).Models(r.Context())
 	if err != nil {
 		fail(http.StatusBadGateway, err.Error())
 		return

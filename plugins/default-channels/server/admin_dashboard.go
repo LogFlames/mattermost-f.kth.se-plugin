@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/default-channels/server/sidebar"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 )
@@ -163,7 +164,7 @@ func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input adm
 		return preview, nil
 	}
 	preview.Warnings = []string{"Queues a background addition of current active team members, including guests and bots. Future team members will join automatically. Sidebar categories are unchanged."}
-	if err := dashboard.AddMissingMembers(ctx, p.API, preview, input.TeamID, []*model.Channel{channel}, ""); err != nil {
+	if err := dashboard.AddMissingMembers(ctx, p.API, preview, input.TeamID, []*model.Channel{channel}, nil); err != nil {
 		return nil, err
 	}
 	dashboard.SortChanges(preview)
@@ -199,9 +200,9 @@ func (p *Plugin) adminCategoryPreview(ctx context.Context, userID string, input 
 				var before []string
 				correct := false
 				for _, category := range categories.Categories {
-					if slices.Contains(category.Channels, channel.Id) {
+					if category != nil && slices.Contains(category.Channels, channel.Id) {
 						before = append(before, category.DisplayName)
-						correct = category.Type == model.SidebarCategoryCustom && strings.EqualFold(category.DisplayName, channel.DefaultCategoryName)
+						correct = sidebar.Matches(category, channel.DefaultCategoryName)
 					}
 				}
 				if correct && len(before) == 1 {

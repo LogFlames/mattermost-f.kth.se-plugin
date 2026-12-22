@@ -11,12 +11,16 @@ type Group struct {
 	done   chan struct{}
 }
 
+// Start runs each non-nil job until ctx is cancelled or Stop is called.
 func Start(ctx context.Context, jobs ...func(context.Context)) *Group {
 	ctx, cancel := context.WithCancel(ctx)
 	group := &Group{cancel: cancel, done: make(chan struct{})}
 	var workers sync.WaitGroup
-	workers.Add(len(jobs))
 	for _, job := range jobs {
+		if job == nil {
+			continue
+		}
+		workers.Add(1)
 		go func(job func(context.Context)) {
 			defer workers.Done()
 			job(ctx)
@@ -29,7 +33,12 @@ func Start(ctx context.Context, jobs ...func(context.Context)) *Group {
 	return group
 }
 
+// Stop cancels the workers and waits for them to return; jobs must honour
+// cancellation promptly because plugin deactivation blocks on this call.
 func (g *Group) Stop() {
+	if g == nil {
+		return
+	}
 	g.cancel()
 	<-g.done
 }

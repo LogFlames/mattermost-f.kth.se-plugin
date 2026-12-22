@@ -12,7 +12,7 @@ func TestIndependentMutedSelectorBackfillJoinsAndTransitions(t *testing.T) {
 	free, api, channel := notificationFreeTestPlugin()
 	api.members[0].SchemeAdmin = true
 	definition := Definition{
-		Name: "muted", IndexKey: "muted_index", ChannelPrefix: "muted_channel_", EventPrefix: "muted_event_",
+		Name: "muted", IndexKey: "muted_index", ChannelPrefix: "muted_channel_",
 		UpdateMember: func(api plugin.API, channelID, userID string, admin bool) *model.AppError {
 			level := model.ChannelMarkUnreadAll
 			if admin {

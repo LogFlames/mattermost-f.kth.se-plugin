@@ -1,106 +1,86 @@
 # Notifications
 
-The notifications plugin contains new-user notification defaults,
-notification-free channels and muted channels. It
-requires Mattermost 11.11 or later. Install webapp dependencies, build with `make -C plugins/notifications dist`,
-upload the bundle, and enable the plugin in Mattermost.
+Sets notification defaults for new users and lets channel admins make channels
+notification-free or muted by promoting a bot. All features are off by default.
 
-The plugin creates `@f.kth.se-notifications-bot` for operational error and
-audit reports. Add it to the configured reporting channels so it can post
-there. The separate `@notification-free-bot` identifies channels and receives
-channel events; it does not post reports. `@muted-channel-bot` independently
-identifies channels whose human members should have the channel muted.
+## Requirements
 
-## New user notifications
+- Mattermost 11.11 or later, running as a single server node.
+- For notification-free and muted channels: a Mattermost **Site URL** that the
+  plugin can reach over HTTPS (HTTP only on loopback).
+- Build and upload the bundle as described in the
+  [repository README](../../README.md#build-and-deploy).
 
-This feature is off by default. When enabled, it sets notification defaults
-once for newly created human users (including guests): desktop, desktop threads,
-push and push threads to `all`, push status to `online`, and channel mentions
-and first-name mentions to enabled. Other user notification preferences are
-preserved. Existing users are not changed, and users can subsequently change
-their settings.
+## Features
 
-The user-created hook runs asynchronously after account creation; a team
-membership is not required. The feature does not join or leave channels or
-modify channel-specific preferences. Channel-specific settings, including
-notification-free channels, can override the user-wide defaults. Failures are
-reported to the server log and configured error channel; they are not retried.
+### New user notifications
 
-## Notification-free channels
+Once, when a human account (including a guest) is created, sets desktop,
+desktop thread, push, and push thread notifications to all, push status to
+online, and enables channel-wide and first-name mentions. Other preferences are
+kept; existing users are not changed and users can change these settings later.
+Channel-specific settings, such as notification-free channels, still take
+precedence. Failures are reported but not retried.
 
-The shared selector machinery lives in
-[`internal/channelselector`](../../internal/channelselector/); feature policies
-are owned by the notifications plugin.
+### Notification-free channels
 
-The feature is off by default. Enable it in the System Console, then add
-`@notification-free-bot` to each desired channel and make it a channel admin.
-An existing active bot with that username is reused without changing its owner
-or profile; otherwise the plugin creates it. To receive operational reports,
-configure an error channel and ensure that `@f.kth.se-notifications-bot` can post there.
+Add `@notification-free-bot` to a public or private channel and make it a
+**channel admin**. Human members then get desktop and push notifications for
+mentions only, with thread reply notifications set to all. When the bot loses
+its channel-admin role, all four settings are reset to all for the remaining
+human members.
 
-Optionally configure an audit channel and set the audit level to **Channel
-transitions**. The plugin records when channels become or stop being
-notification-free, not individual member changes. Each entry describes the
-bot's role transition; member notification updates may still be pending or
-fail. The reporting bot must be able to post to the audit channel; audit
-delivery failures are reported separately.
+### Muted channels
 
-For human members joining an eligible channel, or when the bot becomes a
-channel admin, desktop and push channel notifications are set to `mention`
-and both channel thread notification settings to `all`. When the bot loses
-channel-admin status, all four settings are set to `all` for the other human
-members. These settings overwrite existing channel preferences. Other
-notification properties and user-wide preferences are not changed.
-Mattermost's user-wide settings can still affect delivery.
+Add `@muted-channel-bot` to a channel and make it a **channel admin**. The
+channel is then muted for its human members. When the bot loses its
+channel-admin role while remaining a member, the channel is unmuted for all
+human members, even those who muted it themselves. Removing the bot from the
+channel does not unmute anyone.
 
-The town-square option defaults to on. When off, notification-free handling
-skips town-square in every team.
+### Shared behaviour
 
-The System Console shows the bot's current eligible channels by team and
-channel category. Refresh to pick up role or membership changes. This list
-uses the saved town-square setting; it remains visible when handling is
-disabled, with a notice that the channels are not currently being managed.
-The list is read-only: change the bot's membership or channel-admin role to
-change which channels are eligible.
+- On first enablement, current human members of eligible channels are updated;
+  later, members joining an eligible channel are updated as they join.
+- These settings **overwrite** the member's existing channel preference for the
+  managed settings; other preferences are kept. Members may change them later.
+  Bots are never modified.
+- Both bots can manage the same channel. If an existing active bot already has
+  the username, it is reused without changing its owner or profile.
+- Changes are applied in the background, usually within a minute; while a
+  feature is disabled nothing is applied, and re-enabling catches up with net
+  changes.
 
-On first enablement, the plugin applies the settings to current human members
-of eligible channels. Existing installations with a saved snapshot retain
-their state and are not backfilled again. Channel joins and leaves are reported by Mattermost's channel
-membership hooks and durably queued; a worker processes them in batches,
-reading each channel's state once and saving it once per bounded chunk of
-members rather than once per member. Only the notification-free bot's
-channel-admin changes arrive over an authenticated bot WebSocket. The worker
-also compares every channel's saved state with its current members at least
-once a minute, which retries failed updates and recovers net membership and
-role changes missed by hooks or during WebSocket interruptions. The plugin
-assumes a single server node. A membership change
-whose hook could not be queued, including a rapid leave and rejoin, cannot be
-recovered unless the net membership differs. Updates whose outcome is unknown
-after a restart may be repeated, which can overwrite a preference the member
-changed in the meantime. Work is paused while the feature is disabled and queued events are
-discarded; re-enabling reconciles net changes. The
-configured Mattermost SiteURL must be
-reachable by the plugin over HTTPS (HTTP is permitted only on loopback).
+## Configuration
 
-## Muted channels
+**General**
 
-This feature is off by default and has its own enable switch, town-square
-option and read-only eligible-channel list. Add `@muted-channel-bot` to each
-desired channel and make it a channel admin. An existing active bot with that
-username is reused without changing its owner or profile.
+- **Error reporting channel**, **Audit channel**: optional; add
+  `@f.kth.se-notifications-bot` so it can post there.
+- **Audit level**: **None** (default) or **Channel transitions**, which records
+  when a channel becomes or stops being notification-free or muted. Individual
+  member updates are not audited, and an entry does not mean that all member
+  updates have completed.
 
-On first enablement, when the bot becomes a channel admin, and when a human
-member joins an eligible channel, the plugin mutes that channel for those
-members. When the bot loses channel-admin status while remaining a member,
-it unmutes the channel for its human members, even if they had muted it
-themselves. Removing the bot from the channel does not unmute members.
-These operations overwrite the channel mute setting but preserve other
-notification properties. Members may subsequently change their settings.
-Bots are not modified.
+**New user notifications**: **Set notification defaults for new users**.
 
-The muted and notification-free features have separate state, workers and
-settings; both bots can manage the same channel. They share the reporting and
-audit channel settings, and audits describe channel transitions rather than
-individual member updates. The baseline, batching, retries, disabled behavior,
-single-node assumption and SiteURL requirements described above apply to
-muted channels too.
+**Notification-free channels** and **Muted channels** each have:
+
+- **Enable notification-free channels** / **Enable muted channels**.
+- **Include town-square** (default on): when off, town-square is never handled
+  in any team.
+- **Current notification-free channels** / **Current muted channels**: a
+  read-only list, by team and category, of channels where the bot is a channel
+  admin. Refresh to see changes. It remains visible while the feature is
+  disabled, with a notice that the channels are not managed. Change the bot's
+  membership or role to change the list.
+
+## Important notes
+
+- Mattermost's user-wide notification settings can still affect delivery.
+- A quick leave and rejoin between checks may go unnoticed. After a restart,
+  updates whose outcome was unknown may be repeated and can overwrite a change
+  the member made meanwhile.
+- Error posts contain identifiers only; full details are in the server log.
+
+See [IMPLEMENTATION.md](IMPLEMENTATION.md) for internals.

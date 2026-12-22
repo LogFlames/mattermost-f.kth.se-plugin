@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
 	"net/http"
 	"strings"
 	"time"
@@ -130,9 +131,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		PreviewID string `json:"preview_id"`
 		Password  string `json:"password"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil {
+	if err := httputil.DecodeStrict(http.MaxBytesReader(w, r.Body, 64<<10), &request); err != nil {
 		fail(http.StatusBadRequest, "Invalid dashboard request.")
 		return
 	}

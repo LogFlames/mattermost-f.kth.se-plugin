@@ -11,25 +11,39 @@ import (
 const (
 	maxAttempts       = 5
 	initialRetryDelay = 500 * time.Millisecond
-	MaxRetryDelay     = 4 * time.Second
+	maxRetryDelay     = 4 * time.Second
 )
 
-func Retryable(status int) bool {
-	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
-		(status >= http.StatusInternalServerError && status <= 599)
+// retryable reports whether a response may be retried. A 429 means Google did
+// not process the request; other transient failures may have been applied, so
+// they are retried only when replaying the request is safe.
+func retryable(status int, replaySafe bool) bool {
+	if status == http.StatusTooManyRequests {
+		return true
+	}
+	return replaySafe && (status == http.StatusRequestTimeout ||
+		(status >= http.StatusInternalServerError && status <= 599))
 }
 
-func RetryDelay(retryNumber int, retryAfter string, now time.Time) time.Duration {
+func idempotent(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete:
+		return true
+	}
+	return false
+}
+
+func retryDelay(retryNumber int, retryAfter string, now time.Time) time.Duration {
 	if retryAfter != "" {
 		if seconds, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && seconds >= 0 {
 			if int64(seconds) > int64((1<<63-1)/int64(time.Second)) {
-				return MaxRetryDelay
+				return maxRetryDelay
 			}
-			return min(time.Duration(seconds)*time.Second, MaxRetryDelay)
+			return min(time.Duration(seconds)*time.Second, maxRetryDelay)
 		}
 		if retryAt, err := http.ParseTime(retryAfter); err == nil {
 			if delay := retryAt.Sub(now); delay > 0 {
-				return min(delay, MaxRetryDelay)
+				return min(delay, maxRetryDelay)
 			}
 			return 0
 		}
@@ -37,15 +51,15 @@ func RetryDelay(retryNumber int, retryAfter string, now time.Time) time.Duration
 
 	delay := initialRetryDelay
 	for i := 1; i < retryNumber; i++ {
-		if delay >= MaxRetryDelay/2 {
-			return MaxRetryDelay
+		if delay >= maxRetryDelay/2 {
+			return maxRetryDelay
 		}
 		delay *= 2
 	}
-	return min(delay, MaxRetryDelay)
+	return min(delay, maxRetryDelay)
 }
 
-func DoWithRetry(client *http.Client, request *http.Request) (*http.Response, error) {
+func doWithRetry(client *http.Client, request *http.Request, replaySafe bool) (*http.Response, error) {
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		attemptRequest := request
 		if attempt > 1 {
@@ -66,11 +80,11 @@ func DoWithRetry(client *http.Client, request *http.Request) (*http.Response, er
 		if err != nil {
 			return nil, err
 		}
-		if !Retryable(response.StatusCode) || attempt == maxAttempts {
+		if !retryable(response.StatusCode, replaySafe) || attempt == maxAttempts {
 			return response, nil
 		}
 
-		delay := RetryDelay(attempt, response.Header.Get("Retry-After"), time.Now())
+		delay := retryDelay(attempt, response.Header.Get("Retry-After"), time.Now())
 		_ = response.Body.Close()
 		if delay <= 0 {
 			continue
@@ -79,12 +93,7 @@ func DoWithRetry(client *http.Client, request *http.Request) (*http.Response, er
 		select {
 		case <-timer.C:
 		case <-request.Context().Done():
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
+			timer.Stop()
 			return nil, request.Context().Err()
 		}
 	}

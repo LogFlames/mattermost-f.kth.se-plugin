@@ -1,24 +1,60 @@
 # Admin dashboard
 
-Provides a central, system-admin-only interface at
-`/plug/se.fysiksektionen.mattermost.admin-dashboard/admin` for previewing and
-running actions supplied by the teams/channels, Keycloak, and digest plugins.
-Requires Mattermost 11.11 or later.
+One System Console page where system admins preview and run bulk actions
+provided by other plugins. Requires Mattermost 11.11 or later. The dashboard
+has no settings, bot, or credentials of its own: each action is authorized,
+applied, audited, and reported by the plugin that owns it.
 
-Install webapp dependencies, build with `make -C plugins/admin-dashboard dist`,
-then upload and enable the bundle in Mattermost. Each action requires its
-corresponding feature plugin; unavailable or incompatible plugins are reported
-in the UI. Enable the desired owner features in their plugin settings.
-Open it from **Admin dashboard** in the dashboard's System Console settings.
-The feature plugin authorizes and executes every action and stores its own
-short-lived previews. No bot or credentials are owned by this dashboard.
+## Setup
 
-Currently available actions are category and international-student sync,
-setting and unsetting default channels, adding team members to a channel, and
-creating and inspecting Keycloak accounts, and previewing or publishing test
-digests without advancing scheduled coverage. Other commands remain available
-through their existing interfaces; see [missing operations](missing.md).
-Keycloak account inspection requires a Keycloak plugin version that advertises
-the `keycloak_inspect` capability; update both bundles to use it.
+1. Build with `make -C plugins/admin-dashboard dist`, then upload and enable
+   the bundle in **System Console → Plugins**.
+2. Install and enable the owner plugins for the actions you want, and turn on
+   the setting listed below in each owner's settings.
+3. Open **Admin dashboard** from this plugin's System Console page.
 
-Do not run alongside the old monolith. Fresh installs only.
+Only users with the **Manage system** permission (system admins) can use the
+dashboard. Actions whose owner plugin is missing, disabled, or a different
+version are shown as unavailable; update the dashboard and owner bundles
+together.
+
+## Actions
+
+| Action | Owner plugin and required setting | Same as |
+|---|---|---|
+| Sync categories | Default channels: **Enable category synchronization** | `/force_sync_categories` |
+| Set / Unset default channel | Default channels: **Enable default channels** | `/default_channel set\|unset` |
+| Add team members | General: **Enable mass add** | `/mass_add` |
+| Re-run international onboarding | Keycloak: **Enable international student onboarding** | `/force_sync_internationals @user` |
+| Create Keycloak account | Keycloak: **Enable Keycloak management** | `/keycloak new-user` (domestic only) |
+| Inspect Keycloak account | Keycloak: **Enable Keycloak management** | `/keycloak get` |
+| Test digest / Clear digest coverage | Dagblad: **Enable digests** | — |
+
+## Using an action
+
+Choose an action and its scope (team, channel, or username), then **Generate
+preview**. Review the listed changes, tick the confirmation, and **Apply
+reviewed changes**. Previews expire after five minutes, and state is checked again
+before applying; if it changed, apply is rejected and you must preview again. Results distinguish
+completed, queued, and failed changes, and partial failures are reported in
+the owner plugin's error channel.
+
+Example: to repair onboarding for an international student, choose **Re-run
+international onboarding**, enter `@student`, review the team, channel,
+tracking, category, and muting steps, then apply. Users not marked
+international in Keycloak are left unchanged.
+
+Notes:
+
+- **Create Keycloak account** asks for the temporary password only after the
+  preview and creates domestic accounts only.
+- **Inspect Keycloak account** uses **Inspect account** and shows details
+  without creating a preview.
+- **Test digest** shows a private preview or, after review, publishes to the
+  configured channel. It uses Mistral tokens, can take a few minutes, and does
+  not advance scheduled coverage. **Clear digest coverage** asks for explicit
+  confirmation.
+- Other administration, such as Keycloak bans and migrations, Google Groups,
+  and `/member` commands, remains in the owner plugins' commands and settings.
+
+Implementation notes: [IMPLEMENTATION.md](IMPLEMENTATION.md).

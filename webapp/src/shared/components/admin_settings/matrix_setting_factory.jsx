@@ -97,7 +97,7 @@ const serializeValue = (field, value) => {
         return asArray(value).map(getId).filter((id) => typeof id !== 'undefined' && id !== null && id !== '');
     }
 
-    return value ? getId(value) : null;
+    return getId(asArray(value)[0]) || null;
 };
 
 const compareValues = (a, b) => {
@@ -139,36 +139,42 @@ const entriesToRecord = (entries) => entries.reduce((result, [name, fieldValue])
     return result;
 }, {});
 
+const keepSelectedIDs = (field, ids, items) => {
+    const byID = new Map(asArray(items).filter(Boolean).map((item) => [getId(item), item]));
+    const values = ids.map((id) => byID.get(id) || id);
+    return field.isMulti ? values : values[0];
+};
+
 const hydrateField = async (field, value, actions) => {
     if (!SELECT_TYPES.has(field.type)) {
         return value;
     }
 
-    const ids = asArray(value).filter(Boolean).map(getId);
+    const ids = asArray(value).map(getId).filter(Boolean);
     if (!ids.length) {
         return field.isMulti ? [] : null;
     }
 
     if (field.type === 'users' || field.type === 'user') {
         const response = await actions.getProfilesByIds(ids);
-        return getError(response) ? value : response.data;
+        return keepSelectedIDs(field, ids, getError(response) ? [] : response?.data);
     }
 
     if (field.type === 'teams' || field.type === 'team') {
         const responses = await Promise.all(ids.map((id) => actions.getTeam(id)));
-        return responses.filter((response) => !getError(response)).map((response) => response.data);
+        return keepSelectedIDs(field, ids, responses.filter((response) => !getError(response)).map((response) => response?.data));
     }
 
     if (field.type === 'channels' || field.type === 'channel') {
         const channelResponses = await Promise.all(ids.map((id) => actions.getChannel(id)));
-        const channels = channelResponses.filter((response) => !getError(response)).map((response) => response.data);
+        const channels = channelResponses.filter((response) => !getError(response) && response?.data).map((response) => response.data);
         const teamsResponse = await actions.getTeams(0, 60);
-        const teams = getError(teamsResponse) ? [] : teamsResponse.data;
+        const teams = !getError(teamsResponse) && Array.isArray(teamsResponse?.data) ? teamsResponse.data : [];
 
-        return channels.map((channel) => ({
+        return keepSelectedIDs(field, ids, channels.map((channel) => ({
             ...channel,
-            team_display_name: (teams.find((team) => team.id === channel.team_id) || {}).display_name || '<Team Not Found>',
-        }));
+            team_display_name: teams.find((team) => team?.id === channel.team_id)?.display_name || '<Team Not Found>',
+        })));
     }
 
     throw new Error(`hydrateField not implemented for matrix setting field type: ${field.type}`);
@@ -200,7 +206,13 @@ const MatrixEntry = ({fields, id, value, onChange, onDelete, hideDelete, actions
             if (SELECT_TYPES.has(field.type) && isHydratedFrom(field, current, incoming)) {
                 return [field.name, current];
             }
-            return [field.name, await hydrateField(field, incoming, actions)];
+            try {
+                return [field.name, await hydrateField(field, incoming, actions)];
+            } catch {
+                // eslint-disable-next-line no-console
+                console.error('Could not load labels for saved matrix field:', field.name);
+                return [field.name, incoming];
+            }
         };
         Promise.all(fields.map(hydrateOrKeep)).
             then((entries) => {
@@ -233,18 +245,21 @@ const MatrixEntry = ({fields, id, value, onChange, onDelete, hideDelete, actions
                     <FieldInput
                         key={field.name}
                         field={field}
+                        id={`${field.name}-${id}`}
                         value={hydratedValue[field.name]}
                         onChange={(nextValue) => updateField(field, nextValue)}
                     />
                 ))}
                 {!hideDelete &&
                     <div style={{flexShrink: 0, padding: '0 15px'}}>
-                        <a
+                        <button
+                            type='button'
+                            aria-label={`Remove row ${id}`}
                             style={styles.deleteIcon}
                             onClick={() => onDelete(id)}
                         >
                             <i className='fa fa-trash'/>
-                        </a>
+                        </button>
                     </div>}
             </div>
         </div>
@@ -261,11 +276,11 @@ MatrixEntry.propTypes = {
     value: PropTypes.object,
 };
 
-const FieldInput = ({field, value, onChange}) => {
+const FieldInput = ({field, id, value, onChange}) => {
     const [inputValue, setInputValue] = React.useState('');
     const commonProps = {
         className: 'form-control',
-        id: field.name,
+        id,
         placeholder: field.placeholder || field.label || field.name,
     };
 
@@ -356,6 +371,7 @@ const FieldInput = ({field, value, onChange}) => {
                     <input
                         {...commonProps}
                         type='checkbox'
+                        aria-label={commonProps.placeholder}
                         checked={Boolean(value)}
                         onChange={(event) => onChange(event.target.checked)}
                     />
@@ -371,8 +387,9 @@ const FieldInput = ({field, value, onChange}) => {
             <input
                 {...commonProps}
                 type={type}
+                aria-label={commonProps.placeholder}
                 value={value === null || typeof value === 'undefined' ? '' : value}
-                onChange={(event) => onChange(type === 'number' ? Number(event.target.value) : event.target.value)}
+                onChange={(event) => onChange(type === 'number' && event.target.value !== '' ? Number(event.target.value) : event.target.value)}
             />
         </div>
     );
@@ -380,6 +397,7 @@ const FieldInput = ({field, value, onChange}) => {
 
 FieldInput.propTypes = {
     field: PropTypes.object.isRequired,
+    id: PropTypes.string,
     onChange: PropTypes.func.isRequired,
     value: PropTypes.any,
 };

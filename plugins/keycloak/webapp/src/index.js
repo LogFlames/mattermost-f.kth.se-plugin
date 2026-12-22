@@ -1,17 +1,18 @@
 import manifest from '../../plugin.json';
-
 import {SelectChannel, SelectChannels, SelectTeams, SelectUsers} from '../../../../webapp/src/shared/components/admin_settings/selectors';
+import {registerReportingSettings, registerSettings} from '../../../../webapp/src/shared/register_settings';
 
 class Plugin {
     initialize(registry) {
-        registry.registerAdminConsoleCustomSetting('ErrorChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('AuditChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('KeycloakModerationLogChannelID', SelectChannel, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('InternationalStudents_Users', SelectUsers, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('InternationalStudents_DefaultSwedishTeams', SelectTeams, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('InternationalStudents_DefaultEnglishTeams', SelectTeams, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('InternationalStudents_DefaultChannels', SelectChannels, {showTitle: true});
-        registry.registerAdminConsoleCustomSetting('InternationalStudents_EnglishChannels', SelectChannels, {showTitle: true});
+        registerReportingSettings(registry);
+        registerSettings(registry, {
+            KeycloakModerationLogChannelID: SelectChannel,
+            InternationalStudents_Users: SelectUsers,
+            InternationalStudents_DefaultSwedishTeams: SelectTeams,
+            InternationalStudents_DefaultEnglishTeams: SelectTeams,
+            InternationalStudents_DefaultChannels: SelectChannels,
+            InternationalStudents_EnglishChannels: SelectChannels,
+        });
     }
 }
 

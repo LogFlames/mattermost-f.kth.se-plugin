@@ -24,7 +24,6 @@ type Definition struct {
 	Name          string
 	IndexKey      string
 	ChannelPrefix string
-	EventPrefix   string
 	UpdateMember  func(api plugin.API, channelID, userID string, admin bool) *model.AppError
 }
 
@@ -38,8 +37,8 @@ type Feature struct {
 	reporter       reporting.Reporter
 	worker         *worker.Group
 	wake           chan struct{}
-	eventLock      sync.Mutex
-	lastEvent      int64
+	dirtyLock      sync.Mutex
+	dirtyChannels  map[string]struct{}
 	// batchDelay lets a burst of membership events accumulate before a pass.
 	batchDelay      time.Duration
 	baselined       atomic.Bool
@@ -69,6 +68,10 @@ func (p *Feature) getConfiguration() Config {
 }
 
 func (p *Feature) Start() error {
+	d := p.definition
+	if p.api == nil || p.botID == "" || d.Name == "" || d.IndexKey == "" || d.ChannelPrefix == "" || d.UpdateMember == nil {
+		return fmt.Errorf("channel selector %q is incompletely configured", d.Name)
+	}
 	return p.startWorker()
 }
 
@@ -78,8 +81,7 @@ func (p *Feature) Stop() {
 	}
 }
 
-// MemberJoined and MemberLeft durably queue channel membership changes
-// reported by Mattermost hooks; the worker processes them in batches.
+// MemberJoined and MemberLeft mark the affected channel for reconciliation.
 func (p *Feature) MemberJoined(channelID, userID string) {
 	p.memberChanged("join", channelID, userID)
 }
@@ -99,8 +101,7 @@ func (p *Feature) memberChanged(kind, channelID, userID string) {
 		return
 	}
 	if err := p.recordMembership(kind, channelID, userID); err != nil {
-		p.reconcileNeeded.Store(true)
-		p.reportError("Could not queue "+p.definition.Name+" membership change", "channel_id", channelID, "user_id", userID, "error", err)
+		p.reportError("Could not record "+p.definition.Name+" membership change", "channel_id", channelID, "user_id", userID, "error", err)
 	}
 	p.signal()
 }

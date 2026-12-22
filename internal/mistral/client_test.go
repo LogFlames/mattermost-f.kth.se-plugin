@@ -3,12 +3,14 @@ package mistral
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const mistralTestModel = "ministral-14b-2512"
@@ -17,6 +19,7 @@ func TestMistralClientComplete(t *testing.T) {
 	tests := []struct {
 		name            string
 		model           string
+		savedEffort     string
 		reasoningEffort string
 		content         string
 		want            string
@@ -33,6 +36,14 @@ func TestMistralClientComplete(t *testing.T) {
 			reasoningEffort: "low",
 			content:         `[{"type":"thinking","thinking":[{"type":"text","text":"Do not publish reasoning"}]},{"type":"text","text":"## Translation\n\n"},{"type":"text","text":"A café [link](https://example.com)."}]`,
 			want:            "## Translation\n\nA café [link](https://example.com).",
+		},
+		{
+			name:            "saved effort overrides model default",
+			model:           "mistral-large-4",
+			savedEffort:     "high",
+			reasoningEffort: "high",
+			content:         `"Translated"`,
+			want:            "Translated",
 		},
 		{
 			name:            "large 4 alias",
@@ -80,10 +91,10 @@ func TestMistralClientComplete(t *testing.T) {
 			}))
 			defer server.Close()
 
-			client := NewClient("test-key", test.model)
+			client := NewClient("test-key", ModelSettings{ID: test.model, ReasoningEffort: test.savedEffort})
 			client.apiURL = server.URL
 
-			result, err := client.Complete("Instructions", "Translate this")
+			result, err := client.Complete(context.Background(), "Instructions", "Translate this")
 			if err != nil {
 				t.Fatalf("Complete returned error: %v", err)
 			}
@@ -138,7 +149,7 @@ func TestMistralClientCompleteErrors(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			client := NewClient(test.apiKey, mistralTestModel)
+			client := NewClient(test.apiKey, ModelSettings{ID: mistralTestModel})
 			if test.statusCode != 0 {
 				server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 					writer.WriteHeader(test.statusCode)
@@ -148,7 +159,7 @@ func TestMistralClientCompleteErrors(t *testing.T) {
 				client.apiURL = server.URL
 			}
 
-			_, err := client.Complete("", "")
+			_, err := client.Complete(context.Background(), "", "")
 			if err == nil || !strings.HasPrefix(err.Error(), test.wantError) {
 				t.Fatalf("error = %v, want %q", err, test.wantError)
 			}
@@ -177,7 +188,7 @@ func TestMistralFailureDiagnostics(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer server.Close()
-			client := NewClient("test-key", mistralTestModel)
+			client := NewClient("test-key", ModelSettings{ID: mistralTestModel})
 			client.apiURL = server.URL
 			logs := []map[string]any{}
 			client.LogError = func(_ string, fields ...any) {
@@ -187,7 +198,7 @@ func TestMistralFailureDiagnostics(t *testing.T) {
 				}
 				logs = append(logs, entry)
 			}
-			text, err := client.Complete("private prompt", "private message")
+			text, err := client.Complete(context.Background(), "private prompt", "private message")
 			if tc.want == "" {
 				if err != nil || text != "Translated" || len(logs) != 0 {
 					t.Fatalf("success logged or failed: %q %v %v", text, err, logs)
@@ -238,9 +249,10 @@ func TestMistralPlainTextRateLimit(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Translated"}}]}`))
 	}))
 	defer server.Close()
-	client := NewClient("test-key", mistralTestModel)
+	client := NewClient("test-key", ModelSettings{ID: mistralTestModel})
 	client.apiURL = server.URL
-	text, err := client.Complete("", "retry this message")
+	client.retryInterval = time.Millisecond
+	text, err := client.Complete(context.Background(), "", "retry this message")
 	if err != nil || text != "Translated" {
 		t.Fatalf("plain-text rate limit did not recover: %q %v", text, err)
 	}
@@ -254,11 +266,28 @@ func TestMistralRateLimitWithoutRetries(t *testing.T) {
 		_, _ = w.Write([]byte("rate limited"))
 	}))
 	defer server.Close()
-	client := NewClient("test-key", mistralTestModel)
+	client := NewClient("test-key", ModelSettings{ID: mistralTestModel})
 	client.apiURL = server.URL
 	client.MaxRetries = 0
-	_, err := client.Complete("", "message")
+	_, err := client.Complete(context.Background(), "", "message")
 	if err == nil || requests != 1 || !strings.Contains(err.Error(), "after 0 retries") {
+		t.Fatalf("requests=%d, error=%v", requests, err)
+	}
+}
+
+func TestMistralRateLimitWaitHonoursCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		cancel()
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+	client := NewClient("test-key", ModelSettings{ID: mistralTestModel})
+	client.apiURL = server.URL
+	client.retryInterval = time.Hour
+	if _, err := client.Complete(ctx, "", "message"); !errors.Is(err, context.Canceled) || requests != 1 {
 		t.Fatalf("requests=%d, error=%v", requests, err)
 	}
 }
@@ -276,7 +305,7 @@ func TestMistralModels(t *testing.T) {
 		]}`))
 	}))
 	defer server.Close()
-	client := NewClient("test-key", "")
+	client := NewClient("test-key", ModelSettings{})
 	client.apiURL = server.URL + "/chat/completions"
 	models, err := client.Models(context.Background())
 	if err != nil || len(models) != 3 {

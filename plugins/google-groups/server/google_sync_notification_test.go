@@ -1,11 +1,12 @@
 package main
 
 import (
-	"net/http"
-	"strings"
-	"testing"
+"net/http"
+"strings"
+"testing"
 
-	"github.com/mattermost/mattermost/server/public/model"
+"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/groupapi"
+"github.com/mattermost/mattermost/server/public/model"
 )
 
 type syncNotificationTestAPI struct {
@@ -59,7 +60,7 @@ func TestGoogleChannelSyncAdditionNotifications(t *testing.T) {
 	}
 	p.SetAPI(api)
 	job := googleGroupSync{TeamID: "team", ChannelID: "channel", CreatedBy: "creator", GroupEmail: "group@example.org"}
-	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{{Email: "member@example.org", Type: "USER"}}}
+	snapshot := &groupapi.Snapshot{Members: []groupapi.Member{{Email: "member@example.org", Type: "USER"}}}
 
 	if added, err := p.syncGoogleGroupMembers(snapshot, job, false); err != nil || added != 1 || len(api.posts) != 0 {
 		t.Fatalf("initial sync: added=%d err=%v posts=%d", added, err, len(api.posts))
@@ -82,7 +83,7 @@ func TestGoogleChannelSyncAdditionNotifications(t *testing.T) {
 
 	api.users["new@example.org"] = &model.User{Id: "new", Email: "new@example.org"}
 	api.teamMembers["new"] = &model.TeamMember{TeamId: "team", UserId: "new"}
-	snapshot.Members = append(snapshot.Members, googleDirectoryGroupMember{Email: "new@example.org", Type: "USER"})
+	snapshot.Members = append(snapshot.Members, groupapi.Member{Email: "new@example.org", Type: "USER"})
 	if added, err := p.syncGoogleGroupMembers(snapshot, job, true); err != nil || added != 1 ||
 		len(api.posts) != 2 || api.dmUsers[3] != "new" {
 		t.Fatalf("first-time later addition: added=%d err=%v posts=%d recipients=%v", added, err, len(api.posts), api.dmUsers)
@@ -145,7 +146,7 @@ func TestGoogleTeamSyncAdditionNotifications(t *testing.T) {
 	}}
 	p.SetAPI(api)
 	job := googleGroupSync{TeamID: "team", CreatedBy: "creator", GroupEmail: "group@example.org"}
-	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{{Email: "member@example.org", Type: "USER"}}}
+	snapshot := &groupapi.Snapshot{Members: []groupapi.Member{{Email: "member@example.org", Type: "USER"}}}
 
 	if added, err := p.syncGoogleGroupTeamMembersUntil(snapshot, job, false); err != nil || added != 1 || len(api.posts) != 0 {
 		t.Fatalf("initial team sync: added=%d err=%v posts=%d", added, err, len(api.posts))

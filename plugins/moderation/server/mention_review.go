@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
@@ -103,6 +105,15 @@ func (p *Plugin) sendMentionReviewFor(post *model.Post, decision mentionDecision
 	return nil
 }
 
+// mentionReviewLock serializes the load, thread mutation, and consumption of one
+// review so concurrent cancel and lock actions have exactly one winner. It is
+// in-process only and assumes a single Mattermost server node.
+func (p *Plugin) mentionReviewLock(id string) *sync.Mutex {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(id))
+	return &p.mentionReviewLocks[hash.Sum32()%uint32(len(p.mentionReviewLocks))]
+}
+
 func (p *Plugin) loadMentionReview(id string) (mentionReview, []byte, error) {
 	var review mentionReview
 	if !model.IsValidId(id) {
@@ -138,6 +149,9 @@ func (p *Plugin) serveMentionReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid review action", http.StatusBadRequest)
 		return
 	}
+	lock := p.mentionReviewLock(id)
+	lock.Lock()
+	defer lock.Unlock()
 	review, data, err := p.loadMentionReview(id)
 	if err != nil {
 		http.Error(w, "This review expired; retry the post.", http.StatusConflict)
@@ -186,14 +200,6 @@ func (p *Plugin) serveMentionReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The mention policy changed; retry the post.", http.StatusConflict)
 		return
 	}
-	consumed, appErr := p.API.KVCompareAndDelete(mentionReviewPrefix+id, data)
-	if appErr != nil || !consumed {
-		if appErr != nil {
-			p.reportError("Could not consume mention review", "user_id", review.UserID, "channel_id", review.ChannelID, "error", appErr)
-		}
-		http.Error(w, "This review was already used or could not be saved.", http.StatusConflict)
-		return
-	}
 	changed, err := p.setThreadLockMode(root, threadMentionLockedEmoji, true)
 	if err != nil || !p.threadAllowsMentions(post, root.Id) {
 		p.reportError("Could not lock thread after mention review; outcome may be partial", "root_id", root.Id, "channel_id", root.ChannelId, "user_id", review.UserID, "error", err)
@@ -202,6 +208,14 @@ func (p *Plugin) serveMentionReview(w http.ResponseWriter, r *http.Request) {
 	}
 	if changed {
 		p.audit(fmt.Sprintf("User `%s` locked thread `%s` in channel `%s` after mention review.", review.UserID, root.Id, root.ChannelId))
+	}
+	consumed, appErr := p.API.KVCompareAndDelete(mentionReviewPrefix+id, data)
+	if appErr != nil || !consumed {
+		if appErr != nil {
+			p.reportError("Could not consume mention review", "user_id", review.UserID, "channel_id", review.ChannelID, "error", appErr)
+		}
+		http.Error(w, "This review was already used or could not be saved.", http.StatusConflict)
+		return
 	}
 	message := "Thread locked. Click **Retry** to send your message."
 	if review.Scheduled {

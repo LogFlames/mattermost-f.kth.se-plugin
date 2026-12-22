@@ -12,6 +12,8 @@ import {wrappedSelectStyles} from '../select_styles';
 export default class TeamsInput extends React.PureComponent {
     static propTypes = {
         placeholder: PropTypes.string,
+        id: PropTypes.string,
+        'aria-label': PropTypes.string,
         teams: PropTypes.array,
         onChange: PropTypes.func,
         onInputChange: PropTypes.func,
@@ -76,6 +78,8 @@ export default class TeamsInput extends React.PureComponent {
                 openMenuOnClick={false}
                 isClearable={false}
                 placeholder={this.props.placeholder}
+                inputId={this.props.id}
+                aria-label={this.props['aria-label'] || this.props.placeholder}
                 value={this.props.teams}
                 components={{DropdownIndicator: () => null, IndicatorSeparator: () => null}}
                 menuPortalTarget={document.body}

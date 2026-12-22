@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,7 @@ type dashboardIdentityAPI struct {
 	channel           *model.Channel
 	teamID            string
 	channelPermission bool
+	placements        int
 }
 
 func (a *dashboardIdentityAPI) KVSet(key string, value []byte) *model.AppError {
@@ -62,6 +64,16 @@ func (a *dashboardIdentityAPI) GetChannel(id string) (*model.Channel, *model.App
 }
 func (a *dashboardIdentityAPI) GetChannelMember(string, string) (*model.ChannelMember, *model.AppError) {
 	return nil, testAppError(http.StatusNotFound)
+}
+func (a *dashboardIdentityAPI) AddChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError) {
+	return &model.ChannelMember{ChannelId: channelID, UserId: userID}, nil
+}
+func (a *dashboardIdentityAPI) PluginHTTP(request *http.Request) *http.Response {
+	if strings.HasSuffix(request.URL.Path, "/category-placement") {
+		a.placements++
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"version":1}`))}
+	}
+	return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}
 }
 func (a *dashboardIdentityAPI) GetTeamMember(teamID, userID string) (*model.TeamMember, *model.AppError) {
 	return &model.TeamMember{TeamId: teamID, UserId: userID}, nil
@@ -152,7 +164,11 @@ func TestIdentityDashboardKeycloakInspection(t *testing.T) {
 			if mismatch {
 				authData = "other-id"
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "keycloak-id", "attributes": map[string][]string{"mattermostID": {authData}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "keycloak-id", "username": "linked-user", "email": "linked@example.org",
+				"firstName": "Linked", "lastName": "User",
+				"attributes": map[string][]string{"mattermostID": {authData}, "secret": {"private-value"}},
+			})
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 		}
@@ -171,7 +187,9 @@ func TestIdentityDashboardKeycloakInspection(t *testing.T) {
 	if w := call("other"); w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin inspection: %d", w.Code)
 	}
-	if w := call("admin"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "linked-id") || !strings.Contains(w.Body.String(), "keycloak-id") || w.Header().Get("Cache-Control") != "no-store" {
+	if w := call("admin"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "linked@example.org") ||
+		strings.Contains(w.Body.String(), "linked-id") || strings.Contains(w.Body.String(), "private-value") ||
+		strings.Contains(w.Body.String(), "attributes") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("inspection failed: %d %s", w.Code, w.Body.String())
 	}
 	if len(api.kv) != 0 {

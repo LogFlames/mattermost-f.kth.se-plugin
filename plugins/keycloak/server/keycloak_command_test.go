@@ -1,13 +1,16 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/keycloak/server/migrationnotice"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -1006,15 +1009,34 @@ func TestKeycloakMigrateToGoogleUnmigrate(t *testing.T) {
 }
 
 func TestRandomPasswordMeetsGoogleCharacterClasses(t *testing.T) {
-	password := randomPassword(16)
+	password, err := randomPassword(16)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(password) != 16 {
 		t.Fatalf("password length is %d, expected 16", len(password))
 	}
+
 	if !strings.ContainsAny(password, "ABCDEFGHJKLMNPQRSTUVWXYZ") ||
 		!strings.ContainsAny(password, "abcdefghijkmnopqrstuvwxyz") ||
 		!strings.ContainsAny(password, "23456789") ||
 		!strings.ContainsAny(password, "!@#$%^&*") {
 		t.Fatalf("password does not contain all required character classes")
+	}
+}
+
+type failingRandomReader struct{}
+
+func (failingRandomReader) Read([]byte) (int, error) {
+	return 0, errors.New("random source unavailable")
+}
+
+func TestRandomPasswordReturnsEntropyFailure(t *testing.T) {
+	original := rand.Reader
+	rand.Reader = failingRandomReader{}
+	t.Cleanup(func() { rand.Reader = original })
+	if _, err := randomPassword(16); err == nil {
+		t.Fatal("missing random entropy should fail")
 	}
 }
 
@@ -1068,65 +1090,12 @@ func TestGoogleMigrationKeycloakConflictsAllowBindTarget(t *testing.T) {
 	}
 }
 
-func TestRenderKeycloakMigrationText(t *testing.T) {
-	got := renderKeycloakMigrationText(
-		"Hi @{{username}}, account {{account}}, password {{password}}. {{login_instructions}}",
-		"alice",
-		"alice@fysiksektionen.se",
-		"temporary-password",
-		"create-kth",
-		true,
-	)
-	wantInstructions := keycloakMigrationLoginInstructions("create-kth", true, "alice@fysiksektionen.se")
-	if got != "Hi @alice, account alice@fysiksektionen.se, password temporary-password. "+wantInstructions {
-		t.Fatalf("rendered migration text = %q", got)
-	}
-	got = renderKeycloakMigrationText("Custom {{account}}", "alice", "alice@fysiksektionen.se", "", "create-kth", false)
-	if got != "Custom alice@fysiksektionen.se"+keycloakMigrationLoginInstructions("create-kth", false, "alice@fysiksektionen.se") {
-		t.Fatalf("rendered custom migration text = %q", got)
-	}
-	got = renderKeycloakMigrationText("Legacy {{login_method}}", "alice", "alice@fysiksektionen.se", "", "create-external", false)
-	if got != "Legacy {{login_method}}" {
-		t.Fatalf("rendered legacy migration placeholder = %q", got)
-	}
-}
-
-func TestKeycloakMigrationLoginInstructions(t *testing.T) {
-	for _, tt := range []struct {
-		name, method, want string
-		keepSAML           bool
-	}{
-		{
-			name:   "external account uses KTH button",
-			method: "create-external",
-			want:   "To sign in to Mattermost, first log-in to student@example.org at accounts.google.com with your temporary password, then use the KTH button in Mattermost with your @fysiksektionen.se account.",
-		},
-		{
-			name:   "KTH account uses KTH button",
-			method: "create-kth",
-			want:   "To sign in to Mattermost, select the KTH button and sign in with your KTH account.",
-		},
-		{
-			name:     "SAML remains available after migration",
-			method:   "create-external",
-			keepSAML: true,
-			want:     "Although a Google account has been created for you, you should continue signing in to Mattermost through the 'International Student' sign-in.",
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := keycloakMigrationLoginInstructions(tt.method, tt.keepSAML, "student@example.org"); got != tt.want {
-				t.Fatalf("login instructions = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestMigrationNotificationsDescribeActualLogin(t *testing.T) {
 	for _, keep := range []bool{false, true} {
 		p, base := newAdminTestPlugin(t)
 		api := &keycloakNotificationTestAPI{adminTestAPI: base}
 		p.SetAPI(api)
-		instructions := keycloakMigrationLoginInstructions("create-kth", keep, "existing@fysiksektionen.se")
+		instructions := migrationnotice.LoginInstructions("create-kth", keep, "existing@fysiksektionen.se")
 		p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true,
 			KeycloakMigrationKTHDMText:    "Account: {{account}}. {{login_instructions}}",
 			KeycloakMigrationKTHEmailText: "Account: {{account}}. {{login_instructions}}",

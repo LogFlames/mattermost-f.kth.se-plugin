@@ -2,6 +2,7 @@ package mistral
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,11 +23,13 @@ const (
 type Client struct {
 	apiKey          string
 	model           string
-	ReasoningEffort string
-	MaxRetries      int
-	httpClient      *http.Client
-	apiURL          string
-	LogError        func(string, ...any)
+	reasoningEffort string
+	// MaxRetries bounds retries after rate limiting; zero disables them.
+	MaxRetries    int
+	retryInterval time.Duration
+	httpClient    *http.Client
+	apiURL        string
+	LogError      func(string, ...any)
 }
 
 type mistralDiagnosticBody struct {
@@ -72,23 +75,26 @@ func (e *responseError) HTTPStatus() (string, int) {
 	return "Mistral", e.status
 }
 
-// NewClient creates a client for the given API key and completion model.
-func NewClient(apiKey, model string) *Client {
-	effort := ""
-	if model == "mistral-large-4" || model == "mistral-large-4-0" {
-		effort = "low"
+// NewClient creates a client for the given API key and saved model selection.
+// An unset reasoning effort uses the model's default.
+func NewClient(apiKey string, settings ModelSettings) *Client {
+	effort := settings.ReasoningEffort
+	if effort == "" {
+		effort = defaultReasoningEffort(settings.ID)
 	}
 	return &Client{
 		apiKey:          apiKey,
-		model:           model,
-		ReasoningEffort: effort,
+		model:           settings.ID,
+		reasoningEffort: effort,
 		MaxRetries:      mistralMaxRetries,
+		retryInterval:   mistralRetryInterval,
 		httpClient:      &http.Client{Timeout: 4 * time.Minute},
 		apiURL:          DefaultAPIURL,
 	}
 }
 
-func (c *Client) Complete(systemPrompt, userPrompt string) (string, error) {
+// Complete requests a chat completion. Cancelling ctx aborts the request and any retry wait.
+func (c *Client) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 	if strings.TrimSpace(c.apiKey) == "" {
 		return "", fmt.Errorf("Mistral API key is not configured")
 	}
@@ -102,26 +108,31 @@ func (c *Client) Complete(systemPrompt, userPrompt string) (string, error) {
 			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: userPrompt},
 		},
-		ReasoningEffort: c.ReasoningEffort,
+		ReasoningEffort: c.reasoningEffort,
 	}
 	requestBody, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("marshal Mistral request: %w", err)
 	}
 
-	request, err := http.NewRequest(http.MethodPost, c.apiURL, bytes.NewReader(requestBody))
-	if err != nil {
-		return "", fmt.Errorf("create Mistral request: %w", err)
-	}
-	request.Header.Set("Authorization", "Bearer "+c.apiKey)
-	request.Header.Set("Content-Type", "application/json")
-
 	var lastErr error
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if attempt > 0 {
-			time.Sleep(mistralRetryInterval)
+			timer := time.NewTimer(c.retryInterval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return "", fmt.Errorf("Mistral request cancelled after rate limiting: %w", ctx.Err())
+			case <-timer.C:
+			}
 		}
 
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURL, bytes.NewReader(requestBody))
+		if err != nil {
+			return "", fmt.Errorf("create Mistral request: %w", err)
+		}
+		request.Header.Set("Authorization", "Bearer "+c.apiKey)
+		request.Header.Set("Content-Type", "application/json")
 		response, err := c.httpClient.Do(request)
 		if err != nil {
 			return "", fmt.Errorf("call Mistral: %w", err)
@@ -153,8 +164,6 @@ func (c *Client) Complete(systemPrompt, userPrompt string) (string, error) {
 
 		if response.StatusCode == http.StatusTooManyRequests {
 			lastErr = failure("Mistral rate limited the request")
-			// Re-create the request body reader for the next attempt.
-			request.Body = io.NopCloser(bytes.NewReader(requestBody))
 			continue
 		}
 

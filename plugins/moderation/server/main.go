@@ -38,6 +38,7 @@ type Plugin struct {
 	unfollowWorker          *worker.Group
 	emojiWorker             *worker.Group
 	reporter                reporting.Reporter
+	mentionReviewLocks      [64]sync.Mutex
 }
 
 func (p *Plugin) getConfiguration() *configuration {

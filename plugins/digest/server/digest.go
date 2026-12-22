@@ -1,9 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
 	"slices"
 	"strings"
 	"time"
@@ -145,16 +144,8 @@ func parseDigestResponse(raw string, candidates []digestCandidate, languages []s
 		}
 	}
 	var response digestResponse
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&response); err != nil {
+	if err := httputil.DecodeStrict(strings.NewReader(raw), &response); err != nil {
 		return nil, fmt.Errorf("decode digest response: %w", err)
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err == nil {
-		return nil, fmt.Errorf("digest response contains trailing JSON")
-	} else if err != io.EOF {
-		return nil, fmt.Errorf("decode trailing digest response: %w", err)
 	}
 	expected := make(map[string]digestCandidate, len(candidates))
 	for _, candidate := range candidates {

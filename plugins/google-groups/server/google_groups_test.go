@@ -1,122 +1,27 @@
 package main
 
 import (
-	"bytes"
-	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/json"
-	"encoding/pem"
-	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
+"bytes"
+"context"
+"crypto/rand"
+"crypto/rsa"
+"crypto/x509"
+"encoding/base64"
+"encoding/json"
+"encoding/pem"
+"fmt"
+"io"
+"net/http"
+"net/http/httptest"
+"reflect"
+"strings"
+"testing"
+"time"
 
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/googlehttp"
-	"github.com/mattermost/mattermost/server/public/model"
+"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/googlehttp"
+"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/groupapi"
+"github.com/mattermost/mattermost/server/public/model"
 )
-
-func TestGoogleHTTPRetryStatusAndDelay(t *testing.T) {
-	for _, tc := range []struct {
-		status int
-		retry  bool
-	}{
-		{http.StatusRequestTimeout, true},
-		{http.StatusTooManyRequests, true},
-		{http.StatusInternalServerError, true},
-		{http.StatusBadGateway, true},
-		{http.StatusServiceUnavailable, true},
-		{http.StatusForbidden, false},
-		{http.StatusBadRequest, false},
-	} {
-		if got := googlehttp.Retryable(tc.status); got != tc.retry {
-			t.Errorf("googleHTTPStatusRetryable(%d) = %t; want %t", tc.status, got, tc.retry)
-		}
-	}
-
-	for _, tc := range []struct {
-		retryNumber int
-		want        time.Duration
-	}{
-		{1, 500 * time.Millisecond},
-		{2, time.Second},
-		{3, 2 * time.Second},
-		{4, 4 * time.Second},
-		{5, 4 * time.Second},
-	} {
-		if got := googlehttp.RetryDelay(tc.retryNumber, "", time.Now()); got != tc.want {
-			t.Errorf("retry %d delay = %s; want %s", tc.retryNumber, got, tc.want)
-		}
-	}
-
-	now := time.Now().UTC().Truncate(time.Second)
-	if got := googlehttp.RetryDelay(1, "3", now); got != 3*time.Second {
-		t.Errorf("Retry-After seconds = %s; want 3s", got)
-	}
-	retryAt := now.Add(2 * time.Second)
-	if got := googlehttp.RetryDelay(1, retryAt.Format(http.TimeFormat), now); got != 2*time.Second {
-		t.Errorf("Retry-After date = %s; want 2s", got)
-	}
-	for _, retryAfter := range []string{"60", now.Add(time.Minute).Format(http.TimeFormat), "9223372036854775807"} {
-		if got := googlehttp.RetryDelay(1, retryAfter, now); got != googlehttp.MaxRetryDelay {
-			t.Errorf("Retry-After %q delay = %s; want capped delay %s", retryAfter, got, googlehttp.MaxRetryDelay)
-		}
-	}
-}
-
-func TestGoogleDoWithRetry(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		statuses     []int
-		wantAttempts int
-		wantStatus   int
-	}{
-		{"retries 408 and 429", []int{http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusOK}, 3, http.StatusOK},
-		{"retries 5xx", []int{http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusOK}, 3, http.StatusOK},
-		{"does not retry 403", []int{http.StatusForbidden, http.StatusOK}, 1, http.StatusForbidden},
-		{"stops after five attempts", []int{503, 503, 503, 503, 503, http.StatusOK}, 5, 503},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			attempts := 0
-			transport := googleTestTransport(func(request *http.Request) (*http.Response, error) {
-				attempts++
-				body, err := io.ReadAll(request.Body)
-				if err != nil {
-					return nil, err
-				}
-				if string(body) != "request body" {
-					t.Errorf("attempt %d body = %q", attempts, body)
-				}
-				status := tc.statuses[min(attempts-1, len(tc.statuses)-1)]
-				header := make(http.Header)
-				header.Set("Retry-After", "0")
-				return &http.Response{
-					StatusCode: status, Body: io.NopCloser(strings.NewReader("response")),
-					Header: header, Request: request,
-				}, nil
-			})
-			request, err := http.NewRequest(http.MethodPost, "https://example.test", strings.NewReader("request body"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			response, err := googlehttp.DoWithRetry(&http.Client{Transport: transport}, request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer response.Body.Close()
-			if attempts != tc.wantAttempts || response.StatusCode != tc.wantStatus {
-				t.Fatalf("attempts=%d status=%d; want attempts=%d status=%d",
-					attempts, response.StatusCode, tc.wantAttempts, tc.wantStatus)
-			}
-		})
-	}
-}
 
 func TestGoogleGroupAlias(t *testing.T) {
 	api := &googleGroupSyncTestAPI{
@@ -241,9 +146,9 @@ func TestParseGoogleGroupDeadlineInclusiveUTCDate(t *testing.T) {
 }
 
 func TestGoogleGroupConfirmationShowsAlphabeticalFive(t *testing.T) {
-	snapshot := &googleDirectoryGroupSnapshot{
-		Group: googleDirectoryGroup{Email: "team@fysiksektionen.se", Name: "Team"},
-		Members: []googleDirectoryGroupMember{
+	snapshot := &groupapi.Snapshot{
+		Group: groupapi.Group{Email: "team@fysiksektionen.se", Name: "Team"},
+		Members: []groupapi.Member{
 			{Email: "f@fysiksektionen.se"},
 			{Email: "e@fysiksektionen.se"},
 			{Email: "c@fysiksektionen.se"},
@@ -293,9 +198,9 @@ func TestGoogleGroupConfirmationHidesUnmatchedGroupAddresses(t *testing.T) {
 	}
 	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
 	p.SetAPI(api)
-	snapshot := &googleDirectoryGroupSnapshot{
-		Group: googleDirectoryGroup{Email: "team@example.org", Name: "Team"},
-		Members: []googleDirectoryGroupMember{
+	snapshot := &groupapi.Snapshot{
+		Group: groupapi.Group{Email: "team@example.org", Name: "Team"},
+		Members: []groupapi.Member{
 			{Email: "nested-missing@example.org", Type: "GROUP"},
 			{Email: "another-nested-missing@example.org", Type: "GROUP"},
 			{Email: "nested-user@example.org", Type: "GROUP"},
@@ -440,7 +345,7 @@ func TestGoogleGroupSyncOnlyAddsEligibleUsers(t *testing.T) {
 	}
 	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "fysiksektionen.se", GoogleGroupsSyncFallbackEmail: "lonely-mattermost-utility-account@fysiksektionen.se"}}
 	p.SetAPI(api)
-	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{
+	snapshot := &groupapi.Snapshot{Members: []groupapi.Member{
 		{Email: "existing@fysiksektionen.se", Type: "USER"},
 		{Email: "add@fysiksektionen.se", Type: "USER"},
 		{Email: "deleted@fysiksektionen.se", Type: "USER"},
@@ -481,7 +386,7 @@ func TestGoogleGroupTeamSyncAddsOnlyEligibleUsers(t *testing.T) {
 		GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncFallbackEmail: "fallback@example.org",
 	}}
 	p.SetAPI(api)
-	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{
+	snapshot := &groupapi.Snapshot{Members: []groupapi.Member{
 		{Email: "existing@example.org", Type: "USER"},
 		{Email: "add@example.org", Type: "USER"},
 		{Email: "deleted@example.org", Type: "USER"},
@@ -499,7 +404,7 @@ func TestGoogleGroupTeamSyncAddsOnlyEligibleUsers(t *testing.T) {
 	api.users["remove@example.org"] = &model.User{Id: "remove", Email: "remove@example.org"}
 	api.teamMembers["requester"] = &model.TeamMember{TeamId: "team", UserId: "requester"}
 	api.users["requester@example.org"] = &model.User{Id: "requester", Email: "requester@example.org"}
-	removeSnapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{
+	removeSnapshot := &groupapi.Snapshot{Members: []groupapi.Member{
 		{Email: "remove@example.org", Type: "USER"},
 		{Email: "requester@example.org", Type: "USER"},
 	}}
@@ -780,7 +685,7 @@ func TestGoogleGroupSyncFindsAlternateMattermostAddress(t *testing.T) {
 	}
 	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example"}}
 	p.SetAPI(api)
-	snapshot := &googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{
+	snapshot := &groupapi.Snapshot{Members: []groupapi.Member{
 		{Email: "member@example.org", Type: "USER"},
 	}}
 
@@ -2043,7 +1948,7 @@ func TestGoogleChannelRemovalReportsPartialFailure(t *testing.T) {
 	p := &Plugin{}
 	p.SetAPI(api)
 	p.setConfiguration(&configuration{ChannelSyncEnabled: true})
-	count, err := p.removeGoogleGroupChannelMembers(&googleDirectoryGroupSnapshot{Members: []googleDirectoryGroupMember{
+	count, err := p.removeGoogleGroupChannelMembers(&groupapi.Snapshot{Members: []groupapi.Member{
 		{Email: "a@example.org", Type: "USER"}, {Email: "b@example.org", Type: "USER"},
 	}}, "channel", "requester")
 	if count != 1 || err == nil || !strings.Contains(err.Error(), "a@example.org") || !reflect.DeepEqual(api.removed, []string{"b"}) {
@@ -2052,9 +1957,9 @@ func TestGoogleChannelRemovalReportsPartialFailure(t *testing.T) {
 }
 
 func TestGoogleChannelLargeGroupPermissionRechecked(t *testing.T) {
-	members := make([]googleDirectoryGroupMember, 51)
+	members := make([]groupapi.Member, 51)
 	for i := range members {
-		members[i] = googleDirectoryGroupMember{Email: "person@example.org", Type: "USER"}
+		members[i] = groupapi.Member{Email: "person@example.org", Type: "USER"}
 	}
 	memberData, err := json.Marshal(members)
 	if err != nil {
@@ -2879,11 +2784,11 @@ func TestGoogleChannelUsesSelectedAdminDelegation(t *testing.T) {
 
 func TestGoogleManageOnlyRecognizesDirectUserMembers(t *testing.T) {
 	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncDomain: "example.org"}}
-	members := []googleDirectoryGroupMember{{Email: "target@example.org", Type: "GROUP"}}
+	members := []groupapi.Member{{Email: "target@example.org", Type: "GROUP"}}
 	if _, ok := p.googleGroupMember(members, "target@example.org"); ok {
 		t.Fatal("group was treated as a user member")
 	}
-	members = append(members, googleDirectoryGroupMember{Email: "TARGET@example.org", Type: "USER"})
+	members = append(members, groupapi.Member{Email: "TARGET@example.org", Type: "USER"})
 	if _, ok := p.googleGroupMember(members, "target@example.org"); !ok {
 		t.Fatal("direct user was not recognized")
 	}
@@ -2893,7 +2798,7 @@ func TestGoogleManageRecognizesAlternateDomainMembership(t *testing.T) {
 	p := &Plugin{configuration: &configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true,
 		GoogleGroupsSyncDomain: "example.org", GoogleGroupsSyncAlternateDomain: "alternate.example",
 	}}
-	members := []googleDirectoryGroupMember{
+	members := []groupapi.Member{
 		{Email: "person@alternate.example", Type: "USER"},
 	}
 	member, ok := p.googleGroupMember(members, "person@example.org")
@@ -2981,7 +2886,7 @@ func TestGoogleGroupAliasesSupersedeLookup(t *testing.T) {
 }
 
 func TestGoogleGroupConfirmationShowsDescription(t *testing.T) {
-	snapshot := &googleDirectoryGroupSnapshot{Group: googleDirectoryGroup{Email: "a@b.se", Name: "Group A", Description: "About `A`"}}
+	snapshot := &groupapi.Snapshot{Group: groupapi.Group{Email: "a@b.se", Name: "Group A", Description: "About `A`"}}
 	got := formatGoogleGroupConfirmationIntroduction(snapshot, "", "", nil, 0)
 	name, desc := strings.Index(got, "Group A"), strings.Index(got, "About 'A'")
 	if name < 0 || desc < name {

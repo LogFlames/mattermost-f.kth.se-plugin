@@ -254,7 +254,7 @@ func TestAdminCanClearCoverageWithoutClearingPendingWork(t *testing.T) {
 	}
 
 	dailyBefore := string(api.kv["digest_state_daily"])
-	weeklyBefore, err := json.Marshal(digestState{Pending: &digestRun{Parts: []digestPart{{Attempted: true}}}})
+	weeklyBefore, err := json.Marshal(digestState{Pending: &digestRun{Parts: []digestPart{{PostID: model.NewId()}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,24 @@ import (
 	"testing"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mistral"
+	"github.com/mattermost/mattermost/server/public/model"
 )
+
+func TestPostPermalinkUsesConfiguredSiteURL(t *testing.T) {
+	postID := model.NewId()
+	for _, test := range []struct {
+		siteURL, team, want string
+	}{
+		{"https://chat.example/mattermost/", "physics", "https://chat.example/mattermost/physics/pl/" + postID},
+		{"https://chat.example", "", "https://chat.example/pl/" + postID},
+		{"", "physics", ""},
+		{"http://public.example", "physics", "http://public.example/physics/pl/" + postID},
+	} {
+		if got := postPermalink(test.siteURL, test.team, postID); got != test.want {
+			t.Errorf("postPermalink(%q, %q) = %q; want %q", test.siteURL, test.team, got, test.want)
+		}
+	}
+}
 
 type testMistralMessage struct {
 	Role    string `json:"role"`

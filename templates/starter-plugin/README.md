@@ -38,7 +38,7 @@ Run `npm ci --prefix webapp` once, then `make -C plugins/<name> dist`.
 - **Independence.** A plugin owns its configuration, state, bots, commands, and
   schedules. Do not import another plugin's code; share only through
   `internal/` packages or a versioned, explicitly failing inter-plugin
-  contract. See [AGENT.md](../../AGENT.md).
+  contract. See [AGENTS.md](../../AGENTS.md).
 - **Settings.** Declare settings in `plugin.json` under
   `settings_schema`. Each key maps to an exported field of the server
   `configuration` struct, loaded with `API.LoadPluginConfiguration` in

@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
+
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
 
@@ -61,13 +63,8 @@ func call(api plugin.API, method, path string, input, output any) error {
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("team/channels plugin unavailable or rejected the request (HTTP %d)", response.StatusCode)
 	}
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
-	if err := decoder.Decode(output); err != nil {
+	if err := httputil.DecodeValue(io.LimitReader(response.Body, 1<<20), output); err != nil {
 		return fmt.Errorf("invalid team/channels response: %w", err)
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("invalid team/channels response: trailing data")
 	}
 	return nil
 }

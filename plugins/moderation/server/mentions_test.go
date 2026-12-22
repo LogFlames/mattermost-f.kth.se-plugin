@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ type mentionTestAPI struct {
 	ephemeralRecipients []string
 	reactions           []*model.Reaction
 	logged              int
+	failReaction        bool
 }
 
 func newMentionAPI(channelType model.ChannelType, members int64) *mentionTestAPI {
@@ -77,6 +79,9 @@ func (a *mentionTestAPI) GetReactions(string) ([]*model.Reaction, *model.AppErro
 	return a.reactions, nil
 }
 func (a *mentionTestAPI) AddReaction(reaction *model.Reaction) (*model.Reaction, *model.AppError) {
+	if a.failReaction {
+		return nil, &model.AppError{StatusCode: http.StatusInternalServerError}
+	}
 	a.reactions = append(a.reactions, reaction)
 	return reaction, nil
 }

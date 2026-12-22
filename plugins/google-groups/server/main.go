@@ -340,10 +340,6 @@ func validateFysiksektionenEmail(email string) error {
 	return mattermostutil.ValidateFysiksektionenEmail(email)
 }
 
-func firstError(current, candidate error) error {
-	return mattermostutil.FirstError(current, candidate)
-}
-
 func main() {
 	plugin.ClientMain(&Plugin{})
 }

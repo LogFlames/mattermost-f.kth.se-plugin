@@ -99,7 +99,7 @@ func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input das
 		Changes:  []dashboard.Change{},
 		Warnings: []string{"Includes guests and bots. Existing members and the requesting user are skipped. Nobody is removed."},
 	}
-	if err := dashboard.AddMissingMembers(ctx, p.API, preview, input.TeamID, []*model.Channel{channel}, userID); err != nil {
+	if err := dashboard.AddMissingMembers(ctx, p.API, preview, input.TeamID, []*model.Channel{channel}, func(user *model.User) bool { return user.Id != userID }); err != nil {
 		return nil, err
 	}
 	dashboard.SortChanges(preview)

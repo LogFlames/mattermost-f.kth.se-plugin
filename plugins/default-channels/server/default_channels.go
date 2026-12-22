@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/kvutil"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
@@ -250,22 +251,10 @@ func (p *Plugin) UserHasJoinedTeam(_ *plugin.Context, member *model.TeamMember, 
 }
 
 func (p *Plugin) runDefaultChannelJobs(ctx context.Context) {
-	// Snapshot keys before deletions so offset pagination cannot skip jobs.
-	var keys []string
-	for page := 0; ; page++ {
-		batch, err := p.API.KVList(page, 100)
-		if err != nil {
-			p.reportError("List default channel jobs failed", "error", err)
-			return
-		}
-		for _, key := range batch {
-			if strings.HasPrefix(key, defaultChannelJobPrefix) {
-				keys = append(keys, key)
-			}
-		}
-		if len(batch) < 100 {
-			break
-		}
+	keys, err := kvutil.ListKeys(p.API, defaultChannelJobPrefix, 100)
+	if err != nil {
+		p.reportError("List default channel jobs failed", "error", err)
+		return
 	}
 	for _, key := range keys {
 		if ctx.Err() != nil {

@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +18,13 @@ const (
 	categoryJobPrefix = "category_sync_"
 	categoryPageSize  = 100
 )
+
+type categoryDirtyWork struct {
+	ChannelID string
+	TeamJoin  bool
+	Action    string
+	Users     map[string]bool
+}
 
 var errCategoryPaused = errors.New("category synchronization is disabled")
 
@@ -37,16 +43,18 @@ func (p *Plugin) checkCategoryJob(ctx context.Context, job *categoryJob) error {
 // progress. A team request expands into individual channel jobs. No credentials
 // are stored here.
 type categoryJob struct {
-	TeamID         string            `json:"team_id,omitempty"`
-	ParentKey      string            `json:"parent_key,omitempty"`
-	RequesterID    string            `json:"requester_id,omitempty"`
-	ReplyChannelID string            `json:"reply_channel_id,omitempty"`
-	Reported       bool              `json:"reported,omitempty"`
-	Done           bool              `json:"done,omitempty"`
-	Action         string            `json:"action,omitempty"`
-	UserID         string            `json:"user_id,omitempty"`
-	Cleaning       bool              `json:"cleaning,omitempty"`
-	Archived       map[string]string `json:"archived,omitempty"`
+	TeamID         string `json:"team_id,omitempty"`
+	ParentKey      string `json:"parent_key,omitempty"`
+	RequesterID    string `json:"requester_id,omitempty"`
+	ReplyChannelID string `json:"reply_channel_id,omitempty"`
+	Reported       bool   `json:"reported,omitempty"`
+	Done           bool   `json:"done,omitempty"`
+	// A child that exhausted its retries stays Done so the parent can report it.
+	Dropped  bool              `json:"dropped,omitempty"`
+	Action   string            `json:"action,omitempty"`
+	UserID   string            `json:"user_id,omitempty"`
+	Cleaning bool              `json:"cleaning,omitempty"`
+	Archived map[string]string `json:"archived,omitempty"`
 	// Count acknowledged mutations, not attempts or already-correct placement.
 	// API writes and KV saves are not atomic: a crash between them can undercount.
 	Moved       int    `json:"moved,omitempty"`
@@ -127,12 +135,132 @@ func (p *Plugin) queueMemberDefaultCategory(userID string, channel *model.Channe
 		(channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate) {
 		return nil
 	}
-	job := &categoryJob{
-		TeamID: channel.TeamId, ChannelID: channel.Id, NewName: channel.DefaultCategoryName,
-		CreatedAt: time.Now().UnixMilli(), Confirmed: true, Scanned: true, FixedScope: true, TeamJoin: teamJoin,
-		Pending: map[string][]string{userID: nil},
+	if channel.Id == "" || userID == "" {
+		return errors.New("category placement requires a channel and user")
 	}
-	return p.saveCategoryJob(categoryJobPrefix+model.NewId(), job)
+	p.markCategoryDirty(channel.Id, userID, teamJoin, "")
+	return nil
+}
+
+// Membership intents stay in memory until the worker coalesces them into a durable channel job.
+// An abrupt process exit before that flush can lose the buffered intents.
+func (p *Plugin) markCategoryDirty(channelID, userID string, teamJoin bool, action string) {
+	mode := action
+	if mode == "" {
+		mode = "member"
+		if teamJoin {
+			mode = "team"
+		}
+	}
+	key := mode + "_" + channelID
+	p.categoryDirtyLock.Lock()
+	if p.categoryDirty == nil {
+		p.categoryDirty = make(map[string]*categoryDirtyWork)
+	}
+	work := p.categoryDirty[key]
+	if work == nil {
+		work = &categoryDirtyWork{
+			ChannelID: channelID, TeamJoin: teamJoin, Action: action, Users: make(map[string]bool),
+		}
+		p.categoryDirty[key] = work
+	}
+	if userID != "" {
+		work.Users[userID] = true
+	}
+	p.categoryDirtyLock.Unlock()
+}
+
+func (p *Plugin) restoreCategoryDirty(key string, work *categoryDirtyWork) {
+	p.categoryDirtyLock.Lock()
+	defer p.categoryDirtyLock.Unlock()
+	if p.categoryDirty == nil {
+		p.categoryDirty = make(map[string]*categoryDirtyWork)
+	}
+	current := p.categoryDirty[key]
+	if current == nil {
+		p.categoryDirty[key] = work
+		return
+	}
+	for userID := range work.Users {
+		current.Users[userID] = true
+	}
+}
+
+func (p *Plugin) flushCategoryDirtyJobs(ctx context.Context) {
+	p.categoryDirtyLock.Lock()
+	pending := p.categoryDirty
+	p.categoryDirty = make(map[string]*categoryDirtyWork)
+	p.categoryDirtyLock.Unlock()
+
+	for key, work := range pending {
+		if ctx.Err() != nil || p.checkCategoryJob(ctx, &categoryJob{TeamJoin: work.TeamJoin}) != nil {
+			p.restoreCategoryDirty(key, work)
+			continue
+		}
+		channel, appErr := p.API.GetChannel(work.ChannelID)
+		if appErr != nil {
+			if appErr.StatusCode == http.StatusNotFound {
+				continue
+			}
+			p.reportError("Cannot load channel for category synchronization", "channel_id", work.ChannelID, "error", appErr)
+			p.restoreCategoryDirty(key, work)
+			continue
+		}
+		if channel == nil || channel.TeamId == "" ||
+			(channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate) {
+			continue
+		}
+		if work.Action == categoryCleanupLeave && channel.DefaultCategoryName == "" {
+			continue
+		}
+
+		jobKey := categoryJobPrefix + "member_" + key
+		job := &categoryJob{
+			TeamID: channel.TeamId, ChannelID: channel.Id, NewName: channel.DefaultCategoryName,
+			CreatedAt: time.Now().UnixMilli(), Confirmed: true, Scanned: true,
+			FixedScope: true, TeamJoin: work.TeamJoin,
+			Pending: make(map[string][]string, len(work.Users)),
+		}
+		if work.Action == categoryCleanupLeave {
+			jobKey = categoryJobPrefix + "leave_" + channel.Id
+			job.Action = categoryCleanupLeave
+			job.OldName = channel.DefaultCategoryName
+		}
+		if data, err := p.API.KVGet(jobKey); err != nil {
+			p.reportError("Cannot merge category synchronization work", "channel_id", channel.Id, "error", err)
+			p.restoreCategoryDirty(key, work)
+			continue
+		} else if len(data) != 0 {
+			if err := json.Unmarshal(data, job); err != nil {
+				p.reportError("Cannot decode queued category synchronization", "channel_id", channel.Id, "error", err)
+				p.restoreCategoryDirty(key, work)
+				continue
+			}
+			if job.Pending == nil {
+				job.Pending = make(map[string][]string)
+			}
+			// New intents get a fresh retry budget.
+			job.Done, job.NextAttempt, job.Attempts = false, 0, 0
+			if work.Action == categoryCleanupLeave {
+				job.Action, job.TeamID, job.ChannelID = categoryCleanupLeave, channel.TeamId, channel.Id
+				job.OldName = channel.DefaultCategoryName
+			} else {
+				job.TeamID, job.ChannelID, job.NewName = channel.TeamId, channel.Id, channel.DefaultCategoryName
+				job.FixedScope, job.Scanned = true, true
+			}
+		}
+		for userID := range work.Users {
+			// Keep source category IDs recorded by an earlier partial move;
+			// they are the only record of which categories still need cleanup.
+			if _, pending := job.Pending[userID]; !pending {
+				job.Pending[userID] = nil
+			}
+		}
+		if err := p.saveCategoryJob(jobKey, job); err != nil {
+			p.reportError("Cannot persist coalesced category synchronization", "channel_id", channel.Id, "error", err)
+			p.restoreCategoryDirty(key, work)
+		}
+	}
 }
 
 func (p *Plugin) queueTeamJoinCategories(member *model.TeamMember) {
@@ -149,7 +277,11 @@ func (p *Plugin) queueTeamJoinCategories(member *model.TeamMember) {
 }
 
 func (p *Plugin) categorySiteURL() (string, error) {
-	siteURL := p.API.GetConfig().ServiceSettings.SiteURL
+	config := p.API.GetConfig()
+	if config == nil {
+		return "", errors.New("Mattermost configuration is unavailable for category deletion")
+	}
+	siteURL := config.ServiceSettings.SiteURL
 	if siteURL == nil || *siteURL == "" {
 		return "", errors.New("SiteURL is required for category deletion")
 	}
@@ -157,505 +289,11 @@ func (p *Plugin) categorySiteURL() (string, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("SiteURL must be an absolute HTTP(S) URL without credentials, query, or fragment")
 	}
+	if u.Scheme == "http" {
+		ip := net.ParseIP(u.Hostname())
+		if !strings.EqualFold(u.Hostname(), "localhost") && (ip == nil || !ip.IsLoopback()) {
+			return "", errors.New("SiteURL must use HTTPS for category deletion except on loopback")
+		}
+	}
 	return strings.TrimRight(*siteURL, "/"), nil
-}
-
-func (p *Plugin) runCategoryJobs(ctx context.Context) {
-	if err := p.checkCategoryJob(ctx, &categoryJob{}); err != nil {
-		return
-	}
-	// Snapshot the keys before deleting any: deleting while using offset-based
-	// KV pagination would skip entries. New hooks are picked up on the next tick.
-	var keys []string
-	for page := 0; ; page++ {
-		batch, err := p.API.KVList(page, categoryPageSize)
-		if err != nil {
-			p.reportError("List category jobs failed", "error", err)
-			return
-		}
-		for _, key := range batch {
-			if strings.HasPrefix(key, categoryJobPrefix) {
-				keys = append(keys, key)
-			}
-		}
-		if len(batch) < categoryPageSize {
-			break
-		}
-	}
-	rest := &categoryREST{plugin: p}
-	defer rest.close()
-	for _, key := range keys {
-		if ctx.Err() != nil {
-			return
-		}
-		if config := p.getConfiguration(); !config.CategoriesEnabled {
-			return
-		}
-		data, appErr := p.API.KVGet(key)
-		if appErr != nil {
-			p.reportError("Read category job failed", "error", appErr)
-			continue
-		}
-		if len(data) == 0 {
-			continue
-		}
-		var job categoryJob
-		if err := json.Unmarshal(data, &job); err != nil {
-			p.reportError("Invalid category job", "key", key, "error", err)
-			continue
-		}
-		if job.TeamJoin && !p.getConfiguration().TeamJoinCategories_OnOffBool {
-			continue
-		}
-		if job.Done || time.Now().UnixMilli() < job.NextAttempt {
-			continue
-		}
-		done, err := p.runCategoryJob(ctx, rest, key, &job)
-		if errors.Is(err, errCategoryPaused) || ctx.Err() != nil {
-			return
-		}
-		if done && err == nil && job.ParentKey != "" {
-			// Retain each child's totals until its parent has reported. This also
-			// prevents a repeated search page from replaying completed children.
-			job.Done = true
-			err = p.saveCategoryJob(key, &job)
-			done = false
-		}
-		if err != nil {
-			p.reportError("Category synchronization will retry", "channel_id", job.ChannelID, "team_id", job.TeamID, "error", err)
-			job.Attempts++
-			job.NextAttempt = time.Now().Add(time.Second * time.Duration(1<<min(job.Attempts, 8))).UnixMilli()
-			if saveErr := p.saveCategoryJob(key, &job); saveErr != nil {
-				p.reportError("Save category retry failed", "error", saveErr)
-			}
-		} else if done {
-			if appErr := p.API.KVDelete(key); appErr != nil {
-				p.reportError("Delete completed category job failed", "error", appErr)
-			}
-		}
-	}
-}
-
-func (p *Plugin) runCategoryJob(ctx context.Context, rest *categoryREST, key string, job *categoryJob) (bool, error) {
-	if err := p.checkCategoryJob(ctx, job); err != nil {
-		return false, err
-	}
-	if job.Action != "" {
-		return p.runCategoryCleanupJob(ctx, rest, key, job)
-	}
-	if job.ChannelID == "" {
-		if job.Scanned {
-			return p.finishTeamCategoryJob(key, job)
-		}
-		if job.Cleaning {
-			return p.queueTeamCategoryCleanupJobs(ctx, key, job)
-		}
-		return p.queueTeamCategoryJobs(ctx, rest, key, job)
-	}
-	channel, appErr := p.API.GetChannel(job.ChannelID)
-	if appErr != nil {
-		if appErr.StatusCode == http.StatusNotFound {
-			return true, nil
-		}
-		return false, appErr
-	}
-	if channel.DeleteAt != 0 {
-		return true, nil
-	}
-	// Commands only affect channels that still belong to the requested team and
-	// still have a default. Hook jobs must also handle explicitly clearing it.
-	if job.TeamID != "" && (channel.TeamId != job.TeamID || channel.DefaultCategoryName == "" ||
-		(channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate)) {
-		return true, nil
-	}
-	if !job.Confirmed {
-		// The hook runs BEFORE persistence, and another plugin can still reject
-		// the change. Never use a proposed category as if it were committed.
-		// Two successful updates can share a millisecond timestamp.
-		if channel.DefaultCategoryName != job.NewName || channel.UpdateAt < job.OldUpdateAt {
-			return time.Now().UnixMilli()-job.CreatedAt > time.Minute.Milliseconds(), nil
-		}
-		job.Confirmed = true
-	}
-	if channel.DefaultCategoryName != job.NewName {
-		if job.FixedScope {
-			return true, nil
-		}
-		// A confirmed job may have partially run before a newer change. Resume
-		// against the latest committed default, retaining pending cleanup IDs.
-		job.NewName = channel.DefaultCategoryName
-		job.Page = 0
-		job.Scanned = false
-	}
-	if err := p.saveCategoryJob(key, job); err != nil {
-		return false, err
-	}
-
-	// Retry failed users first. Take a snapshot because successful users are
-	// removed from Pending and newly fetched members are added below.
-	users := make([]string, 0, len(job.Pending))
-	for userID := range job.Pending {
-		users = append(users, userID)
-	}
-	var failures error
-	process := func(userID string) error {
-		if err := p.checkCategoryJob(ctx, job); err != nil {
-			return err
-		}
-		current, err := p.API.GetChannel(job.ChannelID)
-		if err != nil {
-			return err
-		}
-		if current.DefaultCategoryName != job.NewName || current.DeleteAt != 0 {
-			return errors.New("channel changed during category synchronization")
-		}
-		if err := p.syncMemberCategory(ctx, rest, key, job, channel.TeamId, userID); err != nil {
-			failures = errors.Join(failures, fmt.Errorf("user %s: %w", userID, err))
-			return nil
-		}
-		delete(job.Pending, userID)
-		return p.saveCategoryJob(key, job)
-	}
-	for _, userID := range users {
-		if err := process(userID); err != nil {
-			return false, err
-		}
-	}
-	if job.Scanned {
-		return len(job.Pending) == 0, failures
-	}
-	for {
-		if err := p.checkCategoryJob(ctx, job); err != nil {
-			return false, err
-		}
-		members, err := p.API.GetChannelMembers(job.ChannelID, job.Page, categoryPageSize)
-		if err != nil {
-			return false, err
-		}
-		for _, member := range members {
-			if _, pending := job.Pending[member.UserId]; pending {
-				continue
-			}
-			job.Pending[member.UserId] = nil
-			// Record the member before any sidebar mutation.
-			if err := p.saveCategoryJob(key, job); err != nil {
-				return false, err
-			}
-			if err := process(member.UserId); err != nil {
-				return false, err
-			}
-		}
-		if len(members) < categoryPageSize {
-			job.Scanned = true
-			if err := p.saveCategoryJob(key, job); err != nil {
-				return false, err
-			}
-			return len(job.Pending) == 0, failures
-		}
-		job.Page++
-		if err := p.saveCategoryJob(key, job); err != nil {
-			return false, err
-		}
-	}
-}
-
-func (p *Plugin) queueTeamCategoryJobs(ctx context.Context, rest *categoryREST, key string, job *categoryJob) (bool, error) {
-	if err := rest.ensureSession(); err != nil {
-		return false, err
-	}
-	perPage := categoryPageSize
-	result, _, err := rest.client.SearchAllChannelsPaged(ctx, &model.ChannelSearch{
-		TeamIds: []string{job.TeamID}, Public: true, Private: true, IncludeDeleted: true,
-		Page: &job.Page, PerPage: &perPage,
-	})
-	if err != nil {
-		return false, err
-	}
-	for _, channel := range result.Channels {
-		if err := p.checkCategoryJob(ctx, job); err != nil {
-			return false, err
-		}
-		if channel.TeamId != job.TeamID || channel.DefaultCategoryName == "" ||
-			(channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate) {
-			continue
-		}
-		if channel.DeleteAt != 0 {
-			if job.Archived == nil {
-				job.Archived = make(map[string]string)
-			}
-			job.Archived[channel.Id] = channel.DefaultCategoryName
-			continue
-		}
-		// Retrying a partially queued page must not overwrite a child's progress.
-		childKey := key + "_" + channel.Id
-		if data, appErr := p.API.KVGet(childKey); appErr != nil {
-			return false, appErr
-		} else if len(data) != 0 {
-			continue
-		}
-		child := &categoryJob{
-			TeamID: job.TeamID, ChannelID: channel.Id, NewName: channel.DefaultCategoryName,
-			CreatedAt: time.Now().UnixMilli(), Confirmed: true, Pending: make(map[string][]string),
-		}
-		if job.RequesterID != "" {
-			child.ParentKey = key
-		}
-		if err := p.saveCategoryJob(childKey, child); err != nil {
-			return false, err
-		}
-	}
-	if len(result.Channels) < perPage {
-		if job.RequesterID == "" {
-			return true, nil // Jobs queued before completion reports were added.
-		}
-		job.Scanned = true
-	} else {
-		job.Page++
-	}
-	return false, p.saveCategoryJob(key, job)
-}
-
-func (p *Plugin) finishTeamCategoryJob(key string, job *categoryJob) (bool, error) {
-	var children []string
-	var channels, moved, created, deleted int
-	// Snapshot before deleting; completed children remain durable until the
-	// report is saved, so aggregation can be retried without double counting.
-	for page := 0; ; page++ {
-		keys, appErr := p.API.KVList(page, categoryPageSize)
-		if appErr != nil {
-			return false, appErr
-		}
-		for _, childKey := range keys {
-			if !strings.HasPrefix(childKey, key+"_") {
-				continue
-			}
-			children = append(children, childKey)
-			if job.Reported {
-				continue
-			}
-			data, appErr := p.API.KVGet(childKey)
-			if appErr != nil {
-				return false, appErr
-			}
-			var child categoryJob
-			if err := json.Unmarshal(data, &child); err != nil {
-				return false, err
-			}
-			if !child.Done {
-				return false, nil
-			}
-			if child.Moved > 0 {
-				channels++
-			}
-			moved += child.Moved
-			created += child.Created
-			deleted += child.Deleted
-		}
-		if len(keys) < categoryPageSize {
-			break
-		}
-	}
-	if !job.Reported && !job.Cleaning && len(job.Archived) > 0 {
-		job.Cleaning = true
-		job.Scanned = false
-		job.Page = 0
-		return false, p.saveCategoryJob(key, job)
-	}
-	if !job.Reported {
-		post := p.API.SendEphemeralPost(job.RequesterID, &model.Post{
-			Id: strings.TrimPrefix(key, categoryJobPrefix), UserId: p.pluginBot.UserId, ChannelId: job.ReplyChannelID,
-			Type:    model.PostTypeEphemeral,
-			Message: fmt.Sprintf("Category synchronization complete.\n- Channels moved: %d (%d member sidebar moves)\n- Categories created: %d\n- Categories deleted: %d", channels, moved, created, deleted),
-		})
-		if post == nil {
-			return false, errors.New("could not send category synchronization report")
-		}
-		job.Reported = true
-		if err := p.saveCategoryJob(key, job); err != nil {
-			return false, err
-		}
-		p.audit(fmt.Sprintf("Category synchronization requested by user `%s` in team `%s` completed: %d moves, %d categories created, %d deleted.", job.RequesterID, job.TeamID, moved, created, deleted))
-	}
-	for _, childKey := range children {
-		if appErr := p.API.KVDelete(childKey); appErr != nil {
-			return false, appErr
-		}
-	}
-	return true, nil
-}
-
-func (p *Plugin) syncMemberCategory(ctx context.Context, rest *categoryREST, key string, job *categoryJob, teamID, userID string) error {
-	if err := p.checkCategoryJob(ctx, job); err != nil {
-		return err
-	}
-	if _, err := p.API.GetChannelMember(job.ChannelID, userID); err != nil {
-		if err.StatusCode == http.StatusNotFound {
-			return nil // The member left while the job was queued.
-		}
-		return err
-	}
-	categories, appErr := p.API.GetChannelSidebarCategories(userID, teamID)
-	if appErr != nil {
-		return appErr
-	}
-	var target *model.SidebarCategoryWithChannels
-	for _, category := range categories.Categories {
-		if (job.NewName == "" && category.Type == model.SidebarCategoryChannels) ||
-			(job.NewName != "" && category.Type == model.SidebarCategoryCustom && strings.EqualFold(category.DisplayName, job.NewName)) {
-			target = category
-			break
-		}
-	}
-	if target == nil {
-		if job.NewName == "" {
-			return errors.New("built-in Channels category is missing")
-		}
-		// Create an empty destination, then move both sides in a single update.
-		if err := p.checkCategoryJob(ctx, job); err != nil {
-			return err
-		}
-		target, appErr = p.API.CreateChannelSidebarCategory(userID, teamID, &model.SidebarCategoryWithChannels{
-			SidebarCategory: model.SidebarCategory{UserId: userID, TeamId: teamID, Type: model.SidebarCategoryCustom, DisplayName: job.NewName},
-			Channels:        []string{},
-		})
-		if appErr != nil {
-			return appErr
-		}
-		job.Created++
-		if err := p.saveCategoryJob(key, job); err != nil {
-			return err
-		}
-	}
-	var updates []*model.SidebarCategoryWithChannels
-	for _, category := range categories.Categories {
-		if category.Id == target.Id {
-			continue
-		}
-		contains := slices.Contains(category.Channels, job.ChannelID)
-		if category.Type == model.SidebarCategoryCustom && (contains || strings.EqualFold(category.DisplayName, job.OldName)) &&
-			!slices.Contains(job.Pending[userID], category.Id) {
-			job.Pending[userID] = append(job.Pending[userID], category.Id)
-		}
-		if contains {
-			category.Channels = slices.DeleteFunc(category.Channels, func(id string) bool { return id == job.ChannelID })
-			updates = append(updates, category)
-		}
-	}
-	if !slices.Contains(target.Channels, job.ChannelID) {
-		target.Channels = append([]string{job.ChannelID}, target.Channels...)
-		updates = append(updates, target)
-	}
-	if err := p.saveCategoryJob(key, job); err != nil {
-		return err
-	}
-	if len(updates) != 0 {
-		if err := p.checkCategoryJob(ctx, job); err != nil {
-			return err
-		}
-		if _, appErr = p.API.UpdateChannelSidebarCategories(userID, teamID, updates); appErr != nil {
-			return appErr
-		}
-		job.Moved++
-		if err := p.saveCategoryJob(key, job); err != nil {
-			return err
-		}
-	}
-	// Re-read after the move: do not delete based on the earlier snapshot.
-	categories, appErr = p.API.GetChannelSidebarCategories(userID, teamID)
-	if appErr != nil {
-		return appErr
-	}
-	for _, category := range categories.Categories {
-		if category.Id == target.Id || category.Type != model.SidebarCategoryCustom ||
-			!slices.Contains(job.Pending[userID], category.Id) {
-			continue
-		}
-		// Sidebar categories include archived IDs even though the sidebar hides
-		// them. Deleting their category removes assignments, not the channels;
-		// restored channels will fall back to the built-in Channels category.
-		hasActiveChannel := false
-		for _, channelID := range category.Channels {
-			channel, err := p.API.GetChannel(channelID)
-			if err != nil {
-				return err // Keep the category when its contents cannot be verified.
-			}
-			if channel.DeleteAt == 0 {
-				hasActiveChannel = true
-				break
-			}
-		}
-		if !hasActiveChannel {
-			if err := p.checkCategoryJob(ctx, job); err != nil {
-				return err
-			}
-			deleted, err := rest.deleteCategory(ctx, userID, teamID, category.Id)
-			if err != nil {
-				return err
-			}
-			if deleted {
-				job.Deleted++
-				if err := p.saveCategoryJob(key, job); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// REST provides category deletion and administrative channel enumeration.
-// Sessions expire after a crash and are explicitly revoked after processing.
-type categoryREST struct {
-	plugin  *Plugin
-	client  *model.Client4
-	session *model.Session
-}
-
-func (r *categoryREST) close() {
-	if r.session != nil {
-		if err := r.plugin.API.RevokeSession(r.session.Id); err != nil {
-			r.plugin.reportError("Revoke category bot session failed", "error", err)
-		}
-		r.session = nil
-		r.client = nil
-	}
-}
-
-func (r *categoryREST) ensureSession() error {
-	if r.session == nil || r.session.ExpiresAt < time.Now().Add(time.Minute).UnixMilli() {
-		r.close()
-		siteURL, err := r.plugin.categorySiteURL()
-		if err != nil {
-			return err
-		}
-		user, appErr := r.plugin.API.GetUser(r.plugin.pluginBot.UserId)
-		if appErr != nil {
-			return appErr
-		}
-		session := &model.Session{UserId: user.Id, Roles: user.GetRawRoles(), ExpiresAt: time.Now().Add(10 * time.Minute).UnixMilli()}
-		session.AddProp(model.SessionPropIsBot, model.SessionPropIsBotValue)
-		r.session, appErr = r.plugin.API.CreateSession(session)
-		if appErr != nil {
-			return appErr
-		}
-		r.client = model.NewAPIv4Client(siteURL)
-		r.client.SetToken(r.session.Token)
-		r.client.HTTPClient = &http.Client{
-			Timeout:       15 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-		}
-	}
-	return nil
-}
-
-func (r *categoryREST) deleteCategory(ctx context.Context, userID, teamID, categoryID string) (bool, error) {
-	if err := r.ensureSession(); err != nil {
-		return false, err
-	}
-	_, err := r.client.DeleteSidebarCategoryForTeamForUser(ctx, userID, teamID, categoryID)
-	var appErr *model.AppError
-	if errors.As(err, &appErr) && appErr.StatusCode == http.StatusNotFound {
-		return false, nil // A concurrent user action may already have deleted it.
-	}
-	return err == nil, err
 }

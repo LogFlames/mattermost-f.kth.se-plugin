@@ -40,23 +40,10 @@ func (p *Plugin) ChannelWillBeArchived(_ *plugin.Context, channel *model.Channel
 }
 
 func (p *Plugin) queueLeftChannelCategory(member *model.ChannelMember) {
-	job := &categoryJob{
-		Action: categoryCleanupLeave, ChannelID: member.ChannelId, UserID: member.UserId,
-		CreatedAt: time.Now().UnixMilli(),
+	if member == nil || member.ChannelId == "" || member.UserId == "" {
+		return
 	}
-	channel, err := p.API.GetChannel(member.ChannelId)
-	if err == nil {
-		if channel.TeamId == "" || channel.DefaultCategoryName == "" ||
-			(channel.Type != model.ChannelTypeOpen && channel.Type != model.ChannelTypePrivate) {
-			return
-		}
-		job.TeamID, job.OldName = channel.TeamId, channel.DefaultCategoryName
-	} else {
-		p.reportError("Cannot look up left channel for category cleanup; queued for retry", "channel_id", member.ChannelId, "error", err)
-	}
-	if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
-		p.reportError("Cannot queue left channel category cleanup", "channel_id", member.ChannelId, "user_id", member.UserId, "error", err)
-	}
+	p.markCategoryDirty(member.ChannelId, member.UserId, false, categoryCleanupLeave)
 }
 
 func (p *Plugin) queueTeamCategoryCleanupJobs(ctx context.Context, key string, job *categoryJob) (bool, error) {
@@ -111,6 +98,11 @@ func (p *Plugin) runCategoryCleanupJob(ctx context.Context, rest *categoryREST, 
 	if job.Action != categoryCleanupArchive && job.Action != categoryCleanupLeave {
 		return false, fmt.Errorf("unknown category cleanup action %q", job.Action)
 	}
+	if job.Action == categoryCleanupArchive || job.Action == categoryCleanupLeave {
+		if _, err := p.categorySiteURL(); err != nil {
+			return false, err
+		}
+	}
 	channel, appErr := p.API.GetChannel(job.ChannelID)
 	if appErr != nil {
 		if appErr.StatusCode == http.StatusNotFound {
@@ -126,7 +118,18 @@ func (p *Plugin) runCategoryCleanupJob(ctx context.Context, rest *categoryREST, 
 		return true, nil
 	}
 	if job.Action == categoryCleanupLeave {
-		return true, p.cleanupMemberCategories(ctx, rest, key, job, job.UserID, nil)
+		var failures error
+		for userID := range job.Pending {
+			if err := p.cleanupMemberCategories(ctx, rest, key, job, userID, nil); err != nil {
+				failures = errors.Join(failures, fmt.Errorf("user %s: %w", userID, err))
+				continue
+			}
+			delete(job.Pending, userID)
+			if err := p.saveCategoryJob(key, job); err != nil {
+				return false, err
+			}
+		}
+		return len(job.Pending) == 0, failures
 	}
 	if channel.DeleteAt == 0 {
 		if job.Confirmed {

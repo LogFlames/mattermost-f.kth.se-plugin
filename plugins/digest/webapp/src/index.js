@@ -1,20 +1,20 @@
 import manifest from '../../plugin.json';
 import {SelectChannel, SelectPublicChannels} from '../../../../webapp/src/shared/components/admin_settings/selectors';
-import lazyComponent from '../../../../webapp/src/shared/components/lazy_component';
-
-const MistralModelSetting = lazyComponent(
-    () => import('../../../../webapp/src/shared/components/admin_settings/mistral_model').then(({createMistralModelSetting}) => ({default: createMistralModelSetting(manifest.id)})),
-);
+import {lazyMistralModelSetting, registerReportingSettings, registerSettings} from '../../../../webapp/src/shared/register_settings';
 
 class Plugin {
     initialize(registry) {
-        for (const key of ['SourceChannelsSV', 'SourceChannelsEN']) {
-            registry.registerAdminConsoleCustomSetting(key, SelectPublicChannels, {showTitle: true});
-        }
-        for (const key of ['CurrentChannel', 'DailySV', 'DailyEN', 'WeeklySV', 'WeeklyEN', 'ErrorChannelID', 'AuditChannelID']) {
-            registry.registerAdminConsoleCustomSetting(key, SelectChannel, {showTitle: true});
-        }
-        registry.registerAdminConsoleCustomSetting('Model', MistralModelSetting, {showTitle: true});
+        registerReportingSettings(registry);
+        registerSettings(registry, {
+            SourceChannelsSV: SelectPublicChannels,
+            SourceChannelsEN: SelectPublicChannels,
+            CurrentChannel: SelectChannel,
+            DailySV: SelectChannel,
+            DailyEN: SelectChannel,
+            WeeklySV: SelectChannel,
+            WeeklyEN: SelectChannel,
+            Model: lazyMistralModelSetting(manifest.id),
+        });
     }
 }
 

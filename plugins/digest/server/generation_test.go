@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,9 @@ import (
 
 type fakeCompletion func(string, string) (string, error)
 
-func (f fakeCompletion) Complete(system, user string) (string, error) { return f(system, user) }
+func (f fakeCompletion) Complete(_ context.Context, system, user string) (string, error) {
+	return f(system, user)
+}
 
 func TestBuildDigestSystemPromptAppendsDictionaryForAllLanguages(t *testing.T) {
 	const prompt = "system"
@@ -32,7 +35,7 @@ func TestBuildDigestSystemPromptAppendsDictionaryForAllLanguages(t *testing.T) {
 
 func TestGenerateDigestRejectsMissingResults(t *testing.T) {
 	client := fakeCompletion(func(_, _ string) (string, error) { return `{"items":[]}`, nil })
-	_, err := generateDigest(client, "system", "user", []digestCandidate{{ID: "post:1"}}, "daily", []string{"sv", "en"}, time.Now(), 1000)
+	_, err := generateDigest(context.Background(), client, "system", "user", []digestCandidate{{ID: "post:1"}}, "daily", []string{"sv", "en"}, time.Now(), 1000)
 	if err == nil {
 		t.Fatal("incomplete model result was accepted")
 	}
@@ -42,7 +45,7 @@ func TestGenerateDigestAcceptsFencedCompletion(t *testing.T) {
 	client := fakeCompletion(func(_, _ string) (string, error) {
 		return "```json\n" + `{"items":[{"id":"1","verdict":"current","category":"misc","rank":1,"en":{"title":"Title","text":"Summary"}}]}` + "\n```", nil
 	})
-	results, err := generateDigest(client, "system", "user", []digestCandidate{{ID: "post:1"}}, "daily", []string{"en"}, time.Now(), 1000)
+	results, err := generateDigest(context.Background(), client, "system", "user", []digestCandidate{{ID: "post:1"}}, "daily", []string{"en"}, time.Now(), 1000)
 	if err != nil || len(results) != 1 || results[0].EN.Text != "Summary" {
 		t.Fatalf("unexpected result: %+v, %v", results, err)
 	}
@@ -80,7 +83,7 @@ func TestGenerateDigestRetriesMalformedJSON(t *testing.T) {
 				}
 				return test.responses[calls-1], nil
 			})
-			results, err := generateDigest(client, "system", "user", candidates, "weekly", []string{"en"}, time.Now(), 1000)
+			results, err := generateDigest(context.Background(), client, "system", "user", candidates, "weekly", []string{"en"}, time.Now(), 1000)
 			if calls != test.wantCalls {
 				t.Fatalf("got %d calls, want %d", calls, test.wantCalls)
 			}
@@ -115,7 +118,7 @@ func TestGenerateDigestRetriesAtMostOncePerBatch(t *testing.T) {
 				}
 				return `{"items":[{"id":"1","verdict":"outdated"}]}`, nil
 			})
-			results, err := generateDigest(client, "system", "user", candidates, "daily", []string{"en"}, time.Now(), len(encoded))
+			results, err := generateDigest(context.Background(), client, "system", "user", candidates, "daily", []string{"en"}, time.Now(), len(encoded))
 			if calls["post:1"] != 2 || calls["post:2"] != 2 {
 				t.Fatalf("unexpected calls per batch: %v", calls)
 			}
@@ -150,7 +153,7 @@ func TestGenerateDigestUsesShortIDsAndRestoresReminderReferences(t *testing.T) {
 		}
 		return `{"items":[{"id":"2","verdict":"current","en":{"title":"Curated","text":"Text"}},{"id":"1","verdict":"current","category":"reminders","reminder_of":"2","en":{"title":"Reminder","text":"Text"}}]}`, nil
 	})
-	results, err := generateDigest(client, "system", "user", candidates, "weekly", []string{"en"}, time.Now(), 10000)
+	results, err := generateDigest(context.Background(), client, "system", "user", candidates, "weekly", []string{"en"}, time.Now(), 10000)
 	if err != nil || len(results) != 2 || results[0].ID != "current:curated-id" ||
 		results[1].ID != "post:root-id" || results[1].ReminderOf != "current:curated-id" ||
 		candidates[0].ID != "post:root-id" || candidates[0].Messages[0].ID != "root-id" {
@@ -169,12 +172,12 @@ func TestGenerateDigestRetriesInvalidReferencesAndRejectsDuplicateCandidates(t *
 		}
 		return fmt.Sprintf(`{"items":[{"id":"1","verdict":"current","category":"reminders","reminder_of":%q,"en":{"title":"A","text":"Text"}},{"id":"2","verdict":"outdated"}]}`, ref), nil
 	})
-	results, err := generateDigest(client, "system", "user", candidates, "daily", []string{"en"}, time.Now(), 1000)
+	results, err := generateDigest(context.Background(), client, "system", "user", candidates, "daily", []string{"en"}, time.Now(), 1000)
 	if err != nil || calls != 2 || len(results) != 2 || results[0].ReminderOf != "post:b" {
 		t.Fatalf("unexpected result: %+v, calls=%d, error=%v", results, calls, err)
 	}
 	candidates[1].ID = candidates[0].ID
-	_, err = generateDigest(client, "system", "user", candidates, "daily", []string{"en"}, time.Now(), 100)
+	_, err = generateDigest(context.Background(), client, "system", "user", candidates, "daily", []string{"en"}, time.Now(), 100)
 	if err == nil || calls != 2 {
 		t.Fatalf("duplicate input was not rejected before calling the model: calls=%d, error=%v", calls, err)
 	}
@@ -192,7 +195,7 @@ func TestGenerateDigestRechecksDestinationsBeforeRetry(t *testing.T) {
 		p.config.Enabled = false
 		return `{"items":[invalid]}`, nil
 	})}
-	_, err = generateDigest(client, "system", "user", []digestCandidate{{ID: "post:1"}}, "daily", []string{"en"}, time.Now(), 1000)
+	_, err = generateDigest(context.Background(), client, "system", "user", []digestCandidate{{ID: "post:1"}}, "daily", []string{"en"}, time.Now(), 1000)
 	if err == nil || !strings.Contains(err.Error(), "digest disabled") || calls != 1 {
 		t.Fatalf("disabled digest retried: calls=%d, error=%v", calls, err)
 	}
@@ -207,7 +210,7 @@ func TestGenerateDigestRequestsAndValidatesOnlySelectedLanguages(t *testing.T) {
 		}
 		return swedishOnly, nil
 	})
-	if _, err := generateDigest(client, "system", "user", candidates, "daily", []string{"sv"}, time.Now(), 1000); err != nil {
+	if _, err := generateDigest(context.Background(), client, "system", "user", candidates, "daily", []string{"sv"}, time.Now(), 1000); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := parseDigestResponse(swedishOnly, []digestCandidate{{ID: "1"}}, []string{"sv", "en"}); err == nil {
@@ -219,7 +222,7 @@ func TestGenerateDigestRequestsAndValidatesOnlySelectedLanguages(t *testing.T) {
 		}
 		return `{"items":[{"id":"1","verdict":"current","category":"misc","rank":1,"sv":{"title":"Hej","text":"Text"},"en":{"title":"Hi","text":"Text"}}]}`, nil
 	})
-	if _, err := generateDigest(bilingual, "system", "user", candidates, "weekly", []string{"sv", "en"}, time.Now(), 1000); err != nil {
+	if _, err := generateDigest(context.Background(), bilingual, "system", "user", candidates, "weekly", []string{"sv", "en"}, time.Now(), 1000); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -238,7 +241,7 @@ func TestGenerateDigestProvidesCompanyCategoryGuidance(t *testing.T) {
 		}
 		return `{"items":[{"id":"1","verdict":"current","category":"industry","rank":1,"en":{"title":"Internship","text":"Apply for a summer internship."}}]}`, nil
 	})
-	_, err := generateDigest(client, "system", "user", []digestCandidate{{ID: "post:1", Kind: "recent"}}, "daily", []string{"en"}, time.Now(), 1000)
+	_, err := generateDigest(context.Background(), client, "system", "user", []digestCandidate{{ID: "post:1", Kind: "recent"}}, "daily", []string{"en"}, time.Now(), 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +261,7 @@ func TestGenerateDigestRequestsBriefIntroductions(t *testing.T) {
 		}
 		return `{"items":[{"id":"1","verdict":"current","category":"events","rank":1,"en":{"title":"Meeting","text":"Join the meeting on Wednesday at noon."}}]}`, nil
 	})
-	_, err := generateDigest(client, "custom system prompt", "custom user prompt", []digestCandidate{{ID: "post:1", Kind: "recent"}}, "daily", []string{"en"}, time.Now(), 1000)
+	_, err := generateDigest(context.Background(), client, "custom system prompt", "custom user prompt", []digestCandidate{{ID: "post:1", Kind: "recent"}}, "daily", []string{"en"}, time.Now(), 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +284,7 @@ func TestGenerateDigestRanksRelatedSeriesTogether(t *testing.T) {
 		{ID: "post:1", Kind: "recent"},
 		{ID: "post:2", Kind: "recent"},
 	}
-	if _, err := generateDigest(client, "custom system prompt", "custom user prompt", candidates, "daily", []string{"en"}, time.Now(), 1000); err != nil {
+	if _, err := generateDigest(context.Background(), client, "custom system prompt", "custom user prompt", candidates, "daily", []string{"en"}, time.Now(), 1000); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -298,7 +301,7 @@ func TestChangedDestinationsStopMistralRequests(t *testing.T) {
 		called = true
 		return "", nil
 	})}
-	if _, err := client.Complete("system", "user"); err == nil || called {
+	if _, err := client.Complete(context.Background(), "system", "user"); err == nil || called {
 		t.Fatal("a disabled destination must prevent stale Mistral requests")
 	}
 }
@@ -311,7 +314,7 @@ func TestDisabledDigestDoesNotCallMistral(t *testing.T) {
 		called = true
 		return "", nil
 	})}
-	if _, err := client.Complete("system", "user"); err == nil || called {
+	if _, err := client.Complete(context.Background(), "system", "user"); err == nil || called {
 		t.Fatal("disabled digest must not make a Mistral request")
 	}
 }
@@ -370,7 +373,7 @@ func TestGenerateAndRenderDigestExcludesIrrelevantPosts(t *testing.T) {
 		}
 		return `{"items":[{"id":"1","verdict":"irrelevant","en":{"title":"Lost backpack","text":"Has someone seen it?"}},{"id":"2","verdict":"current","category":"misc","rank":1,"en":{"title":"Party","text":"Next Saturday"}}]}`, nil
 	})
-	results, err := generateDigest(client, "system", "user", candidates, "daily", []string{"en"}, time.Now(), 1000)
+	results, err := generateDigest(context.Background(), client, "system", "user", candidates, "daily", []string{"en"}, time.Now(), 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

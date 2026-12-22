@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mistral"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/translator/assets"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
@@ -170,7 +171,7 @@ func TestTranslatorBotProfileImageFailurePreventsActivation(t *testing.T) {
 func TestTranslatorConfigurationValidation(t *testing.T) {
 	api := &translatorTestAPI{config: configuration{
 		TranslatorBot_OnOffBool:          true,
-		TranslatorBot_Custom_ChannelList: []translatorChannel{{ChannelIDs: []string{"channel"}, Delivery: "reply"}},
+		TranslatorBot_Custom_ChannelList: []translatorChannel{{Name: "Default", ChannelIDs: []string{"channel"}, Delivery: "reply"}},
 	}}
 	p := &Plugin{}
 	p.SetAPI(api)
@@ -187,6 +188,20 @@ func TestTranslatorConfigurationValidation(t *testing.T) {
 	}
 	if p.getConfiguration().TranslatorBot_Custom_ChannelList[0].Delivery != "reply" {
 		t.Fatal("invalid configuration replaced active configuration")
+	}
+}
+
+func TestTranslatorConfigurationRequiresNamedNonOverlappingChannels(t *testing.T) {
+	for _, channels := range [][]translatorChannel{
+		{{ChannelIDs: []string{"channel"}, Delivery: "reply"}},
+		{
+			{Name: "first", ChannelIDs: []string{"channel"}, Delivery: "reply"},
+			{Name: "second", ChannelIDs: []string{"channel", "other"}, Delivery: "reply"},
+		},
+	} {
+		if err := validateTranslatorConfiguration(&configuration{TranslatorBot_Custom_ChannelList: channels}); err == nil {
+			t.Errorf("accepted invalid translator channels: %+v", channels)
+		}
 	}
 }
 
@@ -209,5 +224,114 @@ func TestMistralModelsConsoleAuthorization(t *testing.T) {
 		if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("user %q: status=%d, body=%s", tc.user, w.Code, w.Body)
 		}
+	}
+}
+
+type translatorEditRaceAPI struct {
+	*translatorTestAPI
+	snapshots []*model.Post
+	getCalls  int
+	updated   []*model.Post
+	notices   map[string]*model.Post
+	removed   bool
+	readError *model.AppError
+}
+
+func (a *translatorEditRaceAPI) GetChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError) {
+	return &model.ChannelMember{ChannelId: channelID, UserId: userID}, nil
+}
+func (a *translatorEditRaceAPI) GetReactions(string) ([]*model.Reaction, *model.AppError) {
+	return nil, nil
+}
+func (a *translatorEditRaceAPI) AddReaction(r *model.Reaction) (*model.Reaction, *model.AppError) {
+	return r, nil
+}
+func (a *translatorEditRaceAPI) RemoveReaction(*model.Reaction) *model.AppError {
+	a.removed = true
+	return nil
+}
+func (a *translatorEditRaceAPI) GetPost(string) (*model.Post, *model.AppError) {
+	snapshot := a.snapshots[a.getCalls]
+	a.getCalls++
+	if a.getCalls == 2 && a.readError != nil {
+		return nil, a.readError
+	}
+	if snapshot == nil {
+		return nil, model.NewAppError("GetPost", "not found", nil, "", http.StatusNotFound)
+	}
+	return snapshot.Clone(), nil
+}
+func (a *translatorEditRaceAPI) UpdatePost(post *model.Post) (*model.Post, *model.AppError) {
+	a.updated = append(a.updated, post)
+	return post, nil
+}
+func (a *translatorEditRaceAPI) GetDirectChannel(string, string) (*model.Channel, *model.AppError) {
+	return &model.Channel{Id: "dm"}, nil
+}
+func (a *translatorEditRaceAPI) SendEphemeralPost(userID string, post *model.Post) *model.Post {
+	a.notices[userID] = post
+	return post
+}
+func (a *translatorEditRaceAPI) GetConfig() *model.Config { return nil }
+
+func TestReactionTranslationDoesNotOverwriteConcurrentEdit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Hello"}}]}`))
+	}))
+	defer server.Close()
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = mistralTestTransport(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.URL.Scheme = "http"
+		r.URL.Host = strings.TrimPrefix(server.URL, "http://")
+		return originalTransport.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+
+	original := &model.Post{Id: model.NewId(), ChannelId: "channel", UserId: "author", Message: "Hej", UpdateAt: 1}
+	edited := original.Clone()
+	edited.Message, edited.EditAt, edited.UpdateAt = "Hej då", 2, 2
+	deleted := original.Clone()
+	deleted.DeleteAt = 2
+	reacted := original.Clone()
+	reacted.UpdateAt = 2
+	for _, test := range []struct {
+		name      string
+		current   *model.Post
+		update    bool
+		readError *model.AppError
+	}{
+		{name: "unchanged", current: original, update: true},
+		{name: "another reaction", current: reacted, update: true},
+		{name: "edited", current: edited},
+		{name: "deleted", current: deleted},
+		{name: "missing"},
+		{name: "read failure", readError: model.NewAppError("GetPost", "unavailable", nil, "", http.StatusServiceUnavailable)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p := &Plugin{translatorBot: model.Bot{UserId: "bot"}, configuration: &configuration{
+				TranslatorBot_OnOffBool: true, TranslatorBot_APIKey: "key", TranslatorBot_MistralModel: mistral.ModelSettings{ID: "test-model"},
+				TranslatorBot_SystemPrompt: "system", TranslatorBot_UserPrompt: "{message}", TranslatorBot_Dictionary: "a = b",
+			}}
+			api := &translatorEditRaceAPI{translatorTestAPI: &translatorTestAPI{}, snapshots: []*model.Post{original, test.current}, notices: map[string]*model.Post{}, readError: test.readError}
+			p.SetAPI(api)
+			p.ReactionHasBeenAdded(nil, &model.Reaction{UserId: "reactor", ChannelId: "channel", PostId: original.Id, EmojiName: "english"})
+			if !test.update {
+				if len(api.updated) != 0 || api.notices["reactor"] == nil || !api.removed {
+					t.Fatalf("stale translation applied or user not informed: updated=%v notices=%v removed=%t", api.updated, api.notices, api.removed)
+				}
+				if test.readError != nil && !strings.Contains(api.notices["reactor"].Message, "Could not check") {
+					t.Fatalf("lookup failure was not reported accurately: %s", api.notices["reactor"].Message)
+				}
+				return
+			}
+			if len(api.updated) != 1 || api.removed || len(api.notices) != 0 {
+				t.Fatalf("translation not applied: updated=%v notices=%v removed=%t", api.updated, api.notices, api.removed)
+			}
+			if got := api.updated[0]; !strings.HasPrefix(got.Message, test.current.Message+"\n\n") ||
+				!strings.Contains(got.Message, "> Hello") || got.UpdateAt != test.current.UpdateAt {
+				t.Fatalf("update did not extend the current post: %+v", got)
+			}
+		})
 	}
 }

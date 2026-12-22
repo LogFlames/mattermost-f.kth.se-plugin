@@ -17,6 +17,7 @@ jest.mock('mattermost-redux/client', () => ({
 let container;
 let request;
 let preview;
+let applyResult;
 
 function button(text) {
     return Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent.startsWith(text));
@@ -43,9 +44,10 @@ beforeEach(async () => {
         warnings: ['Overrides Favorites.'],
         changes: Array.from({length: 26}, (_, index) => ({kind: 'category', user_id: `user-${index}`, username: `member-${index}`, channel_id: 'news', channel: 'News', before: 'Favorites', after: 'Reception'})),
     };
+    applyResult = {completed: 0, queued: 26, failed: 0, message: 'Reviewed category moves queued in the background.'};
     request = jest.fn(async (url) => {
         if (url.endsWith('/capabilities')) {
-            return {version: 1, actions: ['categories', 'internationals', 'default_set', 'default_unset', 'mass_add', 'keycloak_new_user', 'keycloak_inspect']};
+            return {version: 1, actions: ['categories', 'international_onboarding', 'default_set', 'default_unset', 'mass_add', 'keycloak_new_user', 'keycloak_inspect', 'digest_test', 'digest_clear_coverage']};
         }
         if (url.includes('/options')) {
             return {system_admin: true, teams: [{id: 'team', name: 'Fysiksektionen', can_manage: true}], channels: [{id: 'news', name: 'News', category: 'Reception', can_add: true, is_default: false}]};
@@ -53,7 +55,7 @@ beforeEach(async () => {
         if (url.endsWith('/preview')) {
             return preview;
         }
-        return {completed: 0, queued: 26, failed: 0, message: 'Reviewed category moves queued in the background.'};
+        return applyResult;
     });
     Client4.setUrl.mockReset();
     Client4.getUrl.mockReturnValue('');
@@ -66,6 +68,7 @@ beforeEach(async () => {
             />,
             container,
         );
+        await new Promise((resolve) => setTimeout(resolve, 0));
     });
 });
 
@@ -131,6 +134,16 @@ it('requires explicit review, supports paging and search, and clears the preview
     expect(button('Apply reviewed')).toBeFalsy();
 });
 
+it('reports inline actions as completed instead of merely accepted', async () => {
+    applyResult = {completed: 1, queued: 0, failed: 0, message: 'International channel synchronization completed.'};
+    await generate();
+    act(() => container.querySelector('input[type=checkbox]').click());
+    await act(async () => button('Apply reviewed').click());
+    expect(container.querySelector('[aria-label="Action result"] h2').textContent).toBe('Completed');
+    expect(container.querySelector('[role=status]').textContent).toContain('completed');
+    expect(container.textContent).toContain('1 completed · 0 queued · 0 failed');
+});
+
 it('does not allow expired previews or hide a stale-state rejection', async () => {
     preview.expires_at = Date.now() - 1000;
     await generate();
@@ -169,10 +182,69 @@ it('asks for a temporary password only after previewing a Keycloak account', asy
 
 it('disables actions when their owner is unavailable or incompatible', async () => {
     request.mockImplementationOnce(async () => ({version: 2, actions: []}));
-    await act(async () => button('Sync internationals').click());
+    await act(async () => button('Re-run international onboarding').click());
     expect(container.querySelector('[role=alert]').textContent).toContain('unavailable or incompatible');
     expect(container.querySelector('fieldset').disabled).toBe(true);
     expect(request.mock.calls.some(([url]) => url.includes('/plugins/se.fysiksektionen.mattermost.keycloak/admin/capabilities'))).toBe(true);
+});
+
+it('shows only actions advertised by their owning plugins', async () => {
+    act(() => unmount(container));
+    request.mockImplementation(async (url) => {
+        if (url.includes('.default-channels/admin/capabilities')) {
+            return {version: 1, actions: ['categories', 'default_set', 'default_unset']};
+        }
+        if (url.includes('.keycloak/admin/capabilities')) {
+            return {version: 1, actions: ['international_onboarding']};
+        }
+        if (url.endsWith('/capabilities')) {
+            return {version: 1, actions: []};
+        }
+        return {system_admin: true, teams: [], channels: []};
+    });
+    await act(async () => {
+        render(
+            <AdminPage
+                currentUserID='admin'
+                systemAdmin={true}
+            />,
+            container,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const nav = container.querySelector('nav');
+    expect(nav.textContent).toContain('Sync categories');
+    expect(nav.textContent).toContain('Re-run international onboarding');
+    expect(nav.textContent).not.toContain('Test digest');
+    expect(nav.textContent).not.toContain('Add team members');
+});
+
+it('re-runs international onboarding for one user through the Keycloak plugin', async () => {
+    preview = {
+        id: 'international-preview',
+        expires_at: Date.now() + 300000,
+        summary: 'Re-run international onboarding for @student.',
+        warnings: ['Applying re-runs every onboarding step.'],
+        changes: [
+            {kind: 'add_team', user_id: 'student-id', username: 'student', channel: 'Team: English', before: 'Not a team member', after: 'Team member'},
+            {kind: 'add_team', user_id: 'student-id', username: 'student', channel: 'Team: Swedish', before: 'Not a team member', after: 'Team member'},
+        ],
+    };
+    applyResult = {completed: 3, queued: 0, failed: 1, status: 'partial', message: 'International onboarding partially completed.'};
+    await act(async () => button('Re-run international onboarding').click());
+    expect(container.querySelector('#admin-team')).toBe(null);
+    expect(container.querySelector('#admin-channel')).toBe(null);
+    change('#admin-username', '@student');
+    await generate();
+    const previewCall = request.mock.calls.find(([url]) => url.endsWith('/preview'));
+    expect(previewCall[0]).toContain('/plugins/se.fysiksektionen.mattermost.keycloak/admin/');
+    expect(JSON.parse(previewCall[1].body)).toMatchObject({action: 'international_onboarding', username: '@student'});
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
+    act(() => container.querySelector('input[type=checkbox]').click());
+    await act(async () => button('Apply reviewed').click());
+    expect(JSON.parse(request.mock.calls.find(([url]) => url.endsWith('/execute'))[1].body)).toEqual({preview_id: 'international-preview', password: ''});
+    expect(container.querySelector('[aria-label="Action result"]').textContent).toContain('Completed with errors');
+    expect(container.querySelector('[aria-label="Action result"]').textContent).toContain('1 failed');
 });
 
 it('inspects an account without creating a preview and clears details on edits', async () => {
@@ -183,13 +255,15 @@ it('inspects an account without creating a preview and clears details on edits',
         if (url.includes('/options')) {
             return {system_admin: true, teams: [], channels: []};
         }
-        return {username: 'example', keycloak: {email: 'example@example.org'}};
+        return {username: 'example', auth_service: 'openid', keycloak: {username: 'linked-user', email: 'example@example.org', first_name: 'Example', last_name: 'User'}};
     });
     await act(async () => button('Inspect Keycloak account').click());
     change('#admin-username', 'example');
     await generate();
     expect(request.mock.calls.find(([url]) => url.endsWith('/keycloak-account'))[1].body).toBe(JSON.stringify({username: 'example'}));
     expect(container.querySelector('[aria-label="Keycloak account details"]').textContent).toContain('example@example.org');
+    expect(container.querySelector('[aria-label="Keycloak account details"]').textContent).toContain('openid');
+    expect(container.querySelector('[aria-label="Keycloak account details"]').textContent).not.toContain('auth_data');
     expect(container.querySelector('[aria-label="Change preview"]')).toBe(null);
     change('#admin-username', 'another');
     expect(container.querySelector('[aria-label="Keycloak account details"]')).toBe(null);

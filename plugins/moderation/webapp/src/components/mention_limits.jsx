@@ -124,7 +124,14 @@ export default function MentionLimits({id, value, onChange, config, disabled, se
         if (teamID === null) {
             emit({...defaults, ...patch}, overrides);
         } else {
-            emit(defaults, {...overrides, [teamID]: prune({...overrides[teamID], ...patch})});
+            const nextTeams = {...overrides};
+            const nextEntry = prune({...overrides[teamID], ...patch});
+            if (Object.keys(nextEntry).length) {
+                nextTeams[teamID] = nextEntry;
+            } else {
+                delete nextTeams[teamID];
+            }
+            emit(defaults, nextTeams);
         }
     };
     const setLimit = (teamID, action, kind, level, number) => {
@@ -210,7 +217,7 @@ export default function MentionLimits({id, value, onChange, config, disabled, se
                 {'Limits apply only above the specified member count. -1 is unlimited; equal limits leave no review range. Higher roles can use lower-role allowances. Blank team values inherit the defaults.'}
             </p>
             <p style={styles.muted}>
-                {'Automatic unfollow uses a plugin-owned system administrator bot. It runs after the first reply and cannot prevent every notification or concurrent follow; failures are reported.'}
+                {'Automatic unfollow uses a plugin-owned system administrator bot. It starts shortly after the root post and cannot prevent every notification or concurrent follow; failures are reported.'}
             </p>
             {error && <div style={styles.error}>{error}</div>}
             {rows(null)}

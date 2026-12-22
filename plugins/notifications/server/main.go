@@ -39,14 +39,14 @@ func (c configuration) mutedChannel() channelselector.Config {
 
 type Plugin struct {
 	plugin.MattermostPlugin
-	lifecycleMu      sync.Mutex
-	mu               sync.RWMutex
-	config           configuration
-	botID            string
-	notificationFree *channelselector.Feature
-	mutedChannel     *channelselector.Feature
-	notificationMu   sync.Mutex
-	reporter         reporting.Reporter
+	lifecycleMu       sync.Mutex
+	mu                sync.RWMutex
+	config            configuration
+	botID             string
+	notificationFree  *channelselector.Feature
+	mutedChannel      *channelselector.Feature
+	notificationLocks [64]sync.Mutex
+	reporter          reporting.Reporter
 }
 
 func (p *Plugin) OnConfigurationChange() error {

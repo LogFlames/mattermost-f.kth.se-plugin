@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,9 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/defaultchannels"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mattermostutil"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/onboarding"
-	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/defaultchannels"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 )
@@ -26,54 +27,153 @@ func (p *Plugin) internationalOnboardingEnabled() bool {
 	return config.InternationalStudents_OnOffBool
 }
 
-func (p *Plugin) onboardInternationalStudent(user *model.User) error {
+// errInternationalOnboardingDisabled stops onboarding when the feature or the
+// requesting surface becomes unavailable.
+var errInternationalOnboardingDisabled = errors.New("international onboarding is disabled")
+
+type internationalOnboardingStep struct {
+	Name string
+	Err  error
+}
+
+// internationalOnboardingOutcome records each onboarding step so callers can
+// distinguish complete, partial, and failed runs.
+type internationalOnboardingOutcome struct {
+	Steps []internationalOnboardingStep
+}
+
+func (o internationalOnboardingOutcome) Completed() int {
+	completed := 0
+	for _, step := range o.Steps {
+		if step.Err == nil {
+			completed++
+		}
+	}
+	return completed
+}
+
+func (o internationalOnboardingOutcome) Failed() int { return len(o.Steps) - o.Completed() }
+
+func (o internationalOnboardingOutcome) FailedSteps() []string {
+	failed := []string{}
+	for _, step := range o.Steps {
+		if step.Err != nil {
+			failed = append(failed, step.Name)
+		}
+	}
+	return failed
+}
+
+// Status is "succeeded", "partial", or "failed".
+func (o internationalOnboardingOutcome) Status() string {
+	switch {
+	case o.Failed() == 0:
+		return "succeeded"
+	case o.Completed() == 0:
+		return "failed"
+	default:
+		return "partial"
+	}
+}
+
+func (o internationalOnboardingOutcome) Err() error {
+	var errs []error
+	for _, step := range o.Steps {
+		if step.Err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", step.Name, step.Err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// onboardNewInternationalStudent runs automatic onboarding for a newly created
+// user. A Keycloak lookup failure skips onboarding entirely.
+func (p *Plugin) onboardNewInternationalStudent(user *model.User) {
 	if user == nil || !user.IsSAMLUser() {
-		return nil
+		return
 	}
-
-	// if the user is not actually international, do nothing
-	// note: if the Keycloak check fails, treat account as international
-	actuallyInternational, err := p.isActuallyInternational(user.Email)
-	firstErr := err
+	international, err := p.isActuallyInternational(user.Email)
 	if err != nil {
-		firstErr = fmt.Errorf("check Keycloak international status for %q: %w", user.Email, err)
-	} else if !actuallyInternational {
-		return nil
+		p.reportError("International student onboarding skipped because the Keycloak lookup failed. A system admin can re-run international onboarding for this user from the admin dashboard", "user_id", user.Id, "error", err)
+		return
+	}
+	if !international {
+		return
+	}
+	outcome := p.applyInternationalOnboarding(user.Id, p.internationalOnboardingEnabled)
+	if err := outcome.Err(); err != nil {
+		p.reportError("International student onboarding "+outcome.Status()+". A system admin can re-run international onboarding for this user from the admin dashboard", "user_id", user.Id, "failed_steps", strings.Join(outcome.FailedSteps(), ", "), "error", err)
+	}
+}
+
+// validateInternationalOnboardingTarget rejects accounts that automatic
+// onboarding never handles. Its messages are safe to show to admins.
+func validateInternationalOnboardingTarget(user *model.User) error {
+	switch {
+	case user == nil || user.DeleteAt != 0:
+		return fmt.Errorf("the Mattermost account is deactivated")
+	case user.IsBot:
+		return fmt.Errorf("bots cannot be onboarded")
+	case !user.IsSAMLUser():
+		return fmt.Errorf("international onboarding only applies to SAML users")
+	}
+	return nil
+}
+
+// applyInternationalOnboarding runs every idempotent onboarding step for a user
+// already confirmed international. enabled is rechecked between changes.
+func (p *Plugin) applyInternationalOnboarding(userID string, enabled func() bool) internationalOnboardingOutcome {
+	outcome := internationalOnboardingOutcome{}
+	configuration := p.getConfiguration()
+	skipRemaining := func(names ...string) internationalOnboardingOutcome {
+		for _, name := range names {
+			outcome.Steps = append(outcome.Steps, internationalOnboardingStep{Name: name, Err: errInternationalOnboardingDisabled})
+		}
+		return outcome
 	}
 
-	if err := p.queueOnboardingRetry(user.Id); err != nil {
-		firstErr = firstError(firstErr, fmt.Errorf("queue onboarding retry: %w", err))
+	teams, err := p.internationalOnboardingTeams(configuration)
+	if err == nil {
+		err = onboarding.AddUserToTeams(p.API, userID, teams, enabled)
 	}
-	// add international students to the correct teams and channels and mute Swedish channels
-	configuration := p.getConfiguration()
+	outcome.Steps = append(outcome.Steps, internationalOnboardingStep{Name: "teams", Err: err})
+	if !enabled() {
+		return skipRemaining("channels", "tracking", "muting")
+	}
+
+	err = p.addInternationalStudentToChannels(userID, configuration.InternationalStudents_DefaultChannels, enabled)
+	outcome.Steps = append(outcome.Steps, internationalOnboardingStep{Name: "channels", Err: err})
+	if !enabled() {
+		return skipRemaining("tracking", "muting")
+	}
+
+	outcome.Steps = append(outcome.Steps, internationalOnboardingStep{Name: "tracking", Err: p.addInternationalStudentToConfig(userID)})
+	if !enabled() {
+		return skipRemaining("muting")
+	}
+
+	outcome.Steps = append(outcome.Steps, internationalOnboardingStep{Name: "muting", Err: p.muteExistingDefaultChannels(userID, enabled)})
+	return outcome
+}
+
+func (p *Plugin) internationalOnboardingTeams(configuration *configuration) ([]*model.Team, error) {
 	englishTeams, err := onboarding.GetTeams(p.API, configuration.InternationalStudents_DefaultEnglishTeams)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	swedishTeams, err := onboarding.GetTeams(p.API, configuration.InternationalStudents_DefaultSwedishTeams)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
 	teams := make([]*model.Team, 0, len(englishTeams)+len(swedishTeams))
-	teams = append(teams, englishTeams...)
-	teams = append(teams, swedishTeams...)
-	firstErr = firstError(firstErr, onboarding.AddUserToTeams(p.API, user.Id, teams, p.internationalOnboardingEnabled))
-
-	if err := p.addInternationalStudentToChannels(user.Id, configuration.InternationalStudents_DefaultChannels); err != nil {
-		firstErr = firstError(firstErr, err)
+	seen := map[string]bool{}
+	for _, team := range append(englishTeams, swedishTeams...) {
+		if !seen[team.Id] {
+			seen[team.Id] = true
+			teams = append(teams, team)
+		}
 	}
-	if !p.internationalOnboardingEnabled() {
-		return firstError(firstErr, fmt.Errorf("international onboarding is disabled"))
-	}
-	if err := p.addInternationalStudentToConfig(user.Id); err != nil {
-		firstErr = firstError(firstErr, err)
-	}
-
-	if err := p.muteExistingDefaultChannels(user.Id); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	return firstErr
+	return teams, nil
 }
 
 func (p *Plugin) isActuallyInternational(email string) (bool, error) {
@@ -126,82 +226,12 @@ func (p *Plugin) isActuallyInternational(email string) (bool, error) {
 	return false, nil
 }
 
-func (p *Plugin) forceSyncInternationals(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
-	if args.TeamId == "" {
-		response.Text = "Run /force_sync_internationals from a team."
-		return response, nil
-	}
-	if !p.API.HasPermissionToTeam(args.UserId, args.TeamId, model.PermissionManageTeam) {
-		response.Text = "Only team admins can run /force_sync_internationals."
-		return response, nil
-	}
-	if len(strings.Fields(args.Command)) != 1 {
-		response.Text = "Usage: `/force_sync_internationals` (no arguments)."
-		return response, nil
-	}
-
-	configuration := p.getConfiguration()
-	tracked := make(map[string]struct{}, len(configuration.InternationalStudents_Users))
-	for _, userID := range configuration.InternationalStudents_Users {
-		tracked[userID] = struct{}{}
-	}
-
-	added := 0
-	var firstErr error
-	for page := 0; ; page++ {
-		if !p.internationalOnboardingEnabled() {
-			firstErr = firstError(firstErr, fmt.Errorf("international onboarding is disabled"))
-			break
-		}
-		members, err := p.API.GetTeamMembers(args.TeamId, page, 100)
-		if err != nil {
-			firstErr = firstError(firstErr, fmt.Errorf("list team members: %w", err))
-			break
-		}
-		for _, member := range members {
-			if !p.internationalOnboardingEnabled() {
-				firstErr = firstError(firstErr, fmt.Errorf("international onboarding is disabled"))
-				break
-			}
-			if member == nil || member.DeleteAt != 0 {
-				continue
-			}
-			if _, ok := tracked[member.UserId]; !ok {
-				continue
-			}
-			for _, channelID := range configuration.InternationalStudents_DefaultChannels {
-				if err := p.queueReviewedChannelRetry(member.UserId, args.TeamId, channelID); err != nil {
-					firstErr = firstError(firstErr, fmt.Errorf("queue retry for user %q in channel %q: %w", member.UserId, channelID, err))
-				}
-			}
-			if err := p.addInternationalStudentToChannels(member.UserId, configuration.InternationalStudents_DefaultChannels); err != nil {
-				firstErr = firstError(firstErr, fmt.Errorf("sync user %q: %w", member.UserId, err))
-			} else {
-				added++
-			}
-		}
-		if len(members) < 100 {
-			break
-		}
-	}
-
-	if firstErr != nil {
-		p.reportError("International student channel synchronization failed", "team_id", args.TeamId, "error", firstErr)
-		response.Text = fmt.Sprintf("International student channel synchronization completed with errors after processing %d users. Check the server logs.", added)
-	} else {
-		response.Text = fmt.Sprintf("Re-added %d international students in this team to the configured international channels.", added)
-	}
-	p.audit(fmt.Sprintf("User `%s` ran international onboarding sync for team `%s`: %d users processed, errors=%t.", args.UserId, args.TeamId, added, firstErr != nil))
-	return response, nil
-}
-
-func (p *Plugin) addInternationalStudentToChannels(userID string, channelIDs []string) error {
+func (p *Plugin) addInternationalStudentToChannels(userID string, channelIDs []string, enabled func() bool) error {
 	var firstErr error
 	seen := make(map[string]bool, len(channelIDs))
 	for _, channelID := range channelIDs {
-		if !p.internationalOnboardingEnabled() {
-			return firstError(firstErr, fmt.Errorf("international onboarding is disabled"))
+		if !enabled() {
+			return mattermostutil.FirstError(firstErr, errInternationalOnboardingDisabled)
 		}
 		if seen[channelID] {
 			continue
@@ -209,32 +239,28 @@ func (p *Plugin) addInternationalStudentToChannels(userID string, channelIDs []s
 		seen[channelID] = true
 		if _, err := p.API.GetChannelMember(channelID, userID); err != nil {
 			if err.StatusCode != http.StatusNotFound {
-				firstErr = firstError(firstErr, fmt.Errorf("check membership in channel %q: %w", channelID, err))
+				firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("check membership in channel %q: %w", channelID, err))
 				continue
 			}
-			if !p.internationalOnboardingEnabled() {
-				return firstError(firstErr, fmt.Errorf("international onboarding is disabled"))
+			if !enabled() {
+				return mattermostutil.FirstError(firstErr, errInternationalOnboardingDisabled)
 			}
 			if _, err := p.API.AddChannelMember(channelID, userID); err != nil {
 				member, membershipErr := p.API.GetChannelMember(channelID, userID)
 				if membershipErr != nil || member == nil {
-					firstErr = firstError(firstErr, fmt.Errorf("add user to channel %q: %w", channelID, err))
+					firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("add user to channel %q: %w", channelID, err))
 					continue
 				}
 			}
 		}
-		if !p.internationalOnboardingEnabled() {
-			return firstError(firstErr, fmt.Errorf("international onboarding is disabled"))
+		if !enabled() {
+			return mattermostutil.FirstError(firstErr, errInternationalOnboardingDisabled)
 		}
 		if err := defaultchannels.QueueCategoryPlacement(p.API, userID, channelID); err != nil {
-			firstErr = firstError(firstErr, fmt.Errorf("queue category for channel %q: %w", channelID, err))
+			firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("queue category for channel %q: %w", channelID, err))
 		}
 	}
 	return firstErr
-}
-
-func firstError(current, candidate error) error {
-	return mattermostutil.FirstError(current, candidate)
 }
 
 func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.ChannelMember, configuration *configuration) {
@@ -255,9 +281,6 @@ func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.Ch
 	defaults, defaultsErr := defaultchannels.GetDefaultChannels(p.API)
 	if defaultsErr != nil {
 		p.reportError("Could not load default channels for international student", "user_id", channelMember.UserId, "error", defaultsErr)
-		if err := p.queueMuteRetry(channelMember.UserId); err != nil {
-			p.reportError("Could not queue international student retry", "user_id", channelMember.UserId, "error", err)
-		}
 		return
 	}
 	if !p.isDefaultPublicInternationalStudentChannel(channel, configuration, defaults.ChannelIDs) {
@@ -265,9 +288,6 @@ func (p *Plugin) handleInternationalStudentJoinedChannel(channelMember *model.Ch
 	}
 	if err := p.muteChannelForUser(channelMember.ChannelId, channelMember.UserId); err != nil {
 		p.reportError("Could not mute international student channel", "channel_id", channelMember.ChannelId, "user_id", channelMember.UserId, "error", err)
-		if queueErr := p.queueMuteRetry(channelMember.UserId); queueErr != nil {
-			p.reportError("Could not queue international student retry", "user_id", channelMember.UserId, "error", queueErr)
-		}
 	}
 }
 
@@ -304,7 +324,7 @@ func (p *Plugin) addInternationalStudentToConfig(userID string) error {
 	return nil
 }
 
-func (p *Plugin) muteExistingDefaultChannels(userID string) error {
+func (p *Plugin) muteExistingDefaultChannels(userID string, enabled func() bool) error {
 	configuration := p.getConfiguration()
 	if len(configuration.InternationalStudents_DefaultSwedishTeams) == 0 {
 		return nil
@@ -318,8 +338,8 @@ func (p *Plugin) muteExistingDefaultChannels(userID string) error {
 		return err
 	}
 	for _, team := range teams {
-		if !p.internationalOnboardingEnabled() {
-			return fmt.Errorf("international onboarding is disabled")
+		if !enabled() {
+			return errInternationalOnboardingDisabled
 		}
 		member, memberErr := p.API.GetTeamMember(team.Id, userID)
 		if memberErr != nil {
@@ -337,8 +357,8 @@ func (p *Plugin) muteExistingDefaultChannels(userID string) error {
 				return fmt.Errorf("get public channels for team %q: %w", team.Name, err)
 			}
 			for _, channel := range channels {
-				if !p.internationalOnboardingEnabled() {
-					return fmt.Errorf("international onboarding is disabled")
+				if !enabled() {
+					return errInternationalOnboardingDisabled
 				}
 				if !p.isDefaultPublicInternationalStudentChannel(channel, configuration, defaults.ChannelIDs) {
 					continue

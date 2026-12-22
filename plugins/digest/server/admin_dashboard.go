@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
 	"net/http"
 	"slices"
 	"strings"
@@ -59,9 +60,7 @@ func (p *Plugin) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			Cadence  string `json:"cadence"`
 			Language string `json:"language"`
 		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&input) != nil || (input.Cadence != "daily" && input.Cadence != "weekly") ||
+		if httputil.DecodeStrict(http.MaxBytesReader(w, r.Body, 4096), &input) != nil || (input.Cadence != "daily" && input.Cadence != "weekly") ||
 			(input.Language != "sv" && input.Language != "en") {
 			fail(http.StatusBadRequest, "Choose a valid digest and language.")
 			return
@@ -114,7 +113,7 @@ func (p *Plugin) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		since, _ := digestWindow(timing, input.Cadence, time.Time{}, now)
-		run, excluded, err := p.prepareDigest(config, botID, siteURL, input.Cadence, since, now, now, []digestDestination{destinations[index]}, destinations, "**TEST DIGEST / TESTUTSKICK**\n\n", nil)
+		run, excluded, err := p.prepareDigest(r.Context(), config, botID, siteURL, input.Cadence, since, now, now, []digestDestination{destinations[index]}, destinations, "**TEST DIGEST / TESTUTSKICK**\n\n", nil)
 		if err != nil {
 			p.report("Could not generate test digest", err, "cadence", input.Cadence, "language", input.Language)
 			fail(http.StatusInternalServerError, "Could not generate the test digest. Check the server logs.")
@@ -149,9 +148,7 @@ func (p *Plugin) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Confirm bool `json:"confirm"`
 		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&input) != nil || !input.Confirm {
+		if httputil.DecodeStrict(http.MaxBytesReader(w, r.Body, 4096), &input) != nil || !input.Confirm {
 			fail(http.StatusBadRequest, "Confirm clearing daily and weekly digest coverage.")
 			return
 		}
@@ -182,7 +179,7 @@ func (p *Plugin) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{
-			"message": "Daily and weekly coverage reset for all teams. The next digests will reconsider posts from the previous 24 hours (daily) and 7 days (weekly).",
+			"message": "Daily and weekly coverage reset for all teams. The next digests will reconsider posts within the configured initial look-back periods.",
 		})
 		return
 	default:
@@ -262,9 +259,7 @@ func (p *Plugin) publishAdminDigest(w http.ResponseWriter, r *http.Request, user
 	var input struct {
 		PreviewID string `json:"preview_id"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || !model.IsValidId(input.PreviewID) {
+	if httputil.DecodeStrict(http.MaxBytesReader(w, r.Body, 4096), &input) != nil || !model.IsValidId(input.PreviewID) {
 		fail(http.StatusBadRequest, "Generate a test digest preview first.")
 		return
 	}
@@ -310,10 +305,8 @@ func (p *Plugin) publishAdminDigest(w http.ResponseWriter, r *http.Request, user
 		}
 	}
 	config, botID := p.snapshot()
-	if reporting.AuditLevelEnabled(config.AuditLevel) {
-		if err := reporting.Audit(p.API, botID, config.AuditChannelID, fmt.Sprintf("Test digest published by `%s` to channel `%s` (%s, %s).", userID, preview.Run.Destinations[0].ChannelID, preview.Cadence, preview.Run.Destinations[0].Language)); err != nil {
-			p.report("Could not record test digest audit", err)
-		}
+	if err := reporting.AuditAll(p.API, botID, config.AuditLevel, config.AuditChannelID, fmt.Sprintf("Test digest published by `%s` to channel `%s` (%s, %s).", userID, preview.Run.Destinations[0].ChannelID, preview.Cadence, preview.Run.Destinations[0].Language)); err != nil {
+		p.report("Could not record test digest audit", err)
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": "Test digest published. Scheduled coverage was not changed."})
 }

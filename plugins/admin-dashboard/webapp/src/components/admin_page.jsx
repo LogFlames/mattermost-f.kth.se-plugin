@@ -12,16 +12,17 @@ import digestManifest from '../../../../digest/plugin.json';
 import styles from './styles';
 
 const actions = [
-    {id: 'categories', label: 'Sync categories', command: '/force_sync_categories', description: 'Move channels to their default categories, including those in Favorites.'},
-    {id: 'internationals', label: 'Sync internationals', command: '/force_sync_internationals', description: 'Add tracked international students to their configured channels.'},
-    {id: 'default_set', label: 'Set default channel', command: '/default_channel set', description: 'Add current and future team members automatically.'},
-    {id: 'default_unset', label: 'Unset default channel', command: '/default_channel unset', description: 'Stop automatic additions without removing existing members.'},
-    {id: 'mass_add', label: 'Add team members', command: '/mass_add', description: 'Add current team members to one channel.'},
-    {id: 'keycloak_new_user', label: 'Create Keycloak account', command: '/keycloak new-user', description: 'Create a non-international account with a temporary password.'},
-    {id: 'keycloak_inspect', label: 'Inspect Keycloak account', command: '/keycloak get', description: 'View a user’s Mattermost authentication and linked Keycloak profile.'},
-    {id: 'digest_test', label: 'Test digest', command: 'Dagblad', description: 'Generate a test digest (last 24 hours for daily, last 7 days for weekly) without advancing scheduled coverage. Generation can take a few minutes and uses Mistral tokens, so it has a nonzero cost.'},
-    {id: 'digest_clear_coverage', label: 'Clear digest coverage', command: 'Dagblad', description: 'Reset daily and weekly covered-post checkpoints for all teams. The next digests will reconsider recent posts; pending digest work is never cleared.'},
+    {id: 'categories', capability: 'categories', owner: defaultChannelsManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Sync categories', command: '/force_sync_categories', description: 'Move channels to their default categories, including those in Favorites.'},
+    {id: 'international_onboarding', capability: 'international_onboarding', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], previewRoute: 'preview', applyRoute: 'execute', label: 'Re-run international onboarding', command: '/force_sync_internationals', description: 'Check one user in Keycloak and, if international, re-run every onboarding step: teams, channels, tracking, category placement, and muting.'},
+    {id: 'default_set', capability: 'default_set', owner: defaultChannelsManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Set default channel', command: '/default_channel set', description: 'Add current and future team members automatically.'},
+    {id: 'default_unset', capability: 'default_unset', owner: defaultChannelsManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Unset default channel', command: '/default_channel unset', description: 'Stop automatic additions without removing existing members.'},
+    {id: 'mass_add', capability: 'mass_add', owner: generalManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Add team members', command: '/mass_add', description: 'Add current team members to one channel.'},
+    {id: 'keycloak_new_user', capability: 'keycloak_new_user', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['account'], previewRoute: 'preview', applyRoute: 'execute', label: 'Create Keycloak account', command: '/keycloak new-user', description: 'Create a non-international account with a temporary password.'},
+    {id: 'keycloak_inspect', capability: 'keycloak_inspect', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], previewRoute: 'keycloak-account', applyRoute: null, label: 'Inspect Keycloak account', command: '/keycloak get', description: 'View a user’s Mattermost authentication and linked Keycloak profile.'},
+    {id: 'digest_test', capability: 'digest_test', owner: digestManifest, access: 'system', family: 'digest', fields: [], previewRoute: 'digest-preview', applyRoute: 'digest-publish', label: 'Test digest', command: 'Dagblad', description: 'Generate a test digest without advancing scheduled coverage. Generation can take a few minutes and uses Mistral tokens, so it has a nonzero cost.'},
+    {id: 'digest_clear_coverage', capability: 'digest_clear_coverage', owner: digestManifest, access: 'system', family: 'digest', fields: [], previewRoute: null, applyRoute: 'digest-clear-state', label: 'Clear digest coverage', command: 'Dagblad', description: 'Reset daily and weekly coverage for all teams using their configured initial look-back periods. Pending digest work is never cleared.'},
 ];
+const actionOwners = [...new Map(actions.map((entry) => [entry.owner.id, entry.owner])).values()];
 const pageSize = 25;
 
 export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
@@ -31,22 +32,18 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         return instance;
     }, [siteURL]);
     const [input, setInput] = useState({action: 'categories', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: ''});
-    const keycloakAction = input.action === 'internationals' || input.action.startsWith('keycloak_');
-    const digest = input.action === 'digest_test';
+    const action = actions.find((entry) => entry.id === input.action);
+    const owner = action.owner;
+    const internationalOnboarding = input.action === 'international_onboarding';
+    const digest = action.family === 'digest' && input.action === 'digest_test';
     const digestClear = input.action === 'digest_clear_coverage';
-    const digestAction = digest || digestClear;
-    let owner = defaultChannelsManifest;
-    if (keycloakAction) {
-        owner = keycloakManifest;
-    } else if (digestAction) {
-        owner = digestManifest;
-    } else if (input.action === 'mass_add') {
-        owner = generalManifest;
-    }
+    const digestAction = action.family === 'digest';
     const baseURL = `${client.getUrl()}/plugins/${owner.id}/admin`;
     const [options, setOptions] = useState({teams: [], channels: [], system_admin: false});
     const [loading, setLoading] = useState(true);
     const [available, setAvailable] = useState(false);
+    const [supportedActions, setSupportedActions] = useState([]);
+    const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
     const [preview, setPreview] = useState(null);
@@ -64,6 +61,37 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const [refresh, setRefresh] = useState(0);
     const generation = useRef(0);
     const resultHeading = useRef(null);
+
+    useEffect(() => {
+        let active = true;
+        if (!currentUserID || !systemAdmin) {
+            setSupportedActions([]);
+            setCapabilitiesLoaded(true);
+            return () => {
+                active = false;
+            };
+        }
+        setCapabilitiesLoaded(false);
+        Promise.all(actionOwners.map(async (plugin) => {
+            try {
+                const capabilities = await client.doFetch(`${client.getUrl()}/plugins/${plugin.id}/admin/capabilities`, {method: 'get'});
+                if (capabilities.version !== 1 || !Array.isArray(capabilities.actions)) {
+                    return [];
+                }
+                return capabilities.actions;
+            } catch {
+                return [];
+            }
+        })).then((capabilities) => {
+            if (active) {
+                setSupportedActions(capabilities.flat());
+                setCapabilitiesLoaded(true);
+            }
+        });
+        return () => {
+            active = false;
+        };
+    }, [client, currentUserID, systemAdmin]);
 
     useEffect(() => {
         generation.current += 1;
@@ -87,16 +115,25 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                 active = false;
             };
         }
+        if (!capabilitiesLoaded) {
+            setLoading(true);
+            return () => {
+                active = false;
+            };
+        }
         setLoading(true);
         setAvailable(false);
-        client.doFetch(`${baseURL}/capabilities`, {method: 'get'}).
-            then((capabilities) => {
-                if (capabilities.version !== 1 || !Array.isArray(capabilities.actions) || !capabilities.actions.includes(input.action)) {
-                    throw new Error('The feature plugin does not support this dashboard action.');
-                }
-                const optionsURL = `${baseURL}/options${digestAction ? '' : `?team_id=${encodeURIComponent(input.team_id)}`}`;
-                return client.doFetch(optionsURL, {method: 'get'});
-            }).
+        if (!supportedActions.includes(action.capability)) {
+            setError(`${owner.name} is unavailable or incompatible: The feature plugin does not support this dashboard action.`);
+            setOptions({teams: [], channels: [], system_admin: false});
+            setAvailable(false);
+            setLoading(false);
+            return () => {
+                active = false;
+            };
+        }
+        const optionsURL = `${baseURL}/options${digestAction ? '' : `?team_id=${encodeURIComponent(input.team_id)}`}`;
+        client.doFetch(optionsURL, {method: 'get'}).
             then((data) => {
                 if (active) {
                     if (!Array.isArray(data.teams) || !Array.isArray(data.channels)) {
@@ -125,7 +162,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         return () => {
             active = false;
         };
-    }, [client, currentUserID, systemAdmin, baseURL, input.action, input.team_id, digestAction, refresh]);
+    }, [client, currentUserID, systemAdmin, capabilitiesLoaded, supportedActions, action, owner.name, baseURL, input.action, input.team_id, digestAction, refresh]);
 
     useEffect(() => {
         const timer = preview || digestPreview ? setInterval(() => setNow(Date.now()), 1000) : null;
@@ -172,16 +209,13 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setPage(0);
         setSearch('');
         try {
-            let endpoint = 'preview';
             let body = input;
             if (digest) {
-                endpoint = 'digest-preview';
                 body = {cadence: digestCadence, language: digestLanguage};
             } else if (inspect) {
-                endpoint = 'keycloak-account';
                 body = {username: input.username};
             }
-            const data = await client.doFetch(`${baseURL}/${endpoint}`, {method: 'post', body: JSON.stringify(body)});
+            const data = await client.doFetch(`${baseURL}/${action.previewRoute}`, {method: 'post', body: JSON.stringify(body)});
             if (version === generation.current) {
                 if (digest) {
                     if (!Array.isArray(data.parts) || !Array.isArray(data.excluded) || !data.id || !data.expires_at) {
@@ -215,7 +249,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setConfirmed(false);
         setDigestPreview(null);
         try {
-            const data = await client.doFetch(`${baseURL}/digest-publish`, {method: 'post', body: JSON.stringify({preview_id: digestPreview.id})});
+            const data = await client.doFetch(`${baseURL}/${action.applyRoute}`, {method: 'post', body: JSON.stringify({preview_id: digestPreview.id})});
             if (version === generation.current) {
                 setResult({...data, digest: true});
             }
@@ -239,7 +273,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setConfirmed(false);
         setResult(null);
         try {
-            const data = await client.doFetch(`${baseURL}/digest-clear-state`, {method: 'post', body: JSON.stringify({confirm: true})});
+            const data = await client.doFetch(`${baseURL}/${action.applyRoute}`, {method: 'post', body: JSON.stringify({confirm: true})});
             if (version === generation.current) {
                 setResult({...data, digest: true});
                 setRefresh((value) => value + 1);
@@ -264,7 +298,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setConfirmed(false);
         setPreview(null);
         try {
-            const data = await client.doFetch(`${baseURL}/execute`, {method: 'post', body: JSON.stringify({preview_id: preview.id, password})});
+            const data = await client.doFetch(`${baseURL}/${action.applyRoute}`, {method: 'post', body: JSON.stringify({preview_id: preview.id, password})});
             if (version === generation.current) {
                 setResult(data);
                 setRefresh((value) => value + 1);
@@ -281,12 +315,12 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         }
     };
 
-    const action = actions.find((entry) => entry.id === input.action);
     const account = input.action === 'keycloak_new_user';
     const inspect = input.action === 'keycloak_inspect';
     const team = options.teams.find((entry) => entry.id === input.team_id);
-    const permitted = account || inspect || digestAction ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
-    const needsChannel = !account && !inspect && !digestAction && input.action !== 'internationals';
+    const permitted = action.access === 'system' ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
+    const needsUser = action.fields.includes('username');
+    const needsChannel = action.fields.includes('channel');
     const channels = options.channels.filter((entry) => {
         if (input.action === 'categories') {
             return Boolean(entry.category);
@@ -310,9 +344,18 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         previewNotice = 'Generating a preview may update current-information feedback.';
     } else if (digestClear) {
         previewNotice = 'This resets daily and weekly coverage for all teams. Pending digest work is not cleared.';
+    } else if (internationalOnboarding) {
+        emptyMessage = 'Enter a Mattermost username to preview international onboarding.';
+        previewNotice = 'Generating a preview checks Keycloak but does not apply changes.';
     } else if (inspect) {
         emptyMessage = 'Enter a Mattermost username to inspect its linked account.';
         previewNotice = 'This lookup does not change the account.';
+    }
+    let resultTitle = 'Completed';
+    if (result?.failed) {
+        resultTitle = 'Completed with errors';
+    } else if (result?.queued > 0) {
+        resultTitle = 'Request accepted';
     }
 
     return (
@@ -331,7 +374,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                 {currentUserID && systemAdmin && (
                     <div className='admin-layout'>
                         <nav aria-label='Administrative actions'>
-                            {actions.map((entry) => (
+                            {actions.filter((entry) => supportedActions.includes(entry.capability)).map((entry) => (
                                 <button
                                     key={entry.id}
                                     type='button'
@@ -353,7 +396,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                 <p className='admin-muted'>{action.description}</p>
                                 <fieldset disabled={Boolean(busy) || loading || !available}>
                                     <div className='admin-fields'>
-                                        {!account && !inspect && !digestAction && (
+                                        {!account && !needsUser && !digestAction && (
                                             <label htmlFor='admin-team'>{'Team'}
                                                 <select
                                                     id='admin-team'
@@ -451,7 +494,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                                 />
                                             </label>
                                         ))}
-                                        {inspect && (
+                                        {needsUser && (
                                             <label htmlFor='admin-username'>{'Mattermost username'}
                                                 <input
                                                     id='admin-username'
@@ -471,7 +514,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                             ))}</ul>
                                         </details>
                                     )}
-                                    {!permitted && !loading && <p className='admin-notice'>{account ? 'Only system admins can create Keycloak accounts.' : 'Only team admins can run this action for the selected team.'}</p>}
+                                    {!permitted && !loading && <p className='admin-notice'>{options.system_admin ? 'Only team admins can run this action for the selected team.' : 'Only system admins can run this action.'}</p>}
                                     {digestClear ? (
                                         <div className='admin-confirm'>
                                             <label className='admin-check'>
@@ -480,7 +523,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                                     checked={confirmed}
                                                     onChange={(event) => setConfirmed(event.target.checked)}
                                                 />
-                                                {'I understand the next daily and weekly digests for all teams will reconsider posts from the previous 24 hours and 7 days. Pending work will not be removed.'}
+                                                {'I understand the next daily and weekly digests for all teams will reconsider posts within the configured initial look-back periods. Pending work will not be removed.'}
                                             </label>
                                             <div className='admin-footer'>
                                                 <span className='admin-muted'>{previewNotice}</span>
@@ -536,7 +579,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     <h2
                                         ref={resultHeading}
                                         tabIndex={-1}
-                                    >{result.failed ? 'Completed with errors' : 'Request accepted'}</h2>
+                                    >{resultTitle}</h2>
                                     <p role='status'>{result.message}</p>
                                     {!result.digest && <p className='admin-muted'>{`${result.completed} completed · ${result.queued} queued · ${result.failed} failed`}</p>}
                                 </section>
@@ -547,7 +590,18 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     aria-label='Keycloak account details'
                                 >
                                     <h2>{'Account details'}</h2>
-                                    <pre>{JSON.stringify(accountDetails, null, 2)}</pre>
+                                    <dl>
+                                        <dt>{'Mattermost username'}</dt>
+                                        <dd>{accountDetails.username}</dd>
+                                        <dt>{'Authentication service'}</dt>
+                                        <dd>{accountDetails.auth_service}</dd>
+                                        <dt>{'Keycloak username'}</dt>
+                                        <dd>{accountDetails.keycloak.username}</dd>
+                                        <dt>{'Keycloak email'}</dt>
+                                        <dd>{accountDetails.keycloak.email}</dd>
+                                        <dt>{'Name'}</dt>
+                                        <dd>{[accountDetails.keycloak.first_name, accountDetails.keycloak.last_name].filter(Boolean).join(' ')}</dd>
+                                    </dl>
                                 </section>
                             )}
                             {digestPreview && (
@@ -640,7 +694,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                                 <table>
                                                     <thead><tr><th scope='col'>{'User / channel'}</th><th scope='col'>{'Before'}</th><th scope='col'>{'After'}</th></tr></thead>
                                                     <tbody>{changes.slice(page * pageSize, (page + 1) * pageSize).map((entry) => (
-                                                        <tr key={`${entry.kind}:${entry.user_id || ''}:${entry.channel_id || ''}`}>
+                                                        <tr key={`${entry.kind}:${entry.user_id || ''}:${entry.channel_id || ''}:${entry.channel || ''}`}>
                                                             <td><strong>{entry.username ? `@${entry.username}` : entry.channel || 'Account'}</strong>{entry.username && entry.channel && <small>{entry.channel}</small>}</td>
                                                             <td>{entry.before}</td><td>{entry.after}</td>
                                                         </tr>

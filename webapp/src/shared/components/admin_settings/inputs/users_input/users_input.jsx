@@ -12,6 +12,8 @@ import {wrappedSelectStyles} from '../select_styles';
 export default class UsersInput extends React.Component {
     static propTypes = {
         placeholder: PropTypes.string,
+        id: PropTypes.string,
+        'aria-label': PropTypes.string,
         users: PropTypes.array,
         onChange: PropTypes.func,
         onInputChange: PropTypes.func,
@@ -83,6 +85,8 @@ export default class UsersInput extends React.Component {
                 openMenuOnClick={false}
                 isClearable={false}
                 placeholder={this.props.placeholder}
+                inputId={this.props.id}
+                aria-label={this.props['aria-label'] || this.props.placeholder}
                 value={this.props.users}
                 components={{DropdownIndicator: () => null, IndicatorSeparator: () => null}}
                 menuPortalTarget={document.body}

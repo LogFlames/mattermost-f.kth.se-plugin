@@ -144,11 +144,8 @@ func (p *Feature) reconcileChannelWithInitialRole(channel *model.Channel, baseli
 			continue
 		}
 		delete(state.Pending, userID)
-		if err := p.saveState(channel.Id, state); err != nil {
-			return err
-		}
 	}
-	return nil
+	return p.saveState(channel.Id, state)
 }
 
 func (p *Feature) updateMember(channel *model.Channel, userID string, admin bool) error {

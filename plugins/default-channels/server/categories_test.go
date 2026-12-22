@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -32,6 +33,7 @@ type categoryTestAPI struct {
 	siteURL        string
 	created        int
 	updates        int
+	kvSets         int
 	deleted        []string
 	sessions       []*model.Session
 	revoked        []string
@@ -50,6 +52,12 @@ type categoryTestAPI struct {
 	recipients     []string
 	failReport     bool
 	failDeleteKey  string
+	errorPosts     []*model.Post
+}
+
+func (a *categoryTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
+	a.errorPosts = append(a.errorPosts, post)
+	return post, nil
 }
 
 func newCategoryTestPlugin(t *testing.T) (*Plugin, *categoryTestAPI) {
@@ -148,6 +156,7 @@ func (a *categoryTestAPI) KVSet(key string, value []byte) *model.AppError {
 	if a.failSave {
 		return testAppError(http.StatusInternalServerError)
 	}
+	a.kvSets++
 	a.kv[key] = bytes.Clone(value)
 	return nil
 }
@@ -596,6 +605,16 @@ func TestCategorySupersededJobUsesCommittedDefault(t *testing.T) {
 	}
 }
 
+func TestCategorySessionRejectsRemoteHTTP(t *testing.T) {
+	api := &categoryTestAPI{siteURL: "http://mattermost.example"}
+	p := &Plugin{}
+	p.SetAPI(api)
+	rest := &categoryREST{plugin: p}
+	if err := rest.ensureSession(); err == nil || len(api.sessions) != 0 {
+		t.Fatalf("remote HTTP started a category session: error=%v, sessions=%d", err, len(api.sessions))
+	}
+}
+
 func TestCategorySessions(t *testing.T) {
 	p, api := newCategoryTestPlugin(t)
 	rest := &categoryREST{plugin: p}
@@ -654,6 +673,69 @@ func TestCategoryWorkerRetriesAndRevokesSession(t *testing.T) {
 	}
 }
 
+func TestCategoryMemberEventsCoalesceIntoOneDurableJobPerChannel(t *testing.T) {
+	p, api := newCategoryTestPlugin(t)
+	for i := 0; i < 1000; i++ {
+		if err := p.queueMemberDefaultCategory(fmt.Sprintf("user-%04d", i), &api.channel, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(api.kv) != 0 || len(p.categoryDirty) != 1 {
+		t.Fatalf("events caused per-user KV work: jobs=%d dirty channels=%d", len(api.kv), len(p.categoryDirty))
+	}
+
+	p.flushCategoryDirtyJobs(context.Background())
+	if len(api.kv) != 1 {
+		t.Fatalf("persisted %d jobs, want one channel job", len(api.kv))
+	}
+	var job categoryJob
+	for _, data := range api.kv {
+		if err := json.Unmarshal(data, &job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(job.Pending) != 1000 || !job.FixedScope {
+		t.Fatalf("coalesced job lost user scope: %d pending", len(job.Pending))
+	}
+}
+
+func TestCategoryJobCheckpointsMembersByPage(t *testing.T) {
+	p, api := newCategoryTestPlugin(t)
+	api.members = make(model.ChannelMembers, 250)
+	for i := range api.members {
+		userID := fmt.Sprintf("user-%03d", i)
+		api.members[i] = model.ChannelMember{UserId: userID, ChannelId: api.channel.Id}
+		api.categories[userID] = []*model.SidebarCategoryWithChannels{
+			testCategory("old", "Old", model.SidebarCategoryCustom, api.channel.Id),
+			testCategory("target", "New", model.SidebarCategoryCustom),
+		}
+	}
+	job := &categoryJob{
+		ChannelID: api.channel.Id, TeamID: api.channel.TeamId, OldName: "Old", NewName: "New",
+		OldUpdateAt: api.channel.UpdateAt, CreatedAt: time.Now().UnixMilli(), Confirmed: true,
+		Pending: make(map[string][]string),
+	}
+	key := categoryJobPrefix + "batch"
+	if err := p.saveCategoryJob(key, job); err != nil {
+		t.Fatal(err)
+	}
+	startingWrites := api.kvSets
+
+	rest := &categoryREST{plugin: p}
+	defer rest.close()
+	done, err := p.runCategoryJob(context.Background(), rest, key, job)
+	if err != nil || !done {
+		t.Fatalf("runCategoryJob() = (%t, %v), want complete", done, err)
+	}
+	writes := api.kvSets - startingWrites
+	if writes > 10 {
+		t.Fatalf("250 members caused %d KV writes; want at most 10 page checkpoints", writes)
+	}
+	if api.updates != len(api.members) {
+		t.Fatalf("moved %d members, want %d", api.updates, len(api.members))
+	}
+}
+
 func TestCategoryWorkerKeyPaginationAndShutdown(t *testing.T) {
 	p, api := newCategoryTestPlugin(t)
 	api.kv["unrelated-setting"] = []byte("keep")
@@ -679,5 +761,133 @@ func TestCategoryWorkerKeyPaginationAndShutdown(t *testing.T) {
 	case <-p.workers.Done():
 	default:
 		t.Fatal("worker did not shut down")
+	}
+}
+
+func TestCategoryJobDropsAfterRetryBudget(t *testing.T) {
+	p, api := newCategoryTestPlugin(t)
+	p.configuration.ErrorChannelID = "errors"
+	api.failChannel = "channel"
+	key := categoryJobPrefix + "test"
+	job := testCategoryJob()
+	job.TeamID, job.Moved, job.Attempts = "team", 1, maxCategoryJobAttempts-2
+	if err := p.saveCategoryJob(key, job); err != nil {
+		t.Fatal(err)
+	}
+	p.runCategoryJobs(context.Background())
+	if err := json.Unmarshal(api.kv[key], job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Attempts != maxCategoryJobAttempts-1 {
+		t.Fatalf("job dropped before its retry budget was spent: %+v", job)
+	}
+	job.NextAttempt = 0
+	if err := p.saveCategoryJob(key, job); err != nil {
+		t.Fatal(err)
+	}
+	api.errorPosts = nil
+	p.runCategoryJobs(context.Background())
+	if _, ok := api.kv[key]; ok {
+		t.Fatal("exhausted job was not deleted")
+	}
+	if len(api.errorPosts) != 1 || api.errorPosts[0].ChannelId != "errors" {
+		t.Fatalf("expected one error-channel report, got %+v", api.errorPosts)
+	}
+	message := api.errorPosts[0].Message
+	for _, want := range []string{"`channel`", "`team`", "dropped", "1 member", "partially applied", "admin dashboard", "HTTP 500"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("drop report %q lacks %q", message, want)
+		}
+	}
+}
+
+func TestDroppedChannelLeaveCleanupExplainsManualRecovery(t *testing.T) {
+	p, api := newCategoryTestPlugin(t)
+	p.configuration.ErrorChannelID = "errors"
+	key := categoryJobPrefix + "leave_channel"
+	job := &categoryJob{Action: categoryCleanupLeave, TeamID: "team", ChannelID: "channel",
+		Pending: map[string][]string{"user": nil}, Attempts: maxCategoryJobAttempts}
+	if err := p.saveCategoryJob(key, job); err != nil {
+		t.Fatal(err)
+	}
+	p.dropCategoryJob(key, job, errors.New("cleanup failed"))
+	if len(api.errorPosts) != 1 || !strings.Contains(api.errorPosts[0].Message, "manually") ||
+		strings.Contains(api.errorPosts[0].Message, "admin dashboard") {
+		t.Fatalf("incorrect cleanup recovery guidance: %+v", api.errorPosts)
+	}
+}
+
+func TestDroppedCategoryChildLetsParentFinish(t *testing.T) {
+	p, api := newCategoryTestPlugin(t)
+	p.configuration.ErrorChannelID = "errors"
+	api.failChannel = "channel"
+	parentKey := categoryJobPrefix + "parent"
+	childKey := parentKey + "_channel"
+	if err := p.saveCategoryJob(parentKey, &categoryJob{TeamID: "team", RequesterID: "admin", ReplyChannelID: "reply", Scanned: true}); err != nil {
+		t.Fatal(err)
+	}
+	child := &categoryJob{TeamID: "team", ChannelID: "channel", NewName: "New", ParentKey: parentKey, Confirmed: true,
+		Attempts: maxCategoryJobAttempts - 1, Pending: map[string][]string{}}
+	if err := p.saveCategoryJob(childKey, child); err != nil {
+		t.Fatal(err)
+	}
+	p.runCategoryJobs(context.Background())
+	if err := json.Unmarshal(api.kv[childKey], child); err != nil {
+		t.Fatal(err)
+	}
+	if !child.Done || !child.Dropped || len(api.errorPosts) != 1 || len(api.reports) != 0 {
+		t.Fatalf("dropped child must stay durable until the parent reports: %+v posts=%d", child, len(api.errorPosts))
+	}
+	p.runCategoryJobs(context.Background())
+	if len(api.kv) != 0 || len(api.reports) != 1 {
+		t.Fatalf("parent kept waiting for a dropped child: jobs=%d reports=%d", len(api.kv), len(api.reports))
+	}
+	if !strings.Contains(api.reports[0].Message, "partial") || !strings.Contains(api.reports[0].Message, "1 jobs were dropped") {
+		t.Fatalf("parent did not report partial outcome: %q", api.reports[0].Message)
+	}
+}
+
+func TestDroppedCategoryParentRemovesChildren(t *testing.T) {
+	p, api := newCategoryTestPlugin(t)
+	p.configuration.ErrorChannelID = "errors"
+	api.failReport = true
+	parentKey := categoryJobPrefix + "parent"
+	if err := p.saveCategoryJob(parentKey, &categoryJob{TeamID: "team", RequesterID: "admin", Scanned: true, Attempts: maxCategoryJobAttempts - 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, childKey := range []string{parentKey + "_channel", parentKey + "_clean_user"} {
+		if err := p.saveCategoryJob(childKey, &categoryJob{TeamID: "team", ParentKey: parentKey, Done: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.runCategoryJobs(context.Background())
+	if len(api.kv) != 0 {
+		t.Fatalf("dropped parent left jobs behind: %v", slices.Collect(maps.Keys(api.kv)))
+	}
+	if len(api.errorPosts) != 1 || !strings.Contains(api.errorPosts[0].Message, "`team`") {
+		t.Fatalf("dropped parent was not reported: %+v", api.errorPosts)
+	}
+}
+
+func TestCategoryIntentKeepsRecordedCleanupIDs(t *testing.T) {
+	p, api := newCategoryTestPlugin(t)
+	api.categories["user"] = []*model.SidebarCategoryWithChannels{testCategory("personal", "Personal", model.SidebarCategoryCustom, "channel")}
+	if err := p.queueMemberDefaultCategory("user", &api.channel, false); err != nil {
+		t.Fatal(err)
+	}
+	// The move succeeds, but the source category cannot be deleted yet.
+	api.deleteStatus = http.StatusServiceUnavailable
+	p.runCategoryJobs(context.Background())
+	if api.updates != 1 || len(api.kv) != 1 {
+		t.Fatalf("expected a moved but uncleaned job: updates=%d jobs=%d", api.updates, len(api.kv))
+	}
+	// A repeated intent for the same user must not forget the recorded source.
+	if err := p.queueMemberDefaultCategory("user", &api.channel, false); err != nil {
+		t.Fatal(err)
+	}
+	api.deleteStatus = 0
+	p.runCategoryJobs(context.Background())
+	if len(api.kv) != 0 || !slices.Equal(api.deleted, []string{"personal"}) {
+		t.Fatalf("emptied source category was not cleaned up: jobs=%d deleted=%v", len(api.kv), api.deleted)
 	}
 }

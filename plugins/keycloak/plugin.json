@@ -42,6 +42,13 @@
                         "help_text": "When enabled, newly created SAML users are added to the configured teams and non-English default public channels are muted."
                     },
                     {
+                        "key": "InternationalStudents_ForceSyncCommandEnabled",
+                        "display_name": "Enable /force_sync_internationals",
+                        "type": "bool",
+                        "default": false,
+                        "help_text": "When enabled together with international student onboarding, registers /force_sync_internationals @username so system admins can re-run onboarding for one user: Keycloak check, teams, channels, tracking, category placement, and muting. When disabled, the command is not registered. The admin dashboard action is available either way."
+                    },
+                    {
                         "key": "InternationalStudents_DefaultEnglishTeams",
                         "display_name": "Default English teams",
                         "type": "custom",
@@ -69,7 +76,7 @@
                         "key": "InternationalStudents_EnglishChannels",
                         "display_name": "English channels (allowlist)",
                         "type": "custom",
-                        "help_text": "In Swedish teams (configured above), these whitelisted channels are not muted for tracked SAML users."
+                        "help_text": "In the configured Swedish teams, exempt these channels from muting for tracked SAML users. This applies to default public channels, including Town Square."
                     }
                 ]
             },

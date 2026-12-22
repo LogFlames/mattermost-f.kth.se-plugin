@@ -1,6 +1,6 @@
 import {createValidatedMatrixSetting} from '../../../../../webapp/src/shared/components/admin_settings/matrix_setting_factory';
 
-const validate = (entries) => {
+export const validateTranslatorChannels = (entries) => {
     if (!Array.isArray(entries)) {
         return 'Configuration type error';
     }
@@ -15,11 +15,15 @@ const validate = (entries) => {
         if (!entry.name || !entry.name.trim()) {
             return `Configuration ${index + 1} must have an identifying name.`;
         }
-        const key = [...entry.channel_ids].sort().join(',');
-        if (channelIDs.has(key)) {
-            return `Configuration ${index + 1} duplicates another already configured channel.`;
+        for (const channelID of entry.channel_ids) {
+            if (typeof channelID !== 'string' || !channelID.trim()) {
+                return `Configuration ${index + 1} has an empty channel.`;
+            }
+            if (channelIDs.has(channelID)) {
+                return `Configuration ${index + 1} duplicates a channel that is already configured.`;
+            }
+            channelIDs.add(channelID);
         }
-        channelIDs.add(key);
         if (entry.delivery !== 'reply' && entry.delivery !== 'dm') {
             return `Configuration ${index + 1} delivery must be reply or dm.`;
         }
@@ -40,5 +44,5 @@ export default createValidatedMatrixSetting({
         {name: 'direct_message_prefix', label: 'DM prefix', type: 'string', className: 'col-xs-12 col-sm-6'},
         {name: 'model-override', label: 'Mistral model override', type: 'string', className: 'col-xs-12 col-sm-4'},
     ],
-    validate,
+    validate: validateTranslatorChannels,
 });

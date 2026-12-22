@@ -8,8 +8,6 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
-const BannedAuthDataPrefix = "banned-"
-
 type userLookup interface {
 	GetUserByUsername(string) (*model.User, *model.AppError)
 }
@@ -24,7 +22,7 @@ func LookupMention(api userLookup, reference string) (*model.User, error) {
 	}
 	user, err := api.GetUserByUsername(username)
 	if err != nil {
-		return nil, fmt.Errorf("get Mattermost user %q: %s", username, err.Error())
+		return nil, fmt.Errorf("get Mattermost user %q: %w", username, err)
 	}
 	if user == nil {
 		return nil, fmt.Errorf("Mattermost user %q was not found", username)

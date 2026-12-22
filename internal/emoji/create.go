@@ -43,6 +43,9 @@ func (e *CreationError) Unwrap() error { return e.Cause }
 func Ensure(ctx context.Context, api plugin.API, botID string, definitions []Definition) (result error) {
 	var missing []Definition
 	for _, definition := range definitions {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := model.IsValidEmojiName(definition.Name); err != nil {
 			return fmt.Errorf("invalid emoji name: %w", err)
 		}

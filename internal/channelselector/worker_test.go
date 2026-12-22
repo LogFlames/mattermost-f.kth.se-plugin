@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,11 +17,10 @@ import (
 
 type notificationFreeSocketAPI struct {
 	plugin.API
-	mu       sync.Mutex
-	values   map[string][]byte
-	siteURL  string
-	received chan string
-	revoked  chan string
+	mu      sync.Mutex
+	values  map[string][]byte
+	siteURL string
+	revoked chan string
 }
 
 func (a *notificationFreeSocketAPI) GetConfig() *model.Config {
@@ -51,9 +49,6 @@ func (a *notificationFreeSocketAPI) KVSet(key string, value []byte) *model.AppEr
 	a.mu.Lock()
 	a.values[key] = append([]byte(nil), value...)
 	a.mu.Unlock()
-	if strings.HasPrefix(key, eventPrefix) {
-		a.received <- string(value)
-	}
 	return nil
 }
 func (a *notificationFreeSocketAPI) KVDelete(key string) *model.AppError {
@@ -142,7 +137,7 @@ func TestNotificationFreeWebSocketRoleEvent(t *testing.T) {
 	defer close(stop)
 	api := &notificationFreeSocketAPI{
 		siteURL: server.URL, values: map[string][]byte{},
-		received: make(chan string, 4), revoked: make(chan string, 1),
+		revoked: make(chan string, 1),
 	}
 	p := &Feature{
 		botID: "selector", wake: make(chan struct{}, 1),
@@ -159,22 +154,15 @@ func TestNotificationFreeWebSocketRoleEvent(t *testing.T) {
 		t.Fatal("WebSocket did not authenticate")
 	}
 	close(send)
-	select {
-	case raw := <-api.received:
-		var queued queuedEvent
-		if err := json.Unmarshal([]byte(raw), &queued); err != nil {
-			t.Fatal(err)
-		}
-		if queued.Kind != "role" || queued.ChannelID != "channel" || !queued.Admin {
-			t.Fatalf("unexpected queued event %#v", queued)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("role event was not queued")
+	deadline := time.Now().Add(5 * time.Second)
+	for dirtyChannelCount(p) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
 	}
-	select {
-	case raw := <-api.received:
-		t.Fatalf("membership WebSocket event was queued: %s", raw)
-	case <-time.After(100 * time.Millisecond):
+	if dirtyChannelCount(p) != 1 {
+		t.Fatal("role event did not mark its channel dirty")
+	}
+	if len(api.values) != 0 {
+		t.Fatalf("WebSocket event caused unnecessary KV writes: %#v", api.values)
 	}
 	cancel()
 	select {
