@@ -314,12 +314,17 @@ func (p *Plugin) processCadence(ctx context.Context, config configuration, botID
 		}
 		return err
 	}
+	published := slices.ContainsFunc(state.Pending.Parts, func(part digestPart) bool { return part.Posted })
 	state.Slot, state.Through = state.Pending.Slot, state.Pending.Through
 	state.Pending = nil
 	if err := p.writeState(cadence, state); err != nil {
 		return err
 	}
-	if err := reporting.AuditAll(p.API, botID, config.AuditLevel, config.AuditChannelID, fmt.Sprintf("Published %s digest for slot `%s`.", cadence, publishedSlot.Format(time.RFC3339))); err != nil {
+	message := fmt.Sprintf("Published %s digest for slot `%s`.", cadence, publishedSlot.Format(time.RFC3339))
+	if !published {
+		message = fmt.Sprintf("No %s digest published for slot `%s`: there was nothing to include.", cadence, publishedSlot.Format(time.RFC3339))
+	}
+	if err := reporting.AuditAll(p.API, botID, config.AuditLevel, config.AuditChannelID, message); err != nil {
 		p.report("Could not record digest audit", err)
 	}
 	return nil
