@@ -1,11 +1,11 @@
-import {isEmojiName} from '../../../../../webapp/src/shared/components/admin_settings/inputs/strings_input';
+import {isEmojiName} from '../../../../../webapp/src/shared/components/admin_settings/inputs/emoji_input/emoji_input';
 import {createValidatedMatrixSetting} from '../../../../../webapp/src/shared/components/admin_settings/matrix_setting_factory';
 
 const EmojiRules = createValidatedMatrixSetting({
     title: 'Emoji rules',
     fields: [
-        {name: 'emojis', type: 'strings', placeholder: ':emoji:', isValidValue: isEmojiName},
-        {name: 'replacement', type: 'string', placeholder: 'Replacement (e.g. :eyes:)'},
+        {name: 'emojis', type: 'emoji', placeholder: ':emoji:', isMulti: true, withColons: true, customOnly: false},
+        {name: 'replacement', type: 'emoji', placeholder: 'Replacement (e.g. :eyes:)', withColons: true, customOnly: false},
     ],
     validate: (entries) => {
         const seen = new Set();

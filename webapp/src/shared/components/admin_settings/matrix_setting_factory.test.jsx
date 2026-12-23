@@ -18,6 +18,8 @@ jest.mock('react-redux', () => ({
             searchChannels: jest.fn(),
             searchTeams: jest.fn(),
             searchProfiles: jest.fn(),
+            getGroup: async (id) => (id === 'unfetchable' ? {error: new Error('nope')} : {data: {id, display_name: 'Example group'}}),
+            searchGroups: jest.fn(),
         };
         return (props) => (
             <Component
@@ -32,6 +34,40 @@ jest.mock('react-select/creatable', () => jest.fn(() => null));
 jest.mock('react-select/async', () => jest.fn(() => null));
 
 const containers = [];
+
+test('group fields hydrate labels, emit IDs and preserve unavailable selections', async () => {
+    const Setting = createMatrixSetting({fields: [
+        {name: 'groups', type: 'groups', placeholder: 'Choose groups'},
+        {name: 'missing', type: 'group', placeholder: 'Missing group'},
+    ]});
+    const onChange = jest.fn();
+    const log = jest.spyOn(console, 'error').mockImplementation(jest.fn());
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    containers.push(container);
+    try {
+        await act(async () => {
+            render(
+                <Setting
+                    id='groups'
+                    value={[{groups: ['saved'], missing: 'unfetchable'}]}
+                    onChange={onChange}
+                    setSaveNeeded={jest.fn()}
+                />,
+                container,
+            );
+        });
+        const selectors = AsyncSelect.mock.calls.map(([props]) => props);
+        const groups = selectors.filter(({placeholder}) => placeholder === 'Choose groups').pop();
+        expect(groups.value).toEqual([{id: 'saved', display_name: 'Example group'}]);
+        expect(container.textContent).toContain('Its ID is preserved');
+        expect(log).toHaveBeenCalled();
+        await act(async () => groups.onChange([{id: 'next', display_name: 'Next'}]));
+        expect(onChange).toHaveBeenLastCalledWith('groups', [{groups: ['next'], missing: 'unfetchable'}]);
+    } finally {
+        log.mockRestore();
+    }
+});
 
 afterEach(() => {
     for (const container of containers) {
@@ -86,6 +122,35 @@ test('scrolls vertically past the default or overridden maximum height', async (
     const scroller = (container) => container.querySelector('div[style*="overflow"]');
     expect(scroller(await renderSetting({}, entries)).style.maxHeight).toBe('70vh');
     expect(scroller(await renderSetting({maxHeight: '300px'}, entries)).style.maxHeight).toBe('300px');
+});
+
+test('explicit line breaks keep an entry editable and provide one delete control', async () => {
+    const Setting = createMatrixSetting({fields: [
+        {name: 'alias', type: 'string', breakAfter: true},
+        {name: 'limit', type: 'int', breakAfter: true},
+    ]});
+    const onChange = jest.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    containers.push(container);
+    await act(async () => render(
+        <Setting
+            id='multiline'
+            value={[{alias: 'first', limit: 10}]}
+            onChange={onChange}
+            setSaveNeeded={jest.fn()}
+        />,
+        container,
+    ));
+    const lines = container.querySelectorAll('div.row');
+    expect(lines).toHaveLength(2);
+    expect(lines[0].querySelector('input').getAttribute('aria-label')).toBe('alias');
+    expect(lines[1].querySelector('input').getAttribute('aria-label')).toBe('limit');
+    await act(async () => fireEvent.change(lines[1].querySelector('input'), {target: {value: '20'}}));
+    expect(onChange).toHaveBeenLastCalledWith('multiline', [{alias: 'first', limit: 20}]);
+    expect(container.querySelectorAll('button[aria-label="Remove row 0"]')).toHaveLength(1);
+    await act(async () => fireEvent.click(lines[1].querySelector('button')));
+    expect(onChange).toHaveBeenLastCalledWith('multiline', []);
 });
 
 test('preserves an empty numeric value and exposes accessible row controls', async () => {

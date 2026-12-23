@@ -36,6 +36,9 @@ owning feature is disabled.
 - Mattermost membership hooks mark channels dirty in memory; a worker
   coalesces events by channel and reconciles current membership instead of
   storing one durable record per hook.
+- Channels without the feature's selector bot are ineligible and are skipped
+  without changing preferences or saved state, including when the bot leaves
+  before a queued event is processed. Membership lookup failures still retry.
 - Only the selector bot's channel-admin changes are received over an
   authenticated bot WebSocket (`channel_member_updated`), which is why a
   reachable HTTPS `SiteURL` is required.

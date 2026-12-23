@@ -6,12 +6,14 @@ import {bindActionCreators} from 'redux';
 import {getUser} from 'mattermost-redux/actions/users';
 import {getTeam} from 'mattermost-redux/actions/teams';
 import {getChannel} from 'mattermost-redux/actions/channels';
+import {getGroup} from 'mattermost-redux/actions/groups';
 
 import ChannelsInput from './inputs/channels_input';
 import TeamsInput from './inputs/teams_input';
 import UsersInput from './inputs/users_input';
+import GroupsInput from './inputs/groups_input';
 
-const SELECT_TYPES = new Set(['channels', 'teams', 'users']);
+const SELECT_TYPES = new Set(['channels', 'teams', 'users', 'groups']);
 
 const getId = (value) => {
     if (value && typeof value === 'object') {
@@ -52,6 +54,24 @@ const hydrateValue = async (type, value, actions) => {
         return [];
     }
 
+    if (type === 'groups') {
+        return Promise.all(ids.map(async (id) => {
+            try {
+                const response = await actions.getGroup(id);
+                if (hasError(response, type, id) || !response?.data) {
+                    if (!getError(response)) {
+                        reportError(type, id, new Error('Group lookup returned no data.'));
+                    }
+                    return id;
+                }
+                return response.data;
+            } catch (error) {
+                reportError(type, id, error);
+                return id;
+            }
+        }));
+    }
+
     if (type === 'users') {
         const responses = await Promise.all(ids.map((id) => actions.getUser(id)));
         return responses.filter((response, index) => !hasError(response, type, ids[index])).map((response) => response.data);
@@ -84,7 +104,7 @@ const hydrateValue = async (type, value, actions) => {
     return responses.filter(Boolean);
 };
 
-const SelectSetting = ({id, type, placeholder, isMulti, publicOnly, value, onChange, setSaveNeeded, actions}) => {
+const SelectSetting = ({id, type, placeholder, isMulti, isClearable, publicOnly, value, onChange, setSaveNeeded, actions}) => {
     const [selected, setSelected] = React.useState([]);
 
     React.useEffect(() => {
@@ -137,9 +157,19 @@ const SelectSetting = ({id, type, placeholder, isMulti, publicOnly, value, onCha
         );
     }
 
+    if (type === 'groups') {
+        return (
+            <GroupsInput
+                {...inputProps}
+                groups={selected}
+            />
+        );
+    }
+
     return (
         <UsersInput
             {...inputProps}
+            isClearable={isClearable}
             users={selected}
         />
     );
@@ -150,9 +180,11 @@ SelectSetting.propTypes = {
         getChannel: PropTypes.func.isRequired,
         getTeam: PropTypes.func.isRequired,
         getUser: PropTypes.func.isRequired,
+        getGroup: PropTypes.func,
     }).isRequired,
     id: PropTypes.string.isRequired,
     isMulti: PropTypes.bool.isRequired,
+    isClearable: PropTypes.bool.isRequired,
     publicOnly: PropTypes.bool,
     onChange: PropTypes.func.isRequired,
     placeholder: PropTypes.string.isRequired,
@@ -161,7 +193,7 @@ SelectSetting.propTypes = {
     value: PropTypes.any,
 };
 
-export default function createSelectSetting({type, placeholder, isMulti = false, publicOnly = false}) {
+export default function createSelectSetting({type, placeholder, isMulti = false, isClearable = false, publicOnly = false}) {
     if (!SELECT_TYPES.has(type)) {
         throw new Error(`Unsupported select setting type: ${type}`);
     }
@@ -169,12 +201,13 @@ export default function createSelectSetting({type, placeholder, isMulti = false,
     return connect(
         null,
         (dispatch) => ({
-            actions: bindActionCreators({getUser, getTeam, getChannel}, dispatch),
+            actions: bindActionCreators({getUser, getTeam, getChannel, getGroup}, dispatch),
         }),
     )((props) => (
         <SelectSetting
             {...props}
             isMulti={isMulti}
+            isClearable={isClearable}
             publicOnly={publicOnly}
             placeholder={placeholder}
             type={type}

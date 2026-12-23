@@ -1,0 +1,44 @@
+{
+    "id": "se.fysiksektionen.mattermost.bot-settings",
+    "name": "F Bot Settings",
+    "description": "Admin Console settings for external bots",
+    "version": "0.1.0",
+    "min_server_version": "11.11.0",
+    "server": {
+        "executables": {
+            "linux-amd64": "server/dist/plugin-linux-amd64",
+            "linux-arm64": "server/dist/plugin-linux-arm64",
+            "darwin-amd64": "server/dist/plugin-darwin-amd64",
+            "darwin-arm64": "server/dist/plugin-darwin-arm64",
+            "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+        }
+    },
+    "webapp": {
+        "bundle_path": "webapp/dist/main.js"
+    },
+    "settings_schema": {
+        "header": "Configure settings consumed by existing external bots. This plugin does not publish or create bots.",
+        "footer": "",
+        "settings": null,
+        "sections": [
+            {
+                "key": "general",
+                "title": "General",
+                "settings": [
+                    {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional operational error reports, posted by the selected bot. Give it access to this channel; full diagnostics remain in the server log."}
+                ]
+            },
+            {
+                "key": "website-publisher",
+                "title": "Website publisher",
+                "settings": [
+                    {"key": "WebsitePublisherBotID", "display_name": "Bot account", "type": "custom", "help_text": "Select the existing website-publisher bot. Only this active bot can fetch these settings using its own Mattermost token. Nothing is exposed until selected."},
+                    {"key": "WebsitePublisherChannels", "display_name": "Postable channels", "type": "custom", "default": [], "help_text": "One row per unique channel: selected channel and language (sv or en). The bot receives only the channel ID and language."},
+                    {"key": "WebsitePublisherCommittees", "display_name": "Committees", "type": "custom", "default": [], "help_text": "One row per committee: unique lowercase key, publishing emoji, email, Swedish and English names, positive featured-media ID, users, and Mattermost groups. Permissions may be empty. Store WP usernames and auth tokens only on the bot side; never enter them here."},
+                    {"key": "WebsitePublisherGlobalUsers", "display_name": "Global users", "type": "custom", "default": [], "help_text": "Users authorized for every committee, in addition to committee-specific users."},
+                    {"key": "WebsitePublisherGlobalGroups", "display_name": "Global groups", "type": "custom", "default": [], "help_text": "Mattermost groups authorized for every committee. Current active members are resolved on each bot request; any group lookup failure fails the request."}
+                ]
+            }
+        ]
+    }
+}

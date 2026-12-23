@@ -8,8 +8,8 @@ bundle and on-demand chunks (`webpack.<name>.config.js`).
 dependencies are installed only here.
 
 - `npm run lint`, `npm run check-types`, `npm run test-ci` — checks.
-- `npm run test:plugin-bundles` — after building keycloak, general, moderation
-  and digest, serves their archives under a Mattermost subpath and loads their
+- `npm run test:plugin-bundles` — after building keycloak, general, moderation,
+  digest and bot-settings, serves their archives under a Mattermost subpath and loads their
   settings together to test packaged chunk loading.
 
 Webpack tree-shakes the TypeScript source shipped with `mattermost-redux`

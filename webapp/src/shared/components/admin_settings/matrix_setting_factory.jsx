@@ -8,16 +8,19 @@ import {bindActionCreators} from 'redux';
 import {getProfilesByIds} from 'mattermost-redux/actions/users';
 import {getTeam, getTeams} from 'mattermost-redux/actions/teams';
 import {getChannel} from 'mattermost-redux/actions/channels';
+import {getGroup} from 'mattermost-redux/actions/groups';
 
 import ChannelsInput from './inputs/channels_input';
 import TeamsInput from './inputs/teams_input';
 import UsersInput from './inputs/users_input';
 import StringsInput from './inputs/strings_input';
+import GroupsInput, {getGroupLabel} from './inputs/groups_input';
+import EmojiInput from './inputs/emoji_input';
 
-const MULTISELECT_TYPES = new Set(['channels', 'teams', 'users']);
-const SINGLESELECT_TYPES = new Set(['channel', 'team', 'user']);
+const MULTISELECT_TYPES = new Set(['channels', 'teams', 'users', 'groups']);
+const SINGLESELECT_TYPES = new Set(['channel', 'team', 'user', 'group']);
 const SELECT_TYPES = new Set([...MULTISELECT_TYPES, ...SINGLESELECT_TYPES]);
-const FIELD_TYPES = new Set(['string', 'strings', 'number', 'int', 'boolean', 'bool', ...SELECT_TYPES]);
+const FIELD_TYPES = new Set(['string', 'strings', 'emoji', 'number', 'int', 'boolean', 'bool', ...SELECT_TYPES]);
 
 const getId = (value) => {
     if (value && typeof value === 'object') {
@@ -73,7 +76,7 @@ const getDefaultValue = (field) => {
         return false;
     }
 
-    if (field.type === 'strings' || field.type === 'channels' || field.type === 'users' || (field.type === 'teams' && field.isMulti)) {
+    if (field.type === 'strings' || field.type === 'channels' || field.type === 'users' || ((field.type === 'teams' || field.type === 'groups' || field.type === 'emoji') && field.isMulti)) {
         return [];
     }
 
@@ -160,6 +163,17 @@ const hydrateField = async (field, value, actions) => {
         return keepSelectedIDs(field, ids, getError(response) ? [] : response?.data);
     }
 
+    if (field.type === 'groups' || field.type === 'group') {
+        const groups = await Promise.all(ids.map(async (id) => {
+            const response = await actions.getGroup(id);
+            if (getError(response) || !response?.data) {
+                throw new Error(`Could not load saved group (${id}).`);
+            }
+            return response.data;
+        }));
+        return keepSelectedIDs(field, ids, groups);
+    }
+
     if (field.type === 'teams' || field.type === 'team') {
         const responses = await Promise.all(ids.map((id) => actions.getTeam(id)));
         return keepSelectedIDs(field, ids, responses.filter((response) => !getError(response)).map((response) => response?.data));
@@ -235,33 +249,44 @@ const MatrixEntry = ({fields, id, value, onChange, onDelete, hideDelete, actions
         }, {...value}));
     };
 
+    const fieldRows = [[]];
+    fields.forEach((field, index) => {
+        fieldRows[fieldRows.length - 1].push(field);
+        if (field.breakAfter && index < fields.length - 1) {
+            fieldRows.push([]);
+        }
+    });
+
     return (
         <div style={styles.attributeRow}>
-            <div
-                className='row'
-                style={{display: 'flex', flexWrap: 'nowrap', width: 'max-content', minWidth: '100%'}}
-            >
-                {fields.map((field) => (
-                    <FieldInput
-                        key={field.name}
-                        field={field}
-                        id={`${field.name}-${id}`}
-                        value={hydratedValue[field.name]}
-                        onChange={(nextValue) => updateField(field, nextValue)}
-                    />
-                ))}
-                {!hideDelete &&
-                    <div style={{flexShrink: 0, padding: '0 15px'}}>
-                        <button
-                            type='button'
-                            aria-label={`Remove row ${id}`}
-                            style={styles.deleteIcon}
-                            onClick={() => onDelete(id)}
-                        >
-                            <i className='fa fa-trash'/>
-                        </button>
-                    </div>}
-            </div>
+            {fieldRows.map((rowFields, rowIndex) => (
+                <div
+                    key={rowFields[0].name}
+                    className='row'
+                    style={{display: 'flex', flexWrap: 'nowrap', width: 'max-content', minWidth: '100%', ...(rowIndex > 0 && {marginTop: '12px'})}}
+                >
+                    {rowFields.map((field) => (
+                        <FieldInput
+                            key={field.name}
+                            field={field}
+                            id={`${field.name}-${id}`}
+                            value={hydratedValue[field.name]}
+                            onChange={(nextValue) => updateField(field, nextValue)}
+                        />
+                    ))}
+                    {!hideDelete && rowIndex === fieldRows.length - 1 &&
+                        <div style={{flexShrink: 0, padding: '0 15px'}}>
+                            <button
+                                type='button'
+                                aria-label={`Remove row ${id}`}
+                                style={styles.deleteIcon}
+                                onClick={() => onDelete(id)}
+                            >
+                                <i className='fa fa-trash'/>
+                            </button>
+                        </div>}
+                </div>
+            ))}
         </div>
     );
 };
@@ -284,9 +309,22 @@ const FieldInput = ({field, id, value, onChange}) => {
         placeholder: field.placeholder || field.label || field.name,
     };
 
-    if (field.type === 'strings' || SELECT_TYPES.has(field.type)) {
+    if (field.type === 'strings' || field.type === 'emoji' || SELECT_TYPES.has(field.type)) {
         let input;
-        if (field.type === 'strings') {
+        if (field.type === 'emoji') {
+            input = (
+                <EmojiInput
+                    {...commonProps}
+                    value={value}
+                    isMulti={field.isMulti}
+                    withColons={field.withColons}
+                    customOnly={field.customOnly}
+                    onChange={onChange}
+                    onInputChange={setInputValue}
+                    wrapContent={true}
+                />
+            );
+        } else if (field.type === 'strings') {
             input = (
                 <StringsInput
                     value={asArray(value)}
@@ -319,6 +357,17 @@ const FieldInput = ({field, id, value, onChange}) => {
                     wrapContent={true}
                 />
             );
+        } else if (field.type === 'groups' || field.type === 'group') {
+            input = (
+                <GroupsInput
+                    {...commonProps}
+                    groups={asArray(value)}
+                    isMulti={field.isMulti}
+                    onChange={onChange}
+                    onInputChange={setInputValue}
+                    wrapContent={true}
+                />
+            );
         } else {
             input = (
                 <UsersInput
@@ -332,8 +381,14 @@ const FieldInput = ({field, id, value, onChange}) => {
             );
         }
         const labels = asArray(value).map((item) => {
-            if (!item || typeof item !== 'object') {
-                return item || '';
+            if (!item) {
+                return '';
+            }
+            if (field.type === 'groups' || field.type === 'group') {
+                return getGroupLabel(item);
+            }
+            if (typeof item !== 'object') {
+                return item;
             }
             if (field.type === 'channels' || field.type === 'channel') {
                 return `${item.team_display_name || ''}/${item.display_name || ''}`;
@@ -405,7 +460,7 @@ FieldInput.propTypes = {
 const createConnectedEntry = (fields) => connect(
     null,
     (dispatch) => ({
-        actions: bindActionCreators({getProfilesByIds, getTeam, getTeams, getChannel}, dispatch),
+        actions: bindActionCreators({getProfilesByIds, getTeam, getTeams, getChannel, getGroup}, dispatch),
     }),
 )((props) => {
     return (

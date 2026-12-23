@@ -7,6 +7,7 @@ and all features are off by default.
 | Plugin | Purpose |
 |---|---|
 | [Admin dashboard](plugins/admin-dashboard/README.md) | Review and run bulk actions provided by installed feature plugins |
+| [Bot settings](plugins/bot-settings/README.md) | Admin Console configuration exposed to existing external bots |
 | [Dagsblad](plugins/digest/README.md) | Scheduled bilingual digests of public posts and current information |
 | [Default channels](plugins/default-channels/README.md) | Default channels and sidebar category synchronization |
 | [Föhseriet](plugins/fohseriet/README.md) | Föhsare emoji protection and online status |

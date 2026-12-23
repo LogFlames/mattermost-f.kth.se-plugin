@@ -11,14 +11,19 @@ jest.mock('react-redux', () => ({
 jest.mock('./inputs/users_input', () => {
     // eslint-disable-next-line global-require
     const mockReact = require('react');
-    return ({isMulti, onChange, users}) => mockReact.createElement(
-        'button',
-        {
-            'data-selected': JSON.stringify(users),
-            onClick: () => onChange(isMulti ? [{id: 'next-user'}, {id: 'other-user'}] : {id: 'next-user'}),
-            type: 'button',
-        },
-        'Select users',
+    return ({isMulti, isClearable, onChange, users}) => mockReact.createElement(
+        mockReact.Fragment,
+        null,
+        mockReact.createElement(
+            'button',
+            {
+                'data-selected': JSON.stringify(users),
+                onClick: () => onChange(isMulti ? [{id: 'next-user'}, {id: 'other-user'}] : {id: 'next-user'}),
+                type: 'button',
+            },
+            'Select users',
+        ),
+        isClearable && mockReact.createElement('button', {onClick: () => onChange(null), type: 'button'}, 'Clear user'),
     );
 });
 
@@ -38,6 +43,20 @@ jest.mock('./inputs/channels_input', () => {
             'Select channels',
         ),
         mockReact.createElement('button', {onClick: () => onChange(null), type: 'button'}, 'Clear channel'),
+    );
+});
+
+jest.mock('./inputs/groups_input', () => {
+    // eslint-disable-next-line global-require
+    const mockReact = require('react');
+    return ({groups, onChange}) => mockReact.createElement(
+        'button',
+        {
+            'data-selected': JSON.stringify(groups),
+            onClick: () => onChange([...groups, {id: 'next-group'}]),
+            type: 'button',
+        },
+        'Select groups',
     );
 });
 
@@ -128,4 +147,40 @@ it('clears a single channel setting and marks it for saving', async () => {
     expect(onChange).toHaveBeenCalledWith('moderation', null);
     expect(setSaveNeeded).toHaveBeenCalledTimes(1);
     expect(container.querySelector('button').getAttribute('data-selected')).toBe('[]');
+});
+
+it('preserves unavailable group IDs alongside hydrated groups when editing', async () => {
+    const Setting = createSelectSetting({type: 'groups', placeholder: 'Groups', isMulti: true});
+    const onChange = jest.fn();
+    const setSaveNeeded = jest.fn();
+    const log = jest.spyOn(console, 'error').mockImplementation(jest.fn());
+    const actions = {
+        getUser: jest.fn(),
+        getTeam: jest.fn(),
+        getChannel: jest.fn(),
+        getGroup: jest.fn((id) => Promise.resolve(id === 'missing' ? {error: new Error('Unavailable')} : {data: {id, display_name: 'Group'}})),
+    };
+    try {
+        await renderSetting(Setting, {actions, id: 'groups', value: ['saved', 'missing'], onChange, setSaveNeeded});
+        expect(container.querySelector('button').getAttribute('data-selected')).toBe(JSON.stringify([{id: 'saved', display_name: 'Group'}, 'missing']));
+        expect(log).toHaveBeenCalled();
+        act(() => container.querySelector('button').click());
+        expect(onChange).toHaveBeenCalledWith('groups', ['saved', 'missing', 'next-group']);
+        expect(setSaveNeeded).toHaveBeenCalledTimes(1);
+    } finally {
+        log.mockRestore();
+    }
+});
+
+it('allows clearing a configured bot account when the user selector is clearable', async () => {
+    const Setting = createSelectSetting({type: 'users', placeholder: 'Bot', isClearable: true});
+    const onChange = jest.fn();
+    const actions = {
+        getUser: jest.fn((id) => Promise.resolve({data: {id}})),
+        getTeam: jest.fn(),
+        getChannel: jest.fn(),
+    };
+    await renderSetting(Setting, {actions, id: 'bot', value: 'saved', onChange, setSaveNeeded: jest.fn()});
+    act(() => container.querySelectorAll('button')[1].click());
+    expect(onChange).toHaveBeenCalledWith('bot', null);
 });

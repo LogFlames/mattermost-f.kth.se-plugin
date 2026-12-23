@@ -4,8 +4,6 @@ import CreatableSelect from 'react-select/creatable';
 
 import {wrappedSelectStyles} from './select_styles';
 
-export const isEmojiName = (value) => typeof value === 'string' && (/^:[^\s:]+:$/).test(value);
-
 export default function StringsInput({value, onChange, onInputChange, placeholder, isValidValue, wrapContent}) {
     const values = Array.isArray(value) ? value : [];
     return (

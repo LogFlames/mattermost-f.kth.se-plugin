@@ -3,7 +3,7 @@ import PropTypes from 'prop-types';
 import Select from 'react-select';
 
 import {createValidatedMatrixSetting} from '../../../../webapp/src/shared/components/admin_settings/matrix_setting_factory';
-import {isEmojiName} from '../../../../webapp/src/shared/components/admin_settings/inputs/strings_input';
+import {isEmojiName} from '../../../../webapp/src/shared/components/admin_settings/inputs/emoji_input/emoji_input';
 
 const authMethods = [
     {value: 'email', label: 'Email and password'},
@@ -44,7 +44,7 @@ export const ReactionChannels = createValidatedMatrixSetting({
     title: 'Reaction channel rules',
     fields: [
         {name: 'post_id', type: 'string', placeholder: 'Post ID'},
-        {name: 'emojis', type: 'strings', placeholder: ':emoji:', isValidValue: isEmojiName},
+        {name: 'emojis', type: 'emoji', placeholder: ':emoji:', isMulti: true, withColons: true, customOnly: false},
         {name: 'channel_ids', type: 'channels', placeholder: 'Destination channels'},
     ],
     validate: (entries) => {

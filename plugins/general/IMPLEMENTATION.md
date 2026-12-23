@@ -39,6 +39,10 @@ failure is reported once and partial memberships are kept.
 
 ## Reaction channel joins
 
+The webapp uses the shared emoji selector for multiple reaction names. It offers
+custom-emoji search and previews, permits typed standard or not-yet-created
+`:name:` values, and preserves the existing colon-formatted configuration.
+
 Rules are normalized and, while the feature is enabled, validated in
 `OnConfigurationChange`. On `ReactionHasBeenAdded`, each destination channel is
 handled once per reaction; existing members are skipped, and an add error is

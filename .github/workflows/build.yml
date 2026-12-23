@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        plugin: [statistics, translator, digest, general, moderation, notifications, fohseriet, google-groups, keycloak, default-channels, admin-dashboard]
+        plugin: [statistics, translator, digest, general, moderation, notifications, fohseriet, bot-settings, google-groups, keycloak, default-channels, admin-dashboard]
 
     steps:
       - name: Checkout repository
@@ -80,6 +80,7 @@ jobs:
           make -C plugins/general dist
           make -C plugins/moderation dist
           make -C plugins/digest dist
+          make -C plugins/bot-settings dist
 
       - name: Test packaged plugin chunk loading
         if: matrix.plugin == 'keycloak'

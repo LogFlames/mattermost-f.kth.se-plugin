@@ -33,3 +33,20 @@ export const SelectUsers = createSelectSetting({
     placeholder: 'Select users',
     isMulti: true,
 });
+
+export const SelectUser = createSelectSetting({
+    type: 'users',
+    placeholder: 'Select user',
+    isClearable: true,
+});
+
+export const SelectGroup = createSelectSetting({
+    type: 'groups',
+    placeholder: 'Select group',
+});
+
+export const SelectGroups = createSelectSetting({
+    type: 'groups',
+    placeholder: 'Select groups',
+    isMulti: true,
+});

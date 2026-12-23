@@ -19,6 +19,7 @@ export default class UsersInput extends React.Component {
         onInputChange: PropTypes.func,
         wrapContent: PropTypes.bool,
         isMulti: PropTypes.bool,
+        isClearable: PropTypes.bool,
         actions: PropTypes.shape({
             searchProfiles: PropTypes.func.isRequired,
         }).isRequired,
@@ -83,7 +84,7 @@ export default class UsersInput extends React.Component {
                 formatOptionLabel={this.formatOptionLabel}
                 defaultMenuIsOpen={false}
                 openMenuOnClick={false}
-                isClearable={false}
+                isClearable={this.props.isClearable || false}
                 placeholder={this.props.placeholder}
                 inputId={this.props.id}
                 aria-label={this.props['aria-label'] || this.props.placeholder}

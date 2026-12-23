@@ -17,6 +17,12 @@
 - Feature switches default to off; Mattermost controls whether a plugin is
   enabled. Disabled durable work must not execute; respect feature-specific
   expiry and authorization rules on resume.
+- Mattermost calls `OnConfigurationChange` before `OnActivate`; configuration
+  errors are logged without stopping the plugin, but `OnActivate` errors prevent
+  activation and the settings UI from loading. Keep plugins activatable for
+  configuration repair, report invalid settings, and fail closed for affected
+  operations until valid settings are loaded; do not re-run strict configuration
+  validation in `OnActivate`.
 - For durable KV workers, batch progress checkpoints in bounded pages where
   retry semantics allow; persist recovery-critical intents before side effects.
   Avoid rewriting the full job once per processed item.

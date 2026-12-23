@@ -49,29 +49,27 @@ func (p *Feature) saveState(channelID string, state *channelState) error {
 	return nil
 }
 
-func (p *Feature) channelMembers(channelID string) (map[string]bool, bool, error) {
+func (p *Feature) channelMembers(channelID string) (map[string]bool, *model.ChannelMember, error) {
 	members := make(map[string]bool)
-	admin := false
+	var botMember *model.ChannelMember
 	for page := 0; ; page++ {
 		batch, err := p.api.GetChannelMembers(channelID, page, pageSize)
 		if err != nil {
-			return nil, false, err
+			return nil, nil, err
 		}
-		for _, member := range batch {
+		for i := range batch {
+			member := &batch[i]
 			members[member.UserId] = true
 			if member.UserId == p.botID {
-				admin = member.SchemeAdmin
+				botMember = member
 			}
 		}
 		if len(batch) < pageSize {
 			break
 		}
 	}
-	if !members[p.botID] {
-		return nil, false, errors.New("bot membership missing from channel")
-	}
 	delete(members, p.botID)
-	return members, admin, nil
+	return members, botMember, nil
 }
 
 func (p *Feature) reconcileChannel(channel *model.Channel, baseline bool) error {
@@ -85,10 +83,15 @@ func (p *Feature) reconcileChannelWithInitialRole(channel *model.Channel, baseli
 	if channel.Name == model.DefaultChannelName && !p.getConfiguration().IncludeTownSquare {
 		return nil
 	}
-	members, admin, err := p.channelMembers(channel.Id)
+	members, botMember, err := p.channelMembers(channel.Id)
 	if err != nil {
 		return err
 	}
+	// Membership hooks also cover channels without this feature's selector bot.
+	if botMember == nil {
+		return nil
+	}
+	admin := botMember.SchemeAdmin
 	state, err := p.loadState(channel.Id)
 	if err != nil {
 		return err

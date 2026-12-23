@@ -1,4 +1,4 @@
-PLUGINS := statistics google-groups keycloak default-channels translator digest general moderation notifications fohseriet admin-dashboard
+PLUGINS := statistics google-groups keycloak default-channels translator digest general moderation notifications fohseriet bot-settings admin-dashboard
 
 .PHONY: all dist test test-ci check-style
 

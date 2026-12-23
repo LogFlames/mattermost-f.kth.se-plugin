@@ -11,7 +11,7 @@ const ReactRedux = require('react-redux');
 const Redux = require('redux');
 
 const repositoryRoot = path.resolve(__dirname, '../..');
-const pluginNames = ['keycloak', 'general', 'moderation', 'digest'];
+const pluginNames = ['keycloak', 'general', 'moderation', 'digest', 'bot-settings'];
 const requests = [];
 const errors = [];
 

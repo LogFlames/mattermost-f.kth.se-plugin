@@ -2,7 +2,7 @@ import React, {act} from 'react';
 import {render, unmount} from 'test_utils/react_dom';
 import {fireEvent} from '@testing-library/dom';
 import mockPropTypes from 'prop-types';
-import CreatableSelect from 'react-select/creatable';
+import AsyncCreatableSelect from 'react-select/async-creatable';
 
 import manifest from '../../plugin.json';
 import {SelectChannel, SelectTeams, SelectUsers} from '../../../../webapp/src/shared/components/admin_settings/selectors';
@@ -11,16 +11,20 @@ jest.mock('react-redux', () => ({
     connect: () => (Component) => (props) => (
         <Component
             {...props}
-            actions={{}}
+            actions={{
+                getCustomEmojiByName: async (name) => ({data: {id: `emoji-${name}`, name}}),
+                getCustomEmojis: async () => ({data: []}),
+                searchCustomEmojis: async () => ({data: []}),
+            }}
         />
     ),
 }));
 
-jest.mock('react-select/creatable', () => {
-    const MockStrings = jest.fn(({onChange}) => (
-        <button onClick={() => onChange([{value: ':wave:'}, {value: ':heart:'}])}>{'Select emoji'}</button>
+jest.mock('react-select/async-creatable', () => {
+    const MockStrings = jest.fn(({onChange, isMulti}) => (
+        <button onClick={() => onChange(isMulti ? [{name: 'wave'}, {name: 'heart'}] : {name: 'eyes'})}>{'Select emoji'}</button>
     ));
-    MockStrings.propTypes = {onChange: mockPropTypes.func.isRequired};
+    MockStrings.propTypes = {onChange: mockPropTypes.func.isRequired, isMulti: mockPropTypes.bool};
     return MockStrings;
 });
 
@@ -75,14 +79,14 @@ test('registers Föhseriet settings', async () => {
             await act(async () => {
                 fireEvent.click(container.querySelector('a'));
             });
-            const selector = CreatableSelect.mock.calls[CreatableSelect.mock.calls.length - 1][0];
+            const selector = AsyncCreatableSelect.mock.calls.find(([props]) => props.isMulti)[0];
             expect(selector.isValidNewOption(':wave:')).toBe(true);
-            expect(selector.isValidNewOption('wave')).toBe(false);
+            expect(selector.isValidNewOption('wave')).toBe(true);
             await act(async () => {
                 fireEvent.click(container.querySelector('button'));
             });
             await act(async () => {
-                fireEvent.change(container.querySelector('input'), {target: {value: ':eyes:'}});
+                fireEvent.click(container.querySelectorAll('button')[1]);
             });
             await act(async () => {
                 fireEvent.click([...container.querySelectorAll('button')].find(isAddButton));

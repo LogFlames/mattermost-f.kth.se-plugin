@@ -39,6 +39,7 @@ plugins=(
   moderation
   notifications
   fohseriet
+  bot-settings
   google-groups
   keycloak
   default-channels

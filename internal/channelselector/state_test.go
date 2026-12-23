@@ -26,6 +26,7 @@ type notificationFreeTestAPI struct {
 	logs        []string
 	stateSaves  int
 	listings    int
+	membersErr  *model.AppError
 	// leftUsers makes updates fail as if the user had already left the channel.
 	leftUsers map[string]bool
 }
@@ -86,6 +87,9 @@ func (a *notificationFreeTestAPI) GetChannelMembersForUser(_, _ string, page, _ 
 }
 func (a *notificationFreeTestAPI) GetChannelMembers(_ string, page, _ int) (model.ChannelMembers, *model.AppError) {
 	a.listings++
+	if a.membersErr != nil {
+		return nil, a.membersErr
+	}
 	if page > 0 {
 		return nil, nil
 	}
@@ -287,5 +291,109 @@ func TestNotificationFreeJoinDuringInitialBaseline(t *testing.T) {
 	}
 	if len(api.updates) != 0 {
 		t.Fatalf("already reconciled join was repeated: %#v", api.updates)
+	}
+}
+
+func TestMembershipEventsWithoutSelectorBot(t *testing.T) {
+	for _, kind := range []string{"join", "leave"} {
+		t.Run(kind, func(t *testing.T) {
+			p, api, channel := notificationFreeTestPlugin()
+			api.members = api.members[1:]
+			p.memberChanged(kind, channel.Id, "alice")
+			if err := p.processEvents(); err != nil {
+				t.Fatal(err)
+			}
+			if len(p.takeDirtyChannels()) != 0 || len(api.logs) != 0 {
+				t.Fatal("ineligible channel was reported or queued for retry")
+			}
+			if len(api.values) != 0 || len(api.updateCalls) != 0 {
+				t.Fatal("ineligible channel changed state or preferences")
+			}
+		})
+	}
+}
+
+func TestSelectorBotLeavesBeforeQueuedEvent(t *testing.T) {
+	p, api, channel := notificationFreeTestPlugin()
+	api.members[0].SchemeAdmin = true
+	api.fail = "alice"
+	role := true
+	if err := p.reconcileChannelWithInitialRole(channel, true, &role); err != nil {
+		t.Fatal(err)
+	}
+	saved := string(api.values[channelPrefix+channel.Id])
+	calls := api.updateCalls["alice"]
+	botMember := api.members[0]
+	api.members = api.members[1:]
+	p.MemberJoined(channel.Id, "bob")
+	if err := p.processEvents(); err != nil {
+		t.Fatal(err)
+	}
+	if string(api.values[channelPrefix+channel.Id]) != saved || api.updateCalls["alice"] != calls {
+		t.Fatal("bot departure changed state or retried pending preferences")
+	}
+	if len(p.takeDirtyChannels()) != 0 {
+		t.Fatal("bot departure left an event queued for retry")
+	}
+	api.members = append(api.members, botMember)
+	api.fail = ""
+	if err := p.reconcileChannel(channel, false); err != nil {
+		t.Fatal(err)
+	}
+	if api.updates["alice"]["desktop"] != "mention" {
+		t.Fatal("pending preferences did not resume after the bot rejoined")
+	}
+}
+
+func TestMembershipLookupFailureRetriesEvents(t *testing.T) {
+	p, api, channel := notificationFreeTestPlugin()
+	api.membersErr = &model.AppError{StatusCode: http.StatusInternalServerError}
+	p.MemberJoined(channel.Id, "alice")
+	if err := p.processEvents(); err != api.membersErr {
+		t.Fatalf("membership lookup error was not propagated: %v", err)
+	}
+	if len(api.logs) == 0 || len(api.values) != 0 || len(api.updateCalls) != 0 {
+		t.Fatal("lookup failure was not reported or changed state/preferences")
+	}
+	api.membersErr = nil
+	api.members[0].SchemeAdmin = true
+	if err := p.processEvents(); err != nil {
+		t.Fatal(err)
+	}
+	if api.updates["alice"]["desktop"] != "mention" || len(p.takeDirtyChannels()) != 0 {
+		t.Fatal("membership lookup failure was not retried successfully")
+	}
+}
+
+type staleChannelListAPI struct {
+	*notificationFreeTestAPI
+}
+
+func (a *staleChannelListAPI) GetChannelsForTeamForUser(_, _ string, _ bool) ([]*model.Channel, *model.AppError) {
+	return []*model.Channel{
+		{Id: "without-selector", Name: "other", Type: model.ChannelTypeOpen},
+		{Id: "channel", Name: "general", Type: model.ChannelTypeOpen},
+	}, nil
+}
+
+func (a *staleChannelListAPI) GetChannelMembers(channelID string, page, perPage int) (model.ChannelMembers, *model.AppError) {
+	if channelID == "without-selector" {
+		return model.ChannelMembers{{UserId: "alice"}}, nil
+	}
+	return a.notificationFreeTestAPI.GetChannelMembers(channelID, page, perPage)
+}
+
+func TestReconcileSkipsStaleChannelMembership(t *testing.T) {
+	p, api, _ := notificationFreeTestPlugin()
+	p.api = &staleChannelListAPI{api}
+	api.members[0].SchemeAdmin = true
+	if err := p.reconcileWithInitialRoles(map[string]bool{"channel": true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.logs) != 0 || api.values[channelPrefix+"without-selector"] != nil {
+		t.Fatal("stale channel membership was reported or saved")
+	}
+	if api.values[indexKey] == nil || api.updates["alice"]["desktop"] != "mention" {
+		t.Fatal("stale channel membership blocked reconciliation of eligible channels")
 	}
 }

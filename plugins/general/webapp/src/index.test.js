@@ -3,7 +3,7 @@ import {render, unmount} from 'test_utils/react_dom';
 import {fireEvent} from '@testing-library/dom';
 import mockPropTypes from 'prop-types';
 import Select from 'react-select';
-import CreatableSelect from 'react-select/creatable';
+import AsyncCreatableSelect from 'react-select/async-creatable';
 
 import manifest from '../../plugin.json';
 
@@ -16,6 +16,9 @@ jest.mock('react-redux', () => ({
             actions={{
                 getChannel: async (id) => ({data: {id, team_id: 'team'}}),
                 getTeams: async () => ({data: []}),
+                getCustomEmojiByName: async () => ({error: {status_code: 404}}),
+                getCustomEmojis: async () => ({data: []}),
+                searchCustomEmojis: async () => ({data: []}),
             }}
         />
     ),
@@ -31,9 +34,9 @@ jest.mock('../../../../webapp/src/shared/components/admin_settings/inputs/channe
     return MockChannels;
 });
 
-jest.mock('react-select/creatable', () => {
+jest.mock('react-select/async-creatable', () => {
     const MockStrings = jest.fn(({onChange}) => (
-        <button onClick={() => onChange([{value: ':wave:'}, {value: ':heart:'}])}>
+        <button onClick={() => onChange([{name: 'wave'}, {name: 'heart'}])}>
             {'Select emoji names'}
         </button>
     ));
@@ -139,9 +142,10 @@ test('registers General settings under their plugin', async () => {
             await act(async () => {
                 fireEvent.click(container.querySelector('a'));
             });
-            const selector = CreatableSelect.mock.calls[CreatableSelect.mock.calls.length - 1][0];
+            const selector = AsyncCreatableSelect.mock.calls[AsyncCreatableSelect.mock.calls.length - 1][0];
             expect(selector.isValidNewOption(':wave:')).toBe(true);
-            for (const invalid of ['wave', ':wave', 'wave:', '::', ':two words:', ':two:parts:']) {
+            expect(selector.isValidNewOption('wave')).toBe(true);
+            for (const invalid of [':wave', 'wave:', '::', ':two words:', ':two:parts:']) {
                 expect(selector.isValidNewOption(invalid)).toBe(false);
             }
             const input = container.querySelector('input');

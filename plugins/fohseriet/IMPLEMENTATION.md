@@ -2,6 +2,11 @@
 
 ## Emoji protection
 
+Protected emoji and replacement emoji use the shared emoji selector, with custom
+search/previews and support for typed standard or not-yet-created names. The
+multi-value protected selection and single replacement still save `:name:`
+strings, so enforcement behavior is unchanged.
+
 - `MessageWillBePosted` and `MessageWillBeUpdated` replace protected `:name:`
   occurrences in the message text with a `strings.Replacer`. Edits that do not
   change the message text are not re-filtered. Authorization uses the post
