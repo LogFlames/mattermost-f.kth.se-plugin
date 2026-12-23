@@ -314,7 +314,7 @@ func (p *Plugin) processCadence(ctx context.Context, config configuration, botID
 		}
 		return err
 	}
-	published := slices.ContainsFunc(state.Pending.Parts, func(part digestPart) bool { return part.Posted })
+	published := slices.ContainsFunc(state.Pending.Parts, func(part digestPart) bool { return part.PostID != "" })
 	state.Slot, state.Through = state.Pending.Slot, state.Pending.Through
 	state.Pending = nil
 	if err := p.writeState(cadence, state); err != nil {
