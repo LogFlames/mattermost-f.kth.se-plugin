@@ -19,8 +19,7 @@ and all features are off by default.
 | [Translator](plugins/translator/README.md) | Mistral-based message translation |
 
 Most plugins require Mattermost 11.11 or later; see each plugin's README.
-Implementation notes live in each plugin's `IMPLEMENTATION.md`. Moving from
-the older monolithic plugin? See [MIGRATION.md](MIGRATION.md).
+Implementation notes live in each plugin's `IMPLEMENTATION.md`.
 
 ## Repository layout
 

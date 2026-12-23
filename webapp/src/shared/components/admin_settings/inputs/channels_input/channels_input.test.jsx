@@ -112,6 +112,7 @@ it('tolerates a channel whose team is missing from the current team page', async
 
 it('returns no options when the channel or team request rejects', async () => {
     jest.useFakeTimers();
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => null);
     const container = document.createElement('div');
     document.body.appendChild(container);
     const actions = {
@@ -134,7 +135,12 @@ it('returns no options when the channel or team request rejects', async () => {
         await Promise.resolve();
     });
     expect(callback).toHaveBeenCalledWith([]);
+    expect(consoleError).toHaveBeenCalledWith(
+        'Could not load channel selector options.',
+        expect.objectContaining({message: 'network failure'}),
+    );
     unmount(container);
     container.remove();
+    consoleError.mockRestore();
     jest.useRealTimers();
 });
