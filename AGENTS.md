@@ -35,6 +35,10 @@
 - For user-facing output, prefer testing required data and behavior over exact
   prose or formatting. Keep assertions for authorization, side effects, and
   safety; do not reduce meaningful output checks to merely non-empty strings.
+- Mattermost rewrites Slack-style `<target|text>` links in slash-command
+  responses before Markdown rendering, even inside code spans and across
+  lines. Write placeholders in Mattermost-facing text as uppercase names
+  (`GROUP_EMAIL`, `@USERNAME`, `ID`) rather than `<name>`.
 - Provide error reporting and, where applicable, audit logging through the
   owning plugin. Never include credentials in channel posts; distinguish
   partial or unknown outcomes from success.

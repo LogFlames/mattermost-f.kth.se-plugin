@@ -114,7 +114,7 @@ func (p *Plugin) OnActivate() error {
 		p.configurationLock.Unlock()
 	}
 	if err := p.API.RegisterCommand(&model.Command{
-		Trigger: "at-channel", AutoComplete: true, AutoCompleteHint: "<text>",
+		Trigger: "at-channel", AutoComplete: true, AutoCompleteHint: "TEXT",
 		AutoCompleteDesc: "In a thread, post text and a link to the thread in the channel",
 	}); err != nil {
 		return fmt.Errorf("register at-channel command: %w", err)

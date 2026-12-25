@@ -111,7 +111,7 @@ func (p *Plugin) OnActivate() error {
 	for _, command := range []*model.Command{
 		p.massAddCommand(),
 		{Trigger: "team", AutoComplete: true, AutoCompleteHint: "join|leave|list", AutoCompleteDesc: "Join, leave, or list teams"},
-		{Trigger: "member", AutoComplete: true, AutoCompleteHint: "add|remove @<user> [team]", AutoCompleteDesc: "Add or remove a member from a team (requires team member management permission)"},
+		{Trigger: "member", AutoComplete: true, AutoCompleteHint: "add|remove @USER [team]", AutoCompleteDesc: "Add or remove a member from a team (requires team member management permission)"},
 	} {
 		if err := p.API.RegisterCommand(command); err != nil {
 			return err

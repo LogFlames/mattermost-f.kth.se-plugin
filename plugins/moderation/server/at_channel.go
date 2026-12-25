@@ -19,7 +19,7 @@ func (p *Plugin) executeAtChannel(args *model.CommandArgs) (*model.CommandRespon
 	}
 	text := strings.TrimSpace(strings.TrimPrefix(args.Command, atChannelCommand))
 	if text == "" || !model.IsValidId(args.RootId) {
-		return reply("Usage: run /at-channel <text> inside a thread. It posts your text and a link to the thread in the channel.")
+		return reply("Usage: run /at-channel TEXT inside a thread. It posts your text and a link to the thread in the channel.")
 	}
 	root, err := p.threadRoot(args.RootId)
 	if err != nil {

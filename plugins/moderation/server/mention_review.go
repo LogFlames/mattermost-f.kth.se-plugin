@@ -74,7 +74,7 @@ func (p *Plugin) sendMentionReviewFor(post *model.Post, decision mentionDecision
 		message += fmt.Sprintf("Do you want to lock this thread so only `%s` replies are allowed?\n\nAfter locking, click **Retry** to send your message.", mention)
 	}
 	if !scheduled && len(short) == 0 && p.canSuggestAtChannel(post, p.getConfiguration(), decision.TeamID) {
-		message += "\n\nAlternatively, use `/at-channel <message>` in this thread to post your message in the current channel with a link to this thread."
+		message += "\n\nAlternatively, use `/at-channel MESSAGE` in this thread to post your message in the current channel with a link to this thread."
 	}
 	makeAction := func(actionID, label, action string) *model.PostAction {
 		return &model.PostAction{

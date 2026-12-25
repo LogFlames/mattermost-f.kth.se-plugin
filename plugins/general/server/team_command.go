@@ -8,7 +8,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
-const teamCommandUsage = "Usage: `/team join <team>`, `/team leave <team>` or `/team list`"
+const teamCommandUsage = "Usage: `/team join TEAM`, `/team leave TEAM` or `/team list`"
 
 func (p *Plugin) teamCommand(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
@@ -21,13 +21,13 @@ func (p *Plugin) teamCommand(args *model.CommandArgs) (*model.CommandResponse, *
 	switch fields[1] {
 	case "join":
 		if len(fields) != 3 {
-			response.Text = "Usage: `/team join <team>`"
+			response.Text = "Usage: `/team join TEAM`"
 			return response, nil
 		}
 		return p.joinTeamCommand(args, fields[2])
 	case "leave":
 		if len(fields) != 3 {
-			response.Text = "Usage: `/team leave <team>`"
+			response.Text = "Usage: `/team leave TEAM`"
 			return response, nil
 		}
 		return p.leaveTeamCommand(args, fields[2])

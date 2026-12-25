@@ -90,7 +90,7 @@ func TestMentionReviewLocksWithoutStoringOrPostingMessage(t *testing.T) {
 	expected := "Channel-wide mentions can cause members to follow the thread and receive notifications for all replies. For that reason, you must lock this thread to only `@channel` messages to be able to send your message.\n\n" +
 		"Do you want to lock this thread so only `@channel` replies are allowed?\n\n" +
 		"After locking, click **Retry** to send your message.\n\n" +
-		"Alternatively, use `/at-channel <message>` in this thread to post your message in the current channel with a link to this thread."
+		"Alternatively, use `/at-channel MESSAGE` in this thread to post your message in the current channel with a link to this thread."
 	if notification.Message != expected {
 		t.Fatalf("unexpected long review: %q", notification.Message)
 	}

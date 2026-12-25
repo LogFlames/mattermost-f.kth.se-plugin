@@ -258,7 +258,7 @@ func (p *Plugin) evaluateThresholdMentions(post *model.Post, config *configurati
 	return decision
 }
 
-const suggestAtChannel = " Use `/at-channel <message>` in a thread to share a link to it with the channel."
+const suggestAtChannel = " Use `/at-channel MESSAGE` in a thread to share a link to it with the channel."
 
 func (p *Plugin) canSuggestAtChannel(post *model.Post, config *configuration, teamID string) bool {
 	if !config.AtChannel_OnOffBool || post.RootId == "" || teamID == "" ||

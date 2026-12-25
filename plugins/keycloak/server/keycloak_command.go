@@ -142,23 +142,23 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 }
 
 var keycloakMigrateUsage map[string]string = map[string]string{
-	"get":                               "Usage: `/keycloak get @<mattermost-user>`",
-	"ban":                               "Usage: `/keycloak ban @<mattermost-user> <reason>`",
-	"unban":                             "Usage: `/keycloak unban @<mattermost-user>`",
-	"delete-user":                       "Usage: `/keycloak delete-user by-email <mattermost-email> [--also-deactivate]` or `/keycloak delete-user by-authdata @<mattermost-user> [--also-deactivate]`",
-	"reset-password":                    "Usage: `/keycloak reset-password @<mattermost-user>`",
-	"set-login-method":                  "Usage: `/keycloak set-login-method @<mattermost-user> google|saml`",
+	"get":                               "Usage: `/keycloak get @MATTERMOST_USER`",
+	"ban":                               "Usage: `/keycloak ban @MATTERMOST_USER REASON`",
+	"unban":                             "Usage: `/keycloak unban @MATTERMOST_USER`",
+	"delete-user":                       "Usage: `/keycloak delete-user by-email MATTERMOST_EMAIL [--also-deactivate]` or `/keycloak delete-user by-authdata @MATTERMOST_USER [--also-deactivate]`",
+	"reset-password":                    "Usage: `/keycloak reset-password @MATTERMOST_USER`",
+	"set-login-method":                  "Usage: `/keycloak set-login-method @MATTERMOST_USER google|saml`",
 	"migrate-to-google":                 "Usage: `/keycloak migrate-to-google list-org-units|create-kth|create-external|bind|unmigrate`",
 	"migrate-to-google list-org-units":  "Usage: `/keycloak migrate-to-google list-org-units`",
-	"migrate-to-google create-kth":      "Usage: `/keycloak migrate-to-google create-kth @<mattermost-user-to-migrate> <kth-id> <org-unit-key> [--keep-mamo-login-through-keycloak]`",
-	"migrate-to-google create-external": "Usage: `/keycloak migrate-to-google create-external @<mattermost-user-to-migrate> <fysiksektionen.se-address> <org-unit-key> [--force-mamo-login-through-google]`",
-	"migrate-to-google bind":            "Usage: `/keycloak migrate-to-google bind @<mattermost-user-to-migrate> <fysiksektionen.se-address> [--keep-mamo-login-through-keycloak]`",
-	"migrate-to-google unmigrate":       "Usage: `/keycloak migrate-to-google unmigrate @<mattermost-user-to-unmigrate>`",
+	"migrate-to-google create-kth":      "Usage: `/keycloak migrate-to-google create-kth @USER_TO_MIGRATE KTH_ID ORG_UNIT_KEY [--keep-mamo-login-through-keycloak]`",
+	"migrate-to-google create-external": "Usage: `/keycloak migrate-to-google create-external @USER_TO_MIGRATE FYSIKSEKTIONEN_SE_ADDRESS ORG_UNIT_KEY [--force-mamo-login-through-google]`",
+	"migrate-to-google bind":            "Usage: `/keycloak migrate-to-google bind @USER_TO_MIGRATE FYSIKSEKTIONEN_SE_ADDRESS [--keep-mamo-login-through-keycloak]`",
+	"migrate-to-google unmigrate":       "Usage: `/keycloak migrate-to-google unmigrate @USER_TO_UNMIGRATE`",
 	"migrate-to-keycloak":               "Usage: `/keycloak migrate-to-keycloak prep|create|bind|update`",
-	"migrate-to-keycloak create":        "Usage: `/keycloak migrate-to-keycloak create @<mattermost-user-to-migrate> <keycloak-email>`",
-	"migrate-to-keycloak bind":          "Usage: `/keycloak migrate-to-keycloak bind @<mattermost-user-to-migrate> <keycloak-email>`",
-	"migrate-to-keycloak update":        "Usage: `/keycloak migrate-to-keycloak update @<mattermost-user-to-migrate>`",
-	"migrate-to-keycloak prep":          "Usage: `/keycloak migrate-to-keycloak prep <google-account-email>`",
+	"migrate-to-keycloak create":        "Usage: `/keycloak migrate-to-keycloak create @USER_TO_MIGRATE KEYCLOAK_EMAIL`",
+	"migrate-to-keycloak bind":          "Usage: `/keycloak migrate-to-keycloak bind @USER_TO_MIGRATE KEYCLOAK_EMAIL`",
+	"migrate-to-keycloak update":        "Usage: `/keycloak migrate-to-keycloak update @USER_TO_MIGRATE`",
+	"migrate-to-keycloak prep":          "Usage: `/keycloak migrate-to-keycloak prep GOOGLE_ACCOUNT_EMAIL`",
 }
 
 var keycloakSubcommandDescriptions map[string]string = map[string]string{
