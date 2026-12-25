@@ -2,8 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,6 +107,120 @@ func (a *translatorTestAPI) HasPermissionTo(user string, permission *model.Permi
 func (a *translatorTestAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {
 	a.posts = append(a.posts, post)
 	return post, nil
+}
+
+type translatorAutoAddTestAPI struct {
+	translatorTestAPI
+	members  map[[2]string]*model.ChannelMember
+	addCalls [][3]string
+}
+
+func (a *translatorAutoAddTestAPI) GetChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError) {
+	if userID == "bot" {
+		return &model.ChannelMember{ChannelId: channelID, UserId: userID}, nil
+	}
+	if channelID == "lookup-failure" {
+		return nil, model.NewAppError("GetChannelMember", "unavailable", nil, "", http.StatusServiceUnavailable)
+	}
+	if member := a.members[[2]string{channelID, userID}]; member != nil {
+		return member, nil
+	}
+	return nil, model.NewAppError("GetChannelMember", "not found", nil, "", http.StatusNotFound)
+}
+
+func (a *translatorAutoAddTestAPI) AddUserToChannel(channelID, userID, actorID string) (*model.ChannelMember, *model.AppError) {
+	a.addCalls = append(a.addCalls, [3]string{channelID, userID, actorID})
+	if channelID == "add-failure" {
+		return nil, model.NewAppError("AddUserToChannel", "forbidden", nil, "", http.StatusForbidden)
+	}
+	key := [2]string{channelID, userID}
+	if a.members[key] == nil {
+		a.members[key] = &model.ChannelMember{ChannelId: channelID, UserId: userID, NotifyProps: model.GetDefaultChannelNotifyProps()}
+	}
+	return a.members[key], nil
+}
+
+func (a *translatorAutoAddTestAPI) UpdateChannelMemberNotifications(channelID, userID string, props map[string]string) (*model.ChannelMember, *model.AppError) {
+	if channelID == "mute-failure" {
+		return nil, model.NewAppError("UpdateChannelMemberNotifications", "unavailable", nil, "", http.StatusServiceUnavailable)
+	}
+	member, err := a.GetChannelMember(channelID, userID)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(member.NotifyProps, props)
+	return member, nil
+}
+
+func TestTranslatorMutesOnlyNewAutoAddedMembershipsForOptedInRows(t *testing.T) {
+	api := &translatorAutoAddTestAPI{
+		members: map[[2]string]*model.ChannelMember{
+			{"existing", "author"}: {ChannelId: "existing", UserId: "author", NotifyProps: model.GetDefaultChannelNotifyProps()},
+		},
+	}
+	if err := json.Unmarshal([]byte(`{
+		"TranslatorBot_OnOffBool": true,
+		"TranslatorBot_SystemPrompt": "system",
+		"TranslatorBot_UserPrompt": "{message}",
+		"TranslatorBot_Dictionary": "Hej | Hello",
+		"TranslatorBot_APIKey": "test-key",
+		"TranslatorBot_MistralModel": "test-model",
+		"TranslatorBot_ErrorChannelID": "errors",
+		"TranslatorBot_Custom_ChannelList": [
+			{"name":"Mute","channel_ids":["source-muted"],"delivery":"reply",
+			 "add_to_channel_ids":["existing","add-failure","lookup-failure","mute-failure","muted"],"mute_added_channels":true},
+			{"name":"Default","channel_ids":["source-default"],"delivery":"reply","add_to_channel_ids":["unmuted"]}
+		]
+	}`), &api.config); err != nil {
+		t.Fatal(err)
+	}
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = mistralTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"Hello"}}]}`)),
+		}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	p := &Plugin{translatorBot: model.Bot{UserId: "bot"}}
+	p.SetAPI(api)
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	for _, channelID := range []string{"source-muted", "source-default"} {
+		p.MessageHasBeenPosted(nil, &model.Post{Id: channelID + "-post", ChannelId: channelID, UserId: "author", Message: "Hej"})
+	}
+	if want := [][3]string{
+		{"add-failure", "author", "bot"}, {"lookup-failure", "author", "bot"}, {"mute-failure", "author", "bot"},
+		{"muted", "author", "bot"}, {"unmuted", "author", "bot"},
+	}; !slices.Equal(api.addCalls, want) {
+		t.Errorf("auto-add calls = %v, want %v", api.addCalls, want)
+	}
+	for _, channelID := range []string{"existing", "lookup-failure", "mute-failure", "muted", "unmuted"} {
+		member := api.members[[2]string{channelID, "author"}]
+		if member == nil || member.IsChannelMuted() != (channelID == "muted") {
+			t.Errorf("unexpected membership or mute state for %s: %+v", channelID, member)
+		}
+	}
+	failed := map[string]bool{"add-failure": false, "lookup-failure": false, "mute-failure": false}
+	replies := map[string]bool{}
+	for _, post := range api.posts {
+		if post.ChannelId == "errors" {
+			for channelID := range failed {
+				failed[channelID] = failed[channelID] || strings.Contains(post.Message, "`"+channelID+"`")
+			}
+		} else if post.RootId == post.ChannelId+"-post" && post.Message == "Hello" {
+			replies[post.ChannelId] = true
+		}
+	}
+	for channelID, reported := range failed {
+		if !reported {
+			t.Errorf("auto-add problem in %s was not reported", channelID)
+		}
+	}
+	if !replies["source-muted"] || !replies["source-default"] {
+		t.Errorf("missing translations after auto-add: %v", replies)
+	}
 }
 
 func TestTranslationAuditDoesNotCopyMessageContent(t *testing.T) {

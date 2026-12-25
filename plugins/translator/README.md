@@ -50,6 +50,7 @@ off; while it is off, the bot ignores posts and reactions.
   | Monitored channels | Channels to translate automatically (required; a channel may appear in only one entry). |
   | reply\|dm | `reply` (thread reply) or `dm` (direct message to the author). |
   | Add author to | Optional channels the post's author is added to. |
+  | Mute auto-added channels | Initially mute these channels for authors newly added by this entry. Off by default; existing members' preferences are unchanged. |
   | DM prefix | Message sent before the translation; required for `dm`. |
   | Mistral model override | Optional model ID used instead of the default model for this entry. |
 

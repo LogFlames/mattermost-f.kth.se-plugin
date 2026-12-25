@@ -17,6 +17,7 @@ type translatorChannel struct {
 	ChannelIDs           []string `json:"channel_ids"`
 	Delivery             string   `json:"delivery"`
 	AddToChannelIDs      []string `json:"add_to_channel_ids"`
+	MuteAddedChannels    bool     `json:"mute_added_channels"`
 	DirectMessagePrefix  string   `json:"direct_message_prefix"`
 	MistralModelOverride string   `json:"model-override"`
 }
@@ -91,9 +92,7 @@ OuterLoop:
 			return
 		}
 		if strings.TrimSpace(addToChannelID) != "" {
-			if _, err := p.API.AddUserToChannel(addToChannelID, post.UserId, p.translatorBot.UserId); err != nil {
-				p.translatorError("add message author to configured channel", err, "channel_id", addToChannelID, "user_id", post.UserId)
-			}
+			p.addTranslationAuthorToChannel(addToChannelID, post.UserId, channelConfiguration.MuteAddedChannels)
 		}
 	}
 
@@ -107,6 +106,34 @@ OuterLoop:
 		return
 	}
 	p.deliverTranslation(post, translation, *channelConfiguration, configuration)
+}
+
+func (p *Plugin) addTranslationAuthorToChannel(channelID, userID string, mute bool) {
+	if mute {
+		// Adding an existing member succeeds too; don't reset their mute preference.
+		_, err := p.API.GetChannelMember(channelID, userID)
+		if err == nil {
+			return
+		}
+		if err.StatusCode != http.StatusNotFound {
+			p.translatorError("check message author membership before muting", err, "channel_id", channelID, "user_id", userID)
+			mute = false
+		}
+	}
+	if !p.translatorEnabled() {
+		return
+	}
+	if _, err := p.API.AddUserToChannel(channelID, userID, p.translatorBot.UserId); err != nil {
+		p.translatorError("add message author to configured channel", err, "channel_id", channelID, "user_id", userID)
+		return
+	}
+	if mute && p.translatorEnabled() {
+		if _, err := p.API.UpdateChannelMemberNotifications(channelID, userID, map[string]string{
+			model.MarkUnreadNotifyProp: model.ChannelMarkUnreadMention,
+		}); err != nil {
+			p.translatorError("mute auto-added channel for message author", err, "channel_id", channelID, "user_id", userID)
+		}
+	}
 }
 
 func (p *Plugin) translatorReactionHasBeenAdded(reaction *model.Reaction) {

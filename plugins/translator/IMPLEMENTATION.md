@@ -34,7 +34,9 @@ own plugin ID.
 - **Membership.** Reaction translation requires channel membership so that
   administrators opt channels in by adding the bot. Automatic translation does
   not, but reports non-membership because translating in a channel the bot is
-  not visibly part of would surprise members.
+  not visibly part of would surprise members. For auto-add muting, the plugin
+  checks membership before adding because Mattermost also returns success for
+  existing members. It updates only the new member's mute preference.
 - **Dictionary in configuration.** The dictionary is a setting rather than a
   post the bot reads, so it is versioned with the configuration and needs no
   channel access.
@@ -56,6 +58,8 @@ the saved API key so it works while other settings are invalid.
 
 Errors go through `reporting.Reporter.Error`: the full error is logged, and the
 error channel receives the operation plus safe identifiers and HTTP status;
-identical reports are rate-limited to one per minute. Translation failures also
-notify the requesting user without quoting the post. Audits record only post
-and channel IDs.
+identical reports are rate-limited to one per minute. If the pre-add membership
+check fails, the auto-add is still attempted without muting. A mute update
+failure is reported without undoing the add or interrupting translation.
+Translation failures also notify the requesting user without quoting the post.
+Audits record only post and channel IDs.
