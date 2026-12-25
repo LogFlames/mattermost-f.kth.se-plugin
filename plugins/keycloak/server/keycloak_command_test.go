@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1220,8 +1219,8 @@ func TestResolveGoogleOrgUnitKey(t *testing.T) {
 	}
 }
 
-func TestKeycloakNewUserInternational(t *testing.T) {
-	var created []byte
+func TestKeycloakNewUser(t *testing.T) {
+	var created *keycloakNewUserRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -1230,7 +1229,13 @@ func TestKeycloakNewUserInternational(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/mattermost/users":
 			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/mattermost/users":
-			created, _ = io.ReadAll(r.Body)
+			var account keycloakNewUserRequest
+			if err := json.NewDecoder(r.Body).Decode(&account); err != nil {
+				t.Errorf("decode Keycloak account: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			created = &account
 			w.WriteHeader(http.StatusCreated)
 		default:
 			http.NotFound(w, r)
@@ -1241,19 +1246,51 @@ func TestKeycloakNewUserInternational(t *testing.T) {
 	keycloakURL = server.URL
 	t.Cleanup(func() { keycloakURL = oldURL })
 
-	for _, allowed := range []bool{false, true} {
-		created = nil
-		p, _ := newAdminTestPlugin(t)
-		p.setConfiguration(&configuration{KeycloakEnabled: true, KeycloakAllowInternationalCreation: allowed, AuditChannelID: "audit", AuditLevel: "all", KeycloakClientID: "test", KeycloakClientSecret: "test"})
-		response, appErr := p.keycloakCommand(&model.CommandArgs{UserId: "admin", Command: "/keycloak new-user intl@example.org temp-pass Intl User intluser yes"})
-		if appErr != nil {
-			t.Fatal(appErr)
-		}
-		if allowed != (len(created) > 0) {
-			t.Fatalf("allowed=%t, created=%q, response=%s", allowed, created, response.Text)
-		}
-		if allowed && !strings.Contains(string(created), `"isActuallyInternational":["Yes"]`) {
-			t.Fatalf("international attribute missing: %s", created)
-		}
+	for _, tc := range []struct {
+		name               string
+		arguments          string
+		allowInternational bool
+		wantInternational  string
+		wantError          string
+	}{
+		{name: "domestic", arguments: "New User newuser no", wantInternational: "No"},
+		{name: "international disabled", arguments: "New User newuser yes", wantError: "International Keycloak accounts should not be created"},
+		{name: "international enabled", arguments: "New User newuser yes", allowInternational: true, wantInternational: "Yes"},
+		{name: "explicit password rejected", arguments: "temp-pass New User newuser no", wantError: keycloakNewUserUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			created = nil
+			p, api := newAdminTestPlugin(t)
+			p.setConfiguration(&configuration{KeycloakEnabled: true, KeycloakAllowInternationalCreation: tc.allowInternational, AuditChannelID: "audit", AuditLevel: "all", KeycloakClientID: "test", KeycloakClientSecret: "test"})
+			response, appErr := p.keycloakCommand(&model.CommandArgs{UserId: "admin", Command: "/keycloak new-user new@example.org " + tc.arguments})
+			if appErr != nil {
+				t.Fatal(appErr)
+			}
+			if tc.wantError != "" {
+				if created != nil || len(api.auditPosts) != 0 || !strings.Contains(response.Text, tc.wantError) ||
+					strings.Contains(response.Text, "TEMP_PASSWORD") || strings.Contains(response.Text, "temp-pass") {
+					t.Fatal("invalid command should be rejected without creating or auditing an account or exposing a password")
+				}
+				return
+			}
+			if created == nil || created.Email != "new@example.org" || created.FirstName != "New" || created.LastName != "User" ||
+				strings.Join(created.Attributes["mattermostUsername"], ",") != "newuser" ||
+				strings.Join(created.Attributes["isActuallyInternational"], ",") != tc.wantInternational {
+				t.Fatal("Keycloak account was not created with the expected profile")
+			}
+			if len(created.Credentials) != 1 {
+				t.Fatal("expected one temporary credential")
+			}
+			credential := created.Credentials[0]
+			if credential.Type != "password" || !credential.Temporary || len(credential.Value) != 16 {
+				t.Fatal("expected a generated 16-character temporary password")
+			}
+			if response.ResponseType != model.CommandResponseTypeEphemeral || !strings.Contains(response.Text, credential.Value) {
+				t.Fatal("expected the generated password in the private command response")
+			}
+			if len(api.auditPosts) != 1 || strings.Contains(api.auditPosts[0].Message, credential.Value) {
+				t.Fatal("account creation audit was missing or exposed the temporary password")
+			}
+		})
 	}
 }

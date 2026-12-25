@@ -36,7 +36,7 @@ subcommands:
 | `/keycloak ban @user <reason>` | Ban the Keycloak account, record the reason, and deactivate the Mattermost account. |
 | `/keycloak unban @user` | Unban the Keycloak account. Does not reactivate the Mattermost account. |
 | `/keycloak reset-password @user` | Set a new temporary password that must be changed on first login. |
-| `/keycloak new-user <email> <temp-password> <first-name> <last-name> <username> <yes\|no>` | Create a Keycloak account. The last argument marks it international; this is rejected unless **Allow international account creation** is enabled. |
+| `/keycloak new-user <email> <first-name> <last-name> <username> <yes\|no>` | Create a Keycloak account and show you a generated temporary password that must be changed on first login. Use `yes` for international accounts, which require **Allow international account creation**. |
 | `/keycloak delete-user by-email <mattermost-email> [--also-deactivate]` | Permanently delete the Keycloak account whose `mattermostEmail` matches. |
 | `/keycloak delete-user by-authdata @user [--also-deactivate]` | Same, matching the user's auth data against Keycloak's `mattermostID`. |
 | `/keycloak set-login-method @user google\|saml` | Switch login method when both providers have an account for the same auth ID. |

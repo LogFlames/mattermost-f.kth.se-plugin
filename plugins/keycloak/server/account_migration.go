@@ -778,5 +778,3 @@ func (p *Plugin) createKeycloakMigrationUser(email, password, firstName, lastNam
 	}
 	return nil
 }
-
-const keycloakNewUserUsage = "Usage: `/keycloak new-user EMAIL TEMP_PASSWORD FIRST_NAME LAST_NAME MATTERMOST_USERNAME INTERNATIONAL(yes/no)`"

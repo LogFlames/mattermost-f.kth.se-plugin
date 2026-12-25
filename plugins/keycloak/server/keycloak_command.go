@@ -102,12 +102,13 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 			response.Text = keycloakUsageWithDescriptions(keycloakNewUserUsage, "new-user")
 			return response, nil
 		}
-		if len(fields) != 8 {
+		if len(fields) != 7 {
 			response.Text = keycloakNewUserUsage
 			return response, nil
 		}
+		email, firstName, lastName, username := fields[2], fields[3], fields[4], fields[5]
 		international := false
-		switch strings.ToLower(fields[7]) {
+		switch strings.ToLower(fields[6]) {
 		case "yes":
 			if !p.getConfiguration().KeycloakAllowInternationalCreation {
 				response.Text = "International Keycloak accounts should not be created with this command. International students should create their accounts themselves."
@@ -119,12 +120,18 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 			response.Text = keycloakNewUserUsage
 			return response, nil
 		}
-		if err := validateKeycloakEmail(fields[2]); err != nil {
+		if err := validateKeycloakEmail(email); err != nil {
 			response.Text = err.Error()
 			return response, nil
 		}
-		if err := p.createKeycloakUser(fields[2], fields[3], fields[4], fields[5], fields[6], international); err != nil {
-			p.reportError("Keycloak user creation failed", "email", fields[2], "error", err)
+		password, err := randomPassword(16)
+		if err != nil {
+			p.reportError("Keycloak temporary password generation failed", "email", email, "error", err)
+			response.Text = "Could not generate a temporary password."
+			return response, nil
+		}
+		if err := p.createKeycloakUser(email, password, firstName, lastName, username, international); err != nil {
+			p.reportError("Keycloak user creation failed", "email", email, "error", err)
 			if strings.HasSuffix(strings.SplitN(err.Error(), ":", 2)[0], "account conflict") {
 				response.Text = err.Error()
 				return response, nil
@@ -132,14 +139,16 @@ func (p *Plugin) keycloakCommand(args *model.CommandArgs) (*model.CommandRespons
 			response.Text = "Could not create the Keycloak account. Check the server logs for details."
 			return response, nil
 		}
-		p.audit(fmt.Sprintf("Keycloak account created by user `%s`: email `%s`, username `%s`.", args.UserId, fields[2], fields[6]))
-		response.Text = fmt.Sprintf("Keycloak account created for %s with temporary password `%s`. The user will be required to change this password on first login.", fields[2], fields[3])
+		p.audit(fmt.Sprintf("Keycloak account created by user `%s`: email `%s`, username `%s`.", args.UserId, email, username))
+		response.Text = fmt.Sprintf("Keycloak account created for %s with temporary password `%s`. The user will be required to change this password on first login.", email, password)
 		return response, nil
 	default:
 		response.Text = keycloakNewUserUsage
 		return response, nil
 	}
 }
+
+const keycloakNewUserUsage = "Usage: `/keycloak new-user EMAIL FIRST_NAME LAST_NAME MATTERMOST_USERNAME INTERNATIONAL(yes/no)`"
 
 var keycloakMigrateUsage map[string]string = map[string]string{
 	"get":                               "Usage: `/keycloak get @MATTERMOST_USER`",
@@ -166,7 +175,7 @@ var keycloakSubcommandDescriptions map[string]string = map[string]string{
 	"ban":                               "Ban a user's Keycloak account, record the reason, and deactivate their Mattermost account.",
 	"unban":                             "Unban a user's Keycloak account and clear the ban reason. This does not reactivate their Mattermost account.",
 	"delete-user":                       "Permanently delete a Keycloak account matched by its mattermostEmail attribute or a Mattermost user's auth data; optionally deactivate the Mattermost user.",
-	"new-user":                          "Create a Keycloak account for a Mattermost username, with a temporary password. International accounts must be enabled in settings.",
+	"new-user":                          "Create a Keycloak account for a Mattermost username and generate a temporary password that must be changed on first login. International accounts must be enabled in settings.",
 	"reset-password":                    "Generate a new temporary password for the user's linked Keycloak account. The password must be changed on first login.",
 	"set-login-method":                  "Set Google/OpenID or Keycloak/SAML authentication when both accounts have the same authentication ID, and update Keycloak's Mattermost login permission.",
 	"migrate-to-google":                 "Migrate a Keycloak account to Google, including its username and migration metadata. Login defaults to Google/OpenID for create-kth and bind, and Keycloak/SAML for create-external.",
