@@ -527,7 +527,7 @@ func TestGoogleGroupTeamCommandAuthorizationAndChannelRequirements(t *testing.T)
 	args.Command = "/google group team sync start"
 	response, appErr = p.googleGroupTeamCommand(args)
 	summaryIndex := strings.Index(response.Text, "Usage: `/google group team sync start|stop|list`")
-	detailIndex := strings.Index(response.Text, "Usage: `/google group team sync start <group-email>")
+	detailIndex := strings.Index(response.Text, "Usage: `/google group team sync start GROUP_EMAIL")
 	if appErr != nil || summaryIndex < 0 || detailIndex <= summaryIndex {
 		t.Fatalf("team sync usage should show available subcommands before details: response=%+v err=%v", response, appErr)
 	}

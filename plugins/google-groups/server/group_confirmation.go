@@ -200,6 +200,9 @@ func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (str
 	if !p.googleGroupActionEnabled(plan.Action) {
 		return "", fmt.Errorf("this Google Groups feature is disabled")
 	}
+	if plan.Action == "team_scheduled_remove" || plan.Action == "team_removal_cancel" {
+		return p.applyTeamRemovalConfirmation(plan)
+	}
 	if plan.Action == "sync_remove" {
 		return p.applyGoogleGroupSyncRemove(plan)
 	}

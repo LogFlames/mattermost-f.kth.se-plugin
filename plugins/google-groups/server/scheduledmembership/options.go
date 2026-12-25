@@ -1,0 +1,219 @@
+// Package scheduledmembership holds the command-independent parts of
+// scheduled membership changes: option parsing, scheduling, exemption rules,
+// and notification texts.
+package scheduledmembership
+
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const (
+	SelectorAll = "@all"
+
+	KindGroup               = "g"
+	KindUser                = "u"
+	KindMattermostCreatedAt = "mm_createat"
+	KindGoogleCreationTime  = "g_creationtime"
+
+	dateLayout = "2006-01-02"
+)
+
+// Item is one exemption. Value is a group address, a user ID, or a date once
+// resolved; Label keeps a readable name for user IDs.
+type Item struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+	Label string `json:"label,omitempty"`
+}
+
+func (i Item) String() string {
+	value := i.Value
+	if i.Label != "" {
+		value = i.Label
+	}
+	return i.Kind + ":" + value
+}
+
+type Options struct {
+	Except  []Item
+	Date    string
+	DM      bool
+	Contact string
+}
+
+// ParseOptions parses a block such as
+// {except:[g:group,u:name,mm_createat:2026-08-01],at:2027-10-01,dm:true,contact:@user}.
+func ParseOptions(input string) (Options, error) {
+	var options Options
+	input = strings.TrimSpace(input)
+	if len(input) < 2 || !strings.HasPrefix(input, "{") || !strings.HasSuffix(input, "}") {
+		return options, fmt.Errorf("wrap the options in braces, for example `{at:2027-10-01,dm:true}`")
+	}
+	inner := strings.TrimSpace(input[1 : len(input)-1])
+	if inner == "" {
+		return options, nil
+	}
+	entries, err := splitTopLevel(inner)
+	if err != nil {
+		return options, err
+	}
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		key, value, ok := strings.Cut(entry, ":")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if !ok || key == "" || value == "" {
+			return options, fmt.Errorf("option %q must have the form key:value", strings.TrimSpace(entry))
+		}
+		if seen[key] {
+			return options, fmt.Errorf("option %q is given more than once", key)
+		}
+		seen[key] = true
+		switch key {
+		case "except":
+			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+				return options, fmt.Errorf("`except` must be a list such as `[g:group,u:username]`")
+			}
+			list := strings.TrimSpace(value[1 : len(value)-1])
+			if list == "" {
+				continue
+			}
+			items, err := ParseItems(strings.Split(list, ","))
+			if err != nil {
+				return options, err
+			}
+			options.Except = AppendUnique(nil, items...)
+		case "at":
+			if err := ValidateDate(value); err != nil {
+				return options, fmt.Errorf("`at`: %w", err)
+			}
+			options.Date = value
+		case "dm":
+			switch value {
+			case "true":
+				options.DM = true
+			case "false":
+				options.DM = false
+			default:
+				return options, fmt.Errorf("`dm` must be true or false")
+			}
+		case "contact":
+			name := strings.TrimPrefix(value, "@")
+			if !strings.HasPrefix(value, "@") || name == "" || strings.IndexFunc(name, invalidNameRune) >= 0 {
+				return options, fmt.Errorf("`contact` must be a Mattermost @user or @usergroup")
+			}
+			options.Contact = value
+		default:
+			return options, fmt.Errorf("unknown option %q; use except, at, dm, or contact", key)
+		}
+	}
+	if options.Contact != "" && !options.DM {
+		return options, fmt.Errorf("`contact` requires `dm:true`")
+	}
+	return options, nil
+}
+
+func splitTopLevel(input string) ([]string, error) {
+	var entries []string
+	depth, start := 0, 0
+	for index, r := range input {
+		switch r {
+		case '[':
+			depth++
+			if depth > 1 {
+				return nil, fmt.Errorf("lists cannot be nested")
+			}
+		case ']':
+			depth--
+			if depth < 0 {
+				return nil, fmt.Errorf("unbalanced `]` in options")
+			}
+		case '{', '}':
+			return nil, fmt.Errorf("unexpected %q in options", r)
+		case ',':
+			if depth == 0 {
+				entries = append(entries, input[start:index])
+				start = index + 1
+			}
+		}
+	}
+	if depth != 0 {
+		return nil, fmt.Errorf("unbalanced `[` in options")
+	}
+	return append(entries, input[start:]), nil
+}
+
+// ParseItems parses exemptions such as g:group, u:@name, or mm_createat:2026-08-01.
+func ParseItems(parts []string) ([]Item, error) {
+	items := make([]Item, 0, len(parts))
+	for _, part := range parts {
+		item, err := ParseItem(part)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// SplitItems splits exemption arguments separated by commas or whitespace.
+func SplitItems(input string) []string {
+	return strings.FieldsFunc(input, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
+func ParseItem(input string) (Item, error) {
+	input = strings.TrimSpace(input)
+	kind, value, ok := strings.Cut(input, ":")
+	value = strings.TrimSpace(value)
+	if !ok || value == "" {
+		return Item{}, fmt.Errorf("exemption %q must be one of `g:GROUP`, `u:USERNAME`, `mm_createat:YYYY-MM-DD`, or `g_creationtime:YYYY-MM-DD`", input)
+	}
+	if strings.IndexFunc(value, invalidNameRune) >= 0 {
+		return Item{}, fmt.Errorf("exemption %q contains invalid characters", input)
+	}
+	switch kind {
+	case KindGroup:
+	case KindUser:
+		value = strings.TrimPrefix(value, "@")
+		if value == "" {
+			return Item{}, fmt.Errorf("exemption %q has no username", input)
+		}
+	case KindMattermostCreatedAt, KindGoogleCreationTime:
+		if err := ValidateDate(value); err != nil {
+			return Item{}, fmt.Errorf("exemption %q: %w", input, err)
+		}
+	default:
+		return Item{}, fmt.Errorf("unknown exemption type %q; use g:, u:, mm_createat:, or g_creationtime:", kind)
+	}
+	return Item{Kind: kind, Value: value}, nil
+}
+
+// AppendUnique appends items that are not already present (case-insensitively).
+func AppendUnique(existing []Item, items ...Item) []Item {
+	seen := make(map[string]bool, len(existing)+len(items))
+	for _, item := range existing {
+		seen[item.Kind+":"+strings.ToLower(item.Value)] = true
+	}
+	for _, item := range items {
+		key := item.Kind + ":" + strings.ToLower(item.Value)
+		if !seen[key] {
+			seen[key] = true
+			existing = append(existing, item)
+		}
+	}
+	return existing
+}
+
+func ValidateDate(value string) error {
+	date, err := time.Parse(dateLayout, value)
+	if err != nil || date.Format(dateLayout) != value {
+		return fmt.Errorf("specify the date as YYYY-MM-DD")
+	}
+	return nil
+}
+
+func invalidNameRune(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune(",[]{}`", r)
+}

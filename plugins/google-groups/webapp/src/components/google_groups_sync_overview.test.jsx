@@ -175,3 +175,23 @@ it('confirms before stopping a sync and refreshes the overview', async () => {
     await act(async () => document.getElementById('confirmModalButton').click());
     expect(container.querySelector('[role="alert"]').textContent).toBe('The sync changed');
 });
+
+it('confirms before cancelling a scheduled removal', async () => {
+    const removal = {id: 'job1', team_name: 'Year 27', selection: 'all team members', exemptions: 'none', scheduled_at: Date.UTC(2027, 9, 1, 12), state: 'pending', dm: true, contact: '@helpdesk', creator_name: 'admin'};
+    client.doFetch.mockResolvedValueOnce({syncs: [], removals: [removal], cycle: 'Hourly'}).
+        mockResolvedValueOnce({message: 'Scheduled removal cancelled.'}).
+        mockResolvedValueOnce({syncs: [], removals: [], cycle: 'Hourly'});
+    await mount();
+    expect(container.textContent).toContain('Year 27: remove all team members');
+    expect(container.textContent).toContain('2027-10-01 12:00:00 UTC');
+    expect(container.textContent).toContain('contact @helpdesk');
+    await act(async () => container.querySelector('[aria-label="Cancel scheduled removal job1 from team Year 27"]').click());
+    expect(client.doFetch).toHaveBeenCalledTimes(1);
+    await act(async () => document.getElementById('confirmModalButton').click());
+    expect(client.doFetch).toHaveBeenNthCalledWith(2, expect.stringContaining('/google-groups/removals/cancel'), {
+        method: 'post',
+        body: JSON.stringify({id: 'job1'}),
+    });
+    expect(container.textContent).toContain('Scheduled removal cancelled.');
+    expect(container.textContent).not.toContain('Year 27');
+});

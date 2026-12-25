@@ -15,6 +15,7 @@ import (
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/googlehttp"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/groupapi"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/scheduledmembership"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -78,6 +79,8 @@ type googleGroupConfirmation struct {
 	TargetChannelID  string                   `json:"target_channel_id,omitempty"`
 	SyncPreviews     []googleGroupSyncPreview `json:"sync_previews,omitempty"`
 	MemberCount      int                      `json:"member_count,omitempty"`
+	ScheduledJob     *scheduledmembership.Job `json:"scheduled_job,omitempty"`
+	ScheduledJobID   string                   `json:"scheduled_job_id,omitempty"`
 }
 
 func googleUserFacingError(err error) string {
@@ -151,7 +154,7 @@ func (p *Plugin) googleGroupTeamCommand(args *model.CommandArgs) (*model.Command
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
 	fields := strings.Fields(args.Command)
 	if len(fields) < 4 {
-		response.Text = "Usage: `/google group team add|remove|sync ...`"
+		response.Text = p.withTeamRemovalAdminTip(args.UserId, "Usage: `/google group team add|remove|sync ...`")
 		return response, nil
 	}
 	if fields[3] == "sync" {
@@ -167,7 +170,7 @@ func (p *Plugin) googleGroupTeamCommand(args *model.CommandArgs) (*model.Command
 	case "add", "remove":
 		return p.googleGroupTeamMemberCommand(args, fields[3])
 	default:
-		response.Text = "Usage: `/google group team add|remove|sync ...`"
+		response.Text = p.withTeamRemovalAdminTip(args.UserId, "Usage: `/google group team add|remove|sync ...`")
 		return response, nil
 	}
 }
@@ -188,7 +191,7 @@ func (p *Plugin) googleGroupSyncCommandForTarget(args *model.CommandArgs, teamTa
 	}
 	if len(fields) < 4 {
 		response.Text = googleGroupSyncUsage(teamTarget,
-			fmt.Sprintf("Usage: `%s start <group-email> <YYYY-MM-DD> / stop <group-email> / list`", usagePrefix))
+			fmt.Sprintf("Usage: `%s start GROUP_EMAIL YYYY-MM-DD / stop GROUP_EMAIL / list`", usagePrefix))
 		return response, nil
 	}
 
@@ -196,7 +199,7 @@ func (p *Plugin) googleGroupSyncCommandForTarget(args *model.CommandArgs, teamTa
 	case "now":
 		if teamTarget {
 			response.Text = googleGroupSyncUsage(true,
-				"Usage: `/google group team sync start <group-email> <YYYY-MM-DD> / stop <group-email> / list`")
+				"Usage: `/google group team sync start GROUP_EMAIL YYYY-MM-DD / stop GROUP_EMAIL / list`")
 			return response, nil
 		}
 		if len(fields) != 4 {
@@ -218,7 +221,7 @@ func (p *Plugin) googleGroupSyncCommandForTarget(args *model.CommandArgs, teamTa
 				flagHint = ""
 			}
 			response.Text = googleGroupSyncUsage(teamTarget,
-				fmt.Sprintf("Usage: `%s start <group-email> <YYYY-MM-DD>%s`", usagePrefix, flagHint))
+				fmt.Sprintf("Usage: `%s start GROUP_EMAIL YYYY-MM-DD%s`", usagePrefix, flagHint))
 			return response, nil
 		}
 		groupEmail, err := p.normalizeGoogleGroupEmail(fields[4])
@@ -315,7 +318,7 @@ func (p *Plugin) googleGroupSyncCommandForTarget(args *model.CommandArgs, teamTa
 		return p.openGoogleGroupConfirmation(args, plan, snapshot, confirmationChannelName, action)
 	default:
 		response.Text = googleGroupSyncUsage(teamTarget,
-			fmt.Sprintf("Usage: `%s start <group-email> <YYYY-MM-DD> / stop <group-email> / list`", usagePrefix))
+			fmt.Sprintf("Usage: `%s start GROUP_EMAIL YYYY-MM-DD / stop GROUP_EMAIL / list`", usagePrefix))
 		return response, nil
 	}
 }
@@ -341,7 +344,7 @@ func (p *Plugin) googleGroupSyncStopCommand(args *model.CommandArgs, teamTarget 
 		usagePrefix = "/google group team sync"
 	}
 	if len(fields) != 5 {
-		response.Text = googleGroupSyncUsage(teamTarget, fmt.Sprintf("Usage: `%s stop <group-email>`", usagePrefix))
+		response.Text = googleGroupSyncUsage(teamTarget, fmt.Sprintf("Usage: `%s stop GROUP_EMAIL`", usagePrefix))
 		return response, nil
 	}
 	groupEmail, err := p.normalizeGoogleGroupEmail(fields[4])
@@ -410,7 +413,7 @@ func (p *Plugin) googleGroupChannelCommand(args *model.CommandArgs) (*model.Comm
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
 	fields := strings.Fields(args.Command)
 	if len(fields) != 4 || (fields[2] != "add" && fields[2] != "remove") {
-		response.Text = "Usage: `/google group add|remove <group-email>`"
+		response.Text = "Usage: `/google group add|remove GROUP_EMAIL`"
 		return response, nil
 	}
 	groupEmail, err := p.normalizeGoogleGroupEmail(fields[3])
@@ -462,8 +465,11 @@ func (p *Plugin) googleGroupChannelCommand(args *model.CommandArgs) (*model.Comm
 func (p *Plugin) googleGroupTeamMemberCommand(args *model.CommandArgs, action string) (*model.CommandResponse, *model.AppError) {
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
 	fields := strings.Fields(args.Command)
-	if len(fields) != 5 {
-		response.Text = "Usage: `/google group team add|remove <group-email>`"
+	if isTeamRemovalAdminCommand(fields) && p.isSystemAdmin(args.UserId) {
+		return p.teamRemovalAdminCommand(args, fields)
+	}
+	if len(fields) != 5 || isTeamRemovalAdminCommand(fields) {
+		response.Text = p.withTeamRemovalAdminTip(args.UserId, "Usage: `/google group team add|remove GROUP_EMAIL`")
 		return response, nil
 	}
 	groupEmail, err := p.normalizeGoogleGroupEmail(fields[4])
@@ -523,7 +529,7 @@ func (p *Plugin) googleGroupMemberCommand(args *model.CommandArgs) (*model.Comma
 	if len(fields) < 5 || (fields[4] == "get" && len(fields) != 5) ||
 		((fields[4] == "add" || fields[4] == "remove") && len(fields) != 6) ||
 		(fields[4] != "get" && fields[4] != "add" && fields[4] != "remove") {
-		response.Text = "Usage: `/google group manage <group-email> get / <group-email> add/remove @<username>`"
+		response.Text = "Usage: `/google group manage GROUP_EMAIL get / GROUP_EMAIL add/remove @USERNAME`"
 		return response, nil
 	}
 	groupEmail, err := p.normalizeGoogleGroupEmail(fields[3])

@@ -75,6 +75,41 @@ post so the original command stays visible.
   becomes empty. If the server stops after posting an alert but before saving
   its ID, the alert is untracked and must be deleted manually.
 
+## Scheduled team removal
+
+- `server/scheduledmembership` holds command-independent parsing, schedules,
+  exemption rules, and DM templates; `server/team_removal*.go` applies them to
+  team removal. Other membership commands can reuse the package.
+- Jobs are stored under `google_group_scheduled_membership_job_<id>`; states
+  are `pending` → `notifying` → `notified` → `applying` → deleted. A worker
+  wakes at the next notice or removal time (at most hourly) and on
+  configuration changes, and holds the shared `google_groups_sync` lock while
+  processing batches of about 15 seconds.
+- Each phase first lists candidates and stores pages of 100 user IDs under
+  `google_group_scheduled_membership_page_<id>_<n>`, then saves the job state
+  that references them. Each page marks `PageStarted` before side effects and
+  updates counters after it. Every user is re-checked (active, member, not the
+  creator, not a bot) and exemptions are reloaded each batch, so `exclude`
+  takes effect for unprocessed users. Warnings are at least once; removal DMs
+  at most once.
+- `Next` decides the step: once the removal time is reached, unsent warnings
+  are skipped. A job that has not started removing expires 24 hours after its
+  time; a started removal may finish within seven days.
+- All Google reads (group members including nested groups, account creation
+  time) use **Delegated administrator email**. A Google error aborts the batch
+  and retries after five minutes; users without an organization address or
+  Google account are counted as unknown and kept.
+- The confirmation preview uses the same decision as the worker. When any
+  member depends on `g_creationtime`, it lists all Workspace users once
+  (`users.list`, `customer=my_customer`, primary emails and aliases) instead of
+  looking each member up; the worker looks users up one at a time per page.
+- Invalid removal settings are stored as `teamRemovalSettingsError` in the
+  configuration rather than returned from `OnConfigurationChange`, so the
+  plugin remains configurable; dated jobs fail closed until fixed.
+- Jobs are cancelled with a report when the creator is no longer an active
+  system admin or the team is no longer active. Completion is audited at the
+  syncs level (`large` for `@all`) and summarized to the creator by DM.
+
 ## Reporting
 
 `server/reporting.go` wraps `internal/reporting`: error posts contain safe
@@ -91,7 +126,9 @@ groups, one group above the team admin threshold makes the action "large".
 - `server/group_sync_worker.go`, `server/google_continuous_sync.go`: scheduled
   team and channel syncs.
 - `server/google_usergroup_sync.go`: usergroup sync and reports.
-- `server/google_sync_notification.go`: addition DMs.
+- `server/google_sync_notification.go`: addition DMs and shared DM helpers.
+- `server/team_removal*.go`, `server/scheduledmembership`: scheduled team
+  removal.
 - `server/google_groups_http.go`: System Console overview and usergroup
   **Sync now** endpoints.
 - `server/groupapi`: Directory and Cloud Identity snapshot readers.

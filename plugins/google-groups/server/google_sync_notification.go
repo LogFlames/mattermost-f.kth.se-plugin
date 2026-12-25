@@ -29,27 +29,13 @@ func (p *Plugin) notifyGoogleGroupSyncAddition(job googleGroupSync, userID strin
 	if creator == nil || creator.Username == "" {
 		return fmt.Errorf("sync creator is unavailable")
 	}
-	if p.pluginBot.UserId == "" {
-		return fmt.Errorf("Google Groups bot is unavailable")
+	dmChannelID, err := p.googleGroupsDMChannel(userID)
+	if err != nil {
+		return err
 	}
-	dm, appErr := p.API.GetDirectChannel(p.pluginBot.UserId, userID)
-	if appErr != nil {
-		return fmt.Errorf("open direct channel: %s", appErr.Error())
-	}
-	if dm == nil || dm.Id == "" {
-		return fmt.Errorf("direct channel is unavailable")
-	}
-	siteURL := ""
-	config := p.API.GetConfig()
-	if config != nil && config.ServiceSettings.SiteURL != nil {
-		siteURL = strings.TrimRight(*config.ServiceSettings.SiteURL, "/")
-	}
-	if siteURL != "" {
-		parsed, err := url.Parse(siteURL)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") ||
-			parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-			return fmt.Errorf("SiteURL must be an absolute HTTP(S) URL without credentials, query, or fragment")
-		}
+	siteURL, err := p.googleGroupsSiteURL()
+	if err != nil {
+		return err
 	}
 	var text, target string
 	if job.ChannelID != "" {
@@ -70,19 +56,66 @@ func (p *Plugin) notifyGoogleGroupSyncAddition(job googleGroupSync, userID strin
 		if strings.TrimSpace(text) == "" {
 			text = defaultGoogleGroupsTeamSyncAddedDMText
 		}
-		name := team.DisplayName
-		if name == "" {
-			name = team.Name
-		}
-		name = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ").Replace(name)
-		target = fmt.Sprintf("[%s](%s/%s)", name, siteURL, team.Name)
+		target = googleGroupsTeamLink(team, siteURL)
 	}
 	if !strings.Contains(text, "{{group}}") {
 		text += "\n\nGoogle Group: {{group}}"
 	}
 	text = strings.NewReplacer("{{channel}}", target, "{{team}}", target, "{{creator}}", "@"+creator.Username, "{{group}}", job.GroupEmail).Replace(text)
-	if _, appErr = p.API.CreatePost(&model.Post{UserId: p.pluginBot.UserId, ChannelId: dm.Id, Message: text}); appErr != nil {
+	return p.postGoogleGroupsDM(dmChannelID, text)
+}
+
+// sendGoogleGroupsDM posts a non-ephemeral bot direct message.
+func (p *Plugin) sendGoogleGroupsDM(userID, text string) error {
+	channelID, err := p.googleGroupsDMChannel(userID)
+	if err != nil {
+		return err
+	}
+	return p.postGoogleGroupsDM(channelID, text)
+}
+
+func (p *Plugin) googleGroupsDMChannel(userID string) (string, error) {
+	if p.pluginBot.UserId == "" {
+		return "", fmt.Errorf("Google Groups bot is unavailable")
+	}
+	dm, appErr := p.API.GetDirectChannel(p.pluginBot.UserId, userID)
+	if appErr != nil {
+		return "", fmt.Errorf("open direct channel: %s", appErr.Error())
+	}
+	if dm == nil || dm.Id == "" {
+		return "", fmt.Errorf("direct channel is unavailable")
+	}
+	return dm.Id, nil
+}
+
+func (p *Plugin) postGoogleGroupsDM(channelID, text string) error {
+	if _, appErr := p.API.CreatePost(&model.Post{UserId: p.pluginBot.UserId, ChannelId: channelID, Message: text}); appErr != nil {
 		return fmt.Errorf("send direct message: %s", appErr.Error())
 	}
 	return nil
+}
+
+func (p *Plugin) googleGroupsSiteURL() (string, error) {
+	siteURL := ""
+	config := p.API.GetConfig()
+	if config != nil && config.ServiceSettings.SiteURL != nil {
+		siteURL = strings.TrimRight(*config.ServiceSettings.SiteURL, "/")
+	}
+	if siteURL != "" {
+		parsed, err := url.Parse(siteURL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") ||
+			parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return "", fmt.Errorf("SiteURL must be an absolute HTTP(S) URL without credentials, query, or fragment")
+		}
+	}
+	return siteURL, nil
+}
+
+func googleGroupsTeamLink(team *model.Team, siteURL string) string {
+	name := team.DisplayName
+	if name == "" {
+		name = team.Name
+	}
+	name = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ").Replace(name)
+	return fmt.Sprintf("[%s](%s/%s)", name, siteURL, team.Name)
 }

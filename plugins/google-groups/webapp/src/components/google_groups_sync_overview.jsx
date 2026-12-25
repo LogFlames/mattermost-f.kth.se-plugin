@@ -23,7 +23,8 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
         this.client = Client4;
         this.client.setUrl((props.config.ServiceSettings?.SiteURL || '').replace(/\/$/, ''));
         this.url = `${this.client.getUrl()}/plugins/${manifest.id}/google-groups/syncs`;
-        this.state = {syncs: [], cycle: '', busy: true, error: '', message: '', selected: null};
+        this.removalsUrl = `${this.client.getUrl()}/plugins/${manifest.id}/google-groups/removals`;
+        this.state = {syncs: [], removals: [], cycle: '', busy: true, error: '', message: '', selected: null, selectedRemoval: null};
     }
 
     componentDidMount() {
@@ -38,11 +39,11 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
         this.setState({busy: true, error: ''});
         try {
             const result = await this.client.doFetch(this.url, {method: 'get'});
-            if (!Array.isArray(result.syncs) || typeof result.cycle !== 'string' || !result.cycle) {
+            if (!Array.isArray(result.syncs) || (result.removals != null && !Array.isArray(result.removals)) || typeof result.cycle !== 'string' || !result.cycle) {
                 throw new Error('Invalid Google Group sync response. Please retry.');
             }
             if (!this.unmounted) {
-                this.setState({syncs: result.syncs, cycle: result.cycle});
+                this.setState({syncs: result.syncs, removals: result.removals || [], cycle: result.cycle});
             }
         } catch (error) {
             if (!this.unmounted) {
@@ -89,6 +90,50 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
             }
         }
     };
+
+    cancelRemoval = async () => {
+        const removal = this.state.selectedRemoval;
+        if (!removal || this.state.busy) {
+            return;
+        }
+        this.setState({selectedRemoval: null, busy: true, error: '', message: ''});
+        try {
+            const result = await this.client.doFetch(`${this.removalsUrl}/cancel`, {
+                method: 'post',
+                body: JSON.stringify({id: removal.id}),
+            });
+            await this.refresh();
+            if (!this.unmounted) {
+                this.setState({message: result.message});
+            }
+        } catch (error) {
+            if (!this.unmounted) {
+                this.setState({busy: false, error: error.message || 'Could not cancel the scheduled removal. Please retry.'});
+            }
+        }
+    };
+
+    renderRemoval = (removal) => (
+        <li
+            key={removal.id}
+            style={styles.sync}
+        >
+            <strong>{`${removal.team_name}: remove ${removal.selection}`}</strong>
+            <div>{`Removal: ${removal.scheduled_at ? formatUTC(removal.scheduled_at) : 'Paused (invalid removal time setting)'} · State: ${removal.state}`}</div>
+            <div>{`Exemptions: ${removal.exemptions}`}</div>
+            <div>{`Direct messages: ${removal.dm ? `yes${removal.contact ? `, contact ${removal.contact}` : ''}` : 'no'}`}</div>
+            <div>{`Creator: @${removal.creator_name} · ID: ${removal.id}`}</div>
+            <button
+                type='button'
+                className='btn btn-link'
+                disabled={this.state.busy}
+                aria-label={`Cancel scheduled removal ${removal.id} from team ${removal.team_name}`}
+                onClick={() => this.setState({selectedRemoval: removal})}
+            >
+                {'Cancel removal'}
+            </button>
+        </li>
+    );
 
     renderSync = (sync) => (
         <li
@@ -204,6 +249,12 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
                 )}
                 {!this.state.busy && !this.state.error && teams.size === 0 && <p>{'No Google Group syncs configured.'}</p>}
                 {Array.from(teams.values()).sort((a, b) => a.name.localeCompare(b.name)).map(this.renderTeam)}
+                {this.state.removals.length > 0 && (
+                    <div>
+                        <strong>{'Scheduled team removals'}</strong>
+                        <ul style={styles.list}>{this.state.removals.map(this.renderRemoval)}</ul>
+                    </div>
+                )}
                 <ConfirmModal
                     show={Boolean(this.state.selected)}
                     title='Stop Google Group sync'
@@ -212,6 +263,15 @@ export default class GoogleGroupsSyncOverview extends React.PureComponent {
                     confirmButtonClass='btn btn-danger'
                     onConfirm={this.stopSync}
                     onCancel={() => this.setState({selected: null})}
+                />
+                <ConfirmModal
+                    show={Boolean(this.state.selectedRemoval)}
+                    title='Cancel scheduled removal'
+                    message={this.state.selectedRemoval ? `Cancel scheduled removal ${this.state.selectedRemoval.id} from team ${this.state.selectedRemoval.team_name}? Users already removed stay removed.` : ''}
+                    confirmButtonText='Cancel removal'
+                    confirmButtonClass='btn btn-danger'
+                    onConfirm={this.cancelRemoval}
+                    onCancel={() => this.setState({selectedRemoval: null})}
                 />
             </div>
         );

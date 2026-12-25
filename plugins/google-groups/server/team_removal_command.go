@@ -1,0 +1,501 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/scheduledmembership"
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
+)
+
+const (
+	teamRemovalAdminFlag      = "--admin"
+	teamRemovalSystemAdminTip = "System admins: `/google group team remove --admin` for scheduled removal options."
+)
+
+// isTeamRemovalAdminCommand reports whether a team remove command uses the
+// system-admin-only selector, options, or management flag.
+func isTeamRemovalAdminCommand(fields []string) bool {
+	if len(fields) < 5 || fields[3] != "remove" {
+		return false
+	}
+	return fields[4] == scheduledmembership.SelectorAll || isTeamRemovalAdminFlag(fields[4]) ||
+		(len(fields) > 5 && strings.HasPrefix(fields[5], "{"))
+}
+
+// isTeamRemovalAdminFlag also accepts the em dash that clients often substitute for "--".
+func isTeamRemovalAdminFlag(value string) bool {
+	return value == teamRemovalAdminFlag || value == "—admin"
+}
+
+func (p *Plugin) isSystemAdmin(userID string) bool {
+	return p.API.HasPermissionTo(userID, model.PermissionManageSystem)
+}
+
+func (p *Plugin) withTeamRemovalAdminTip(userID, usage string) string {
+	if p.isSystemAdmin(userID) {
+		return usage + "\n" + teamRemovalSystemAdminTip
+	}
+	return usage
+}
+
+func teamRemovalAdminUsage() string {
+	return strings.Join([]string{
+		"Usage: `/google group team remove GROUP_EMAIL|@all {options}` (system admins only)",
+		"Removes members of this team, now or on a scheduled date. `@all` selects every team member. You, bots, and deactivated accounts are never removed.",
+		"",
+		"Options (comma-separated inside braces, all optional):",
+		"- `except:[ITEM,...]` keeps matching users. Items: `g:GROUP` (Google Group members, including nested groups), `u:USERNAME`, `mm_createat:YYYY-MM-DD` (Mattermost accounts created on or after the date), `g_creationtime:YYYY-MM-DD` (Google accounts created on or after the date).",
+		"- `at:YYYY-MM-DD` removes at the configured time (Stockholm time) on that date instead of now.",
+		"- `dm:true` sends a direct message one week before removal (immediately if sooner) and another after removal.",
+		"- `contact:@USERNAME` or `contact:@USER_GROUP` is who the messages direct users to. Requires `dm:true`; defaults to you.",
+		"",
+		"Who is removed is re-evaluated when the removal runs.",
+		"",
+		"Scheduled removals:",
+		"- `/google group team remove --admin list`",
+		"- `/google group team remove --admin cancel ID`",
+		"- `/google group team remove --admin exclude ID ITEM [ITEM...]` adds exemptions.",
+		"",
+		"Example: `/google group team remove @all {except:[g:year-27,u:username,mm_createat:2026-08-01],at:2027-10-01,dm:true,contact:@helpdesk}`",
+	}, "\n")
+}
+
+func (p *Plugin) teamRemovalAdminCommand(args *model.CommandArgs, fields []string) (*model.CommandResponse, *model.AppError) {
+	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
+	if !isTeamRemovalAdminFlag(fields[4]) {
+		return p.teamRemovalCreateCommand(args, fields)
+	}
+	if len(fields) == 5 {
+		response.Text = teamRemovalAdminUsage()
+		return response, nil
+	}
+	switch fields[5] {
+	case "list":
+		if len(fields) != 6 {
+			response.Text = "Usage: `/google group team remove --admin list`"
+			return response, nil
+		}
+		response.Text = p.teamRemovalList(args.TeamId)
+		return response, nil
+	case "cancel":
+		if len(fields) != 7 {
+			response.Text = "Usage: `/google group team remove --admin cancel ID`"
+			return response, nil
+		}
+		return p.teamRemovalCancelCommand(args, fields[6])
+	case "exclude":
+		if len(fields) < 8 {
+			response.Text = "Usage: `/google group team remove --admin exclude ID ITEM [ITEM...]`"
+			return response, nil
+		}
+		response.Text = p.teamRemovalExcludeCommand(args, fields[6], strings.Join(fields[7:], " "))
+		return response, nil
+	default:
+		response.Text = teamRemovalAdminUsage()
+		return response, nil
+	}
+}
+
+// teamRemovalPreviewLimit caps each username list in the confirmation modal.
+const teamRemovalPreviewLimit = 100
+
+type teamRemovalEstimate struct {
+	Remove  []string
+	Exempt  []string
+	Unknown []string
+}
+
+func (p *Plugin) teamRemovalCreateCommand(args *model.CommandArgs, fields []string) (*model.CommandResponse, *model.AppError) {
+	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
+	location, err := time.LoadLocation(scheduledmembership.TimeZone)
+	if err != nil {
+		return nil, model.NewAppError("teamRemovalCreateCommand", "plugin.google_groups.team_removal", nil, err.Error(), http.StatusInternalServerError)
+	}
+	var options scheduledmembership.Options
+	if len(fields) > 5 {
+		options, err = scheduledmembership.ParseOptions(strings.Join(fields[5:], " "))
+		if err != nil {
+			response.Text = err.Error() + "\n\n" + teamRemovalAdminUsage()
+			return response, nil
+		}
+	}
+	selector := scheduledmembership.SelectorAll
+	if fields[4] != scheduledmembership.SelectorAll {
+		selector, err = p.normalizeGoogleGroupEmail(fields[4])
+		if err != nil {
+			response.Text = err.Error()
+			return response, nil
+		}
+	}
+	config := p.getConfiguration()
+	if options.Date != "" && config.teamRemovalSettingsError != nil {
+		response.Text = "Scheduled team removal settings are invalid; fix them in the plugin settings: " + config.teamRemovalSettingsError.Error()
+		return response, nil
+	}
+	if message := p.googleGroupTeamPermissionMessage(args.UserId, args.TeamId, model.PermissionRemoveUserFromTeam, "remove"); message != "" {
+		response.Text = message
+		return response, nil
+	}
+	channel, appErr := p.googleGroupSyncChannel(args)
+	if appErr != nil {
+		return nil, appErr
+	}
+	if channel == nil {
+		response.Text = "Run this command in an active public or private team channel."
+		return response, nil
+	}
+	if err := p.requireGoogleSyncChannelMember(channel.Id, args.UserId); err != nil {
+		response.Text = err.Error()
+		return response, nil
+	}
+	team, appErr := p.API.GetTeam(args.TeamId)
+	if appErr != nil {
+		return nil, appErr
+	}
+	job := scheduledmembership.Job{
+		ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam, TargetID: args.TeamId,
+		ChannelID: channel.Id, CreatedBy: args.UserId, CreatedAt: time.Now().UnixMilli(), Selector: selector,
+		Date: options.Date, DM: options.DM, State: scheduledmembership.StatePending,
+	}
+	removeAt, err := p.teamRemovalTime(job, location)
+	if err != nil {
+		response.Text = err.Error()
+		return response, nil
+	}
+	if options.Date != "" && !removeAt.After(time.Now()) {
+		response.Text = fmt.Sprintf("The removal time %s has already passed; choose a later date.", teamRemovalTimeLabel(removeAt, location))
+		return response, nil
+	}
+	adminEmail := ""
+	if teamRemovalNeedsGoogle(selector, options.Except) {
+		if adminEmail, err = p.teamRemovalAdminEmail(); err != nil {
+			response.Text = err.Error()
+			return response, nil
+		}
+	}
+	if job.Exemptions, err = p.resolveTeamRemovalItems(options.Except, adminEmail); err != nil {
+		response.Text = err.Error()
+		return response, nil
+	}
+	if options.Contact != "" {
+		if job.ContactUserID, job.ContactGroupID, job.ContactLabel, err = p.resolveTeamRemovalContact(options.Contact); err != nil {
+			response.Text = err.Error()
+			return response, nil
+		}
+	}
+	estimate, err := p.teamRemovalEstimate(job, location, adminEmail)
+	if err != nil {
+		response.Text = fmt.Sprintf("Could not estimate who would be removed: %s", googleUserFacingError(err))
+		return response, nil
+	}
+	actingEmail, err := p.googleGroupActingEmail(args.UserId)
+	if err != nil {
+		response.Text = err.Error()
+		return response, nil
+	}
+	plan := googleGroupConfirmation{
+		Action: "team_scheduled_remove", UserID: args.UserId, TeamID: args.TeamId, ChannelID: channel.Id,
+		GroupEmail: selector, ActingEmail: actingEmail, MemberCount: len(estimate.Remove), ScheduledJob: &job,
+	}
+	return p.openGoogleGroupConfirmationText(args, plan, teamRemovalIntroduction(job, team, removeAt, location, estimate))
+}
+
+// teamRemovalEstimate applies the same decisions as the worker would if the
+// removal ran now, including Google account creation times.
+func (p *Plugin) teamRemovalEstimate(job scheduledmembership.Job, location *time.Location, adminEmail string) (teamRemovalEstimate, error) {
+	var estimate teamRemovalEstimate
+	rules, err := p.teamRemovalRules(job, location, adminEmail)
+	if err != nil {
+		return estimate, err
+	}
+	candidates, err := p.teamRemovalCandidates(job, adminEmail)
+	if err != nil {
+		return estimate, err
+	}
+	var lookup googleCreationTimeLookup
+	lazyLookup := func(email string) (time.Time, bool, error) {
+		if lookup == nil {
+			if lookup, err = p.googleAccountCreationTimes(adminEmail); err != nil {
+				return time.Time{}, false, err
+			}
+		}
+		return lookup(email)
+	}
+	for _, user := range candidates {
+		decision, err := p.decideTeamRemoval(rules, user, lazyLookup)
+		if err != nil {
+			return estimate, err
+		}
+		name := "@" + user.Username
+		switch decision {
+		case teamRemovalApply:
+			estimate.Remove = append(estimate.Remove, name)
+		case teamRemovalKeep:
+			estimate.Exempt = append(estimate.Exempt, name)
+		case teamRemovalUnknown:
+			estimate.Unknown = append(estimate.Unknown, name)
+		}
+	}
+	return estimate, nil
+}
+
+func teamRemovalPreviewList(names []string) string {
+	if len(names) <= teamRemovalPreviewLimit {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s, and %d more", strings.Join(names[:teamRemovalPreviewLimit], ", "), len(names)-teamRemovalPreviewLimit)
+}
+
+func teamRemovalIntroduction(job scheduledmembership.Job, team *model.Team, removeAt time.Time, location *time.Location, estimate teamRemovalEstimate) string {
+	teamName := job.TargetID
+	if team != nil {
+		teamName = team.DisplayName
+	}
+	when := "immediately after confirmation"
+	if job.Date != "" {
+		when = teamRemovalTimeLabel(removeAt, location)
+	}
+	dm := "no"
+	if job.DM {
+		contact := job.ContactLabel
+		if contact == "" {
+			contact = "you"
+		}
+		dm = "after removal; contact " + contact
+		if job.Date != "" {
+			dm = fmt.Sprintf("warning at %s (immediately if already passed) and after removal; contact %s",
+				teamRemovalTimeLabel(scheduledmembership.NoticeTime(removeAt, location), location), contact)
+		}
+	}
+	lines := []string{
+		fmt.Sprintf("Remove members from team **%s**?", strings.ReplaceAll(teamName, "*", "")),
+		"- Selection: " + teamRemovalSelectorLabel(job.Selector),
+		"- Exemptions: " + teamRemovalExemptionLabels(job.Exemptions),
+		"- Always kept: you, the contact user, bots, and deactivated accounts",
+		"- Removal: " + when,
+		"- Direct messages: " + dm,
+		"",
+		fmt.Sprintf("If run now, **%d** selected members would be removed:", len(estimate.Remove)),
+	}
+	if len(estimate.Remove) > 0 {
+		lines = append(lines, teamRemovalPreviewList(estimate.Remove))
+	}
+	if len(estimate.Exempt) > 0 {
+		lines = append(lines, "", fmt.Sprintf("**%d** selected members are kept by exemptions or as the contact:", len(estimate.Exempt)), teamRemovalPreviewList(estimate.Exempt))
+	}
+	if len(estimate.Unknown) > 0 {
+		lines = append(lines, "", fmt.Sprintf("**%d** selected members are kept because their Google account creation time could not be found:", len(estimate.Unknown)), teamRemovalPreviewList(estimate.Unknown))
+	}
+	lines = append(lines, "", "Membership and exemptions are re-evaluated when the removal runs.")
+	return strings.Join(lines, "\n")
+}
+
+func (p *Plugin) teamRemovalList(teamID string) string {
+	jobs, err := p.scheduledMembershipJobs()
+	if err != nil {
+		p.reportError("List scheduled team removals failed", "error", err)
+		return "Could not list scheduled removals. Check the server logs."
+	}
+	location, err := time.LoadLocation(scheduledmembership.TimeZone)
+	if err != nil {
+		return "Could not load the Stockholm time zone."
+	}
+	var lines []string
+	for _, job := range jobs {
+		if job.TargetType != scheduledmembership.TargetTeam || job.TargetID != teamID {
+			continue
+		}
+		when := "now"
+		if at, err := p.teamRemovalTime(job, location); err == nil && job.Date != "" {
+			when = teamRemovalTimeLabel(at, location)
+		} else if err != nil {
+			when = job.Date + " (invalid removal time setting)"
+		}
+		creator := "`" + job.CreatedBy + "`"
+		if user, appErr := p.API.GetUser(job.CreatedBy); appErr == nil && user != nil {
+			creator = "@" + user.Username
+		}
+		dm := "no DMs"
+		if job.DM {
+			dm = "DMs"
+			if job.ContactLabel != "" {
+				dm += ", contact " + job.ContactLabel
+			}
+		}
+		lines = append(lines, fmt.Sprintf("- `%s`: %s at %s, %s, state %s, created by %s. Exemptions: %s",
+			job.ID, teamRemovalSelectorLabel(job.Selector), when, dm, job.State, creator, teamRemovalExemptionLabels(job.Exemptions)))
+	}
+	if len(lines) == 0 {
+		return "No scheduled removals for this team."
+	}
+	return "#### Scheduled removals for this team\n\n" + strings.Join(lines, "\n")
+}
+
+func (p *Plugin) teamRemovalCancelCommand(args *model.CommandArgs, id string) (*model.CommandResponse, *model.AppError) {
+	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
+	job, err := p.loadScheduledMembershipJob(id)
+	if errors.Is(err, errScheduledMembershipJobNotFound) {
+		response.Text = fmt.Sprintf("Scheduled removal `%s` was not found.", strings.ReplaceAll(id, "`", "'"))
+		return response, nil
+	}
+	if err != nil {
+		p.reportError("Load scheduled team removal failed", "job_id", id, "error", err)
+		response.Text = "Could not load the scheduled removal. Check the server logs."
+		return response, nil
+	}
+	if args.TeamId == "" || args.ChannelId == "" {
+		response.Text = "Run this command in a team channel."
+		return response, nil
+	}
+	teamName := job.TargetID
+	if team, appErr := p.API.GetTeam(job.TargetID); appErr == nil && team != nil {
+		teamName = team.DisplayName
+	}
+	actingEmail, err := p.googleGroupActingEmail(args.UserId)
+	if err != nil {
+		response.Text = err.Error()
+		return response, nil
+	}
+	plan := googleGroupConfirmation{
+		Action: "team_removal_cancel", UserID: args.UserId, TeamID: args.TeamId, ChannelID: args.ChannelId,
+		GroupEmail: job.Selector, ActingEmail: actingEmail, ScheduledJobID: job.ID,
+	}
+	introduction := fmt.Sprintf("Cancel scheduled removal `%s` of %s from team **%s**? Users already removed stay removed.",
+		job.ID, teamRemovalSelectorLabel(job.Selector), strings.ReplaceAll(teamName, "*", ""))
+	return p.openGoogleGroupConfirmationText(args, plan, introduction)
+}
+
+func (p *Plugin) teamRemovalExcludeCommand(args *model.CommandArgs, id, input string) string {
+	items, err := scheduledmembership.ParseItems(scheduledmembership.SplitItems(input))
+	if err != nil {
+		return err.Error()
+	}
+	job, err := p.loadScheduledMembershipJob(id)
+	if errors.Is(err, errScheduledMembershipJobNotFound) {
+		return fmt.Sprintf("Scheduled removal `%s` was not found.", strings.ReplaceAll(id, "`", "'"))
+	}
+	if err != nil {
+		p.reportError("Load scheduled team removal failed", "job_id", id, "error", err)
+		return "Could not load the scheduled removal. Check the server logs."
+	}
+	adminEmail := ""
+	if teamRemovalNeedsGoogle(scheduledmembership.SelectorAll, items) {
+		if adminEmail, err = p.teamRemovalAdminEmail(); err != nil {
+			return err.Error()
+		}
+	}
+	resolved, err := p.resolveTeamRemovalItems(items, adminEmail)
+	if err != nil {
+		return err.Error()
+	}
+	lock, err := cluster.NewMutex(p.API, "google_groups_sync")
+	if err != nil {
+		return "Could not lock Google Group operations; retry the command."
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := lock.LockWithContext(ctx); err != nil {
+		return "Google Group operations are busy; retry the command."
+	}
+	defer lock.Unlock()
+	job, err = p.loadScheduledMembershipJob(id)
+	if errors.Is(err, errScheduledMembershipJobNotFound) {
+		return fmt.Sprintf("Scheduled removal `%s` has finished or was cancelled.", id)
+	}
+	if err != nil {
+		p.reportError("Load scheduled team removal failed", "job_id", id, "error", err)
+		return "Could not load the scheduled removal. Check the server logs."
+	}
+	before := len(job.Exemptions)
+	job.Exemptions = scheduledmembership.AppendUnique(job.Exemptions, resolved...)
+	if len(job.Exemptions) == before {
+		return "These exemptions are already part of the scheduled removal. Exemptions: " + teamRemovalExemptionLabels(job.Exemptions)
+	}
+	if err := p.saveScheduledMembershipJob(job); err != nil {
+		p.reportError("Save scheduled team removal exemptions failed", "job_id", id, "error", err)
+		return "Could not save the exemptions. Check the server logs."
+	}
+	p.auditAt(auditSyncs, fmt.Sprintf("User `%s` added exemptions to scheduled team removal `%s` (team `%s`): %s.",
+		args.UserId, job.ID, job.TargetID, teamRemovalExemptionLabels(job.Exemptions[before:])))
+	note := ""
+	if job.State == scheduledmembership.StateApplying {
+		note = " Removal is in progress; the exemptions apply to users not yet processed."
+	}
+	return fmt.Sprintf("Updated scheduled removal `%s`. Exemptions: %s.%s", job.ID, teamRemovalExemptionLabels(job.Exemptions), note)
+}
+
+// applyTeamRemovalConfirmation runs under the Google Groups operation lock.
+func (p *Plugin) applyTeamRemovalConfirmation(plan googleGroupConfirmation) (string, error) {
+	if !p.isSystemAdmin(plan.UserID) {
+		return "", fmt.Errorf("only system admins can manage scheduled team removals")
+	}
+	if plan.Action == "team_removal_cancel" {
+		job, err := p.loadScheduledMembershipJob(plan.ScheduledJobID)
+		if errors.Is(err, errScheduledMembershipJobNotFound) {
+			return "", fmt.Errorf("the scheduled removal has already finished or was cancelled")
+		}
+		if err != nil {
+			return "", err
+		}
+		if err := p.deleteScheduledMembershipJob(job.ID); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Cancelled scheduled removal `%s`. Users already removed stay removed.", job.ID), nil
+	}
+	if plan.ScheduledJob == nil {
+		return "", fmt.Errorf("invalid scheduled removal")
+	}
+	job := *plan.ScheduledJob
+	if !model.IsValidId(job.ID) || job.TargetID != plan.TeamID || job.CreatedBy != plan.UserID {
+		return "", fmt.Errorf("invalid scheduled removal")
+	}
+	if message := p.googleGroupTeamPermissionMessage(plan.UserID, plan.TeamID, model.PermissionRemoveUserFromTeam, "remove"); message != "" {
+		return "", fmt.Errorf("%s", message)
+	}
+	channel, appErr := p.googleGroupSyncChannel(&model.CommandArgs{TeamId: plan.TeamID, ChannelId: plan.ChannelID})
+	if appErr != nil {
+		return "", fmt.Errorf("load channel: %s", appErr.Error())
+	}
+	if channel == nil {
+		return "", fmt.Errorf("the channel is no longer active")
+	}
+	if err := p.requireGoogleSyncChannelMember(channel.Id, plan.UserID); err != nil {
+		return "", err
+	}
+	team, appErr := p.API.GetTeam(plan.TeamID)
+	if appErr != nil {
+		return "", fmt.Errorf("load team: %s", appErr.Error())
+	}
+	if team == nil || team.DeleteAt != 0 {
+		return "", fmt.Errorf("the team is no longer active")
+	}
+	location, err := time.LoadLocation(scheduledmembership.TimeZone)
+	if err != nil {
+		return "", err
+	}
+	job.CreatedAt = time.Now().UnixMilli()
+	job.State = scheduledmembership.StatePending
+	removeAt, err := p.teamRemovalTime(job, location)
+	if err != nil {
+		return "", err
+	}
+	if job.Date != "" && !removeAt.After(time.Now()) {
+		return "", fmt.Errorf("the removal time has passed; run the command again with a later date")
+	}
+	if err := p.saveScheduledMembershipJob(job); err != nil {
+		return "", err
+	}
+	p.wakeTeamRemovalWorker()
+	when := "now"
+	if job.Date != "" {
+		when = "at " + teamRemovalTimeLabel(removeAt, location)
+	}
+	return fmt.Sprintf("Scheduled removal `%s` of %s from team %s will run %s. Manage it with `/google group team remove --admin list|cancel|exclude`.",
+		job.ID, teamRemovalSelectorLabel(job.Selector), team.DisplayName, when), nil
+}

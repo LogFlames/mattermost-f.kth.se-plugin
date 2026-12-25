@@ -56,6 +56,13 @@ type configuration struct {
 	GoogleGroupsTeamSyncAddedDMText          string
 	GoogleGroupChannelTeamAdminThreshold     int
 	GoogleGroupChannelSystemAdminThreshold   int
+	GoogleGroupsTeamRemovalTime              string
+	GoogleGroupsTeamRemovalWarningDMText     string
+	GoogleGroupsTeamRemovalDMText            string
+
+	// teamRemovalSettingsError keeps the plugin activatable while scheduled
+	// removals fail closed until the settings are repaired.
+	teamRemovalSettingsError error
 }
 
 func (c *configuration) Clone() *configuration {
@@ -77,6 +84,7 @@ type Plugin struct {
 	googleSyncWake          chan struct{}
 	googleHourlyWake        chan struct{}
 	googleUsergroupSyncWake chan struct{}
+	teamRemovalWake         chan struct{}
 	pluginBot               model.Bot
 	workers                 *worker.Group
 	reporter                reporting.Reporter
@@ -106,6 +114,12 @@ func (p *Plugin) setConfiguration(config *configuration) {
 	if p.googleSyncWake != nil {
 		select {
 		case p.googleSyncWake <- struct{}{}:
+		default:
+		}
+	}
+	if p.teamRemovalWake != nil {
+		select {
+		case p.teamRemovalWake <- struct{}{}:
 		default:
 		}
 	}
@@ -188,6 +202,10 @@ func (p *Plugin) OnConfigurationChange() error {
 		(!strings.Contains(text, "{{team}}") || !strings.Contains(text, "{{creator}}")) {
 		return fmt.Errorf("Google Groups team sync added DM text must contain {{team}} and {{creator}}")
 	}
+	config.teamRemovalSettingsError = validateTeamRemovalSettings(config)
+	if config.teamRemovalSettingsError != nil {
+		p.API.LogError("Invalid scheduled team removal settings; scheduled removals are paused", "error", config.teamRemovalSettingsError.Error())
+	}
 	p.configurationLock.RLock()
 	old := p.configuration
 	p.configurationLock.RUnlock()
@@ -226,6 +244,8 @@ func (p *Plugin) OnActivate() error {
 	hourlyWake := p.googleHourlyWake
 	p.googleUsergroupSyncWake = make(chan struct{}, 1)
 	usergroupWake := p.googleUsergroupSyncWake
+	p.teamRemovalWake = make(chan struct{}, 1)
+	teamRemovalWake := p.teamRemovalWake
 	p.configurationLock.Unlock()
 	p.workers = worker.Start(context.Background(),
 		func(ctx context.Context) { p.runContinuousGoogleGroupSyncs(ctx, wake) },
@@ -233,6 +253,7 @@ func (p *Plugin) OnActivate() error {
 			p.runGoogleUsergroupSyncWorker(ctx, usergroupWake, location, nextGoogleUsergroupSyncRun(time.Now(), location))
 		},
 		func(ctx context.Context) { p.runHourlyGoogleGroupWorker(ctx, hourlyWake) },
+		func(ctx context.Context) { p.runTeamRemovalWorker(ctx, teamRemovalWake, location) },
 	)
 	return nil
 }
@@ -289,7 +310,7 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 		expanded.Command = "/google group " + strings.Join(fields[1:], " ")
 		response, err := p.googleGroupCommand(&expanded)
 		if response != nil && strings.HasPrefix(response.Text, "Usage: `/google group") {
-			response.Text = strings.Replace(response.Text, "/google group", "/ggroup", 1)
+			response.Text = strings.ReplaceAll(response.Text, "/google group", "/ggroup")
 		}
 		return response, err
 	default:
@@ -303,7 +324,7 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	config := p.getConfiguration()
 	if r.URL.Path != "/google-groups/syncs" &&
 		((r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
-			(r.URL.Path == "/google-groups/syncs/stop" && !config.ChannelSyncEnabled)) {
+			((r.URL.Path == "/google-groups/syncs/stop" || r.URL.Path == "/google-groups/removals/cancel") && !config.ChannelSyncEnabled)) {
 		http.Error(w, "This Google Groups feature is disabled.", http.StatusServiceUnavailable)
 		return
 	}
@@ -312,7 +333,7 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.serveGoogleGroupConfirmation(w, r)
 	case "/google-groups/syncs":
 		p.serveGoogleGroupSyncOverview(w, r)
-	case "/google-groups/syncs/stop", "/google-groups/usergroup-syncs/run":
+	case "/google-groups/syncs/stop", "/google-groups/usergroup-syncs/run", "/google-groups/removals/cancel":
 		p.serveGoogleGroupSyncAction(w, r)
 	default:
 		http.NotFound(w, r)

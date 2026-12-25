@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/scheduledmembership"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 )
@@ -24,9 +26,22 @@ type googleGroupSyncConsoleEntry struct {
 	RecordHash     string `json:"record_hash"`
 }
 
+type scheduledRemovalConsoleEntry struct {
+	ID          string `json:"id"`
+	TeamName    string `json:"team_name"`
+	Selection   string `json:"selection"`
+	Exemptions  string `json:"exemptions"`
+	ScheduledAt int64  `json:"scheduled_at"`
+	State       string `json:"state"`
+	DM          bool   `json:"dm"`
+	Contact     string `json:"contact,omitempty"`
+	CreatorName string `json:"creator_name"`
+}
+
 type googleGroupSyncOverview struct {
-	Syncs []googleGroupSyncConsoleEntry `json:"syncs"`
-	Cycle string                        `json:"cycle"`
+	Syncs    []googleGroupSyncConsoleEntry  `json:"syncs"`
+	Removals []scheduledRemovalConsoleEntry `json:"removals"`
+	Cycle    string                         `json:"cycle"`
 }
 
 func (p *Plugin) serveGoogleGroupSyncOverview(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +96,13 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 		ChannelID  string `json:"channel_id"`
 		GroupEmail string `json:"group_email"`
 		RecordHash string `json:"record_hash"`
+		ID         string `json:"id"`
+	}
+	if r.URL.Path == "/google-groups/removals/cancel" {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&target); err != nil || !model.IsValidId(target.ID) {
+			fail(http.StatusBadRequest, "Specify the scheduled removal to cancel.")
+			return
+		}
 	}
 	if r.URL.Path == "/google-groups/syncs/stop" {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&target); err != nil ||
@@ -105,8 +127,26 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 
 	config := p.getConfiguration()
 	if (r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
-		(r.URL.Path == "/google-groups/syncs/stop" && !config.ChannelSyncEnabled) {
+		(r.URL.Path != "/google-groups/usergroup-syncs/run" && !config.ChannelSyncEnabled) {
 		fail(http.StatusServiceUnavailable, "This Google Groups feature is disabled.")
+		return
+	}
+	if r.URL.Path == "/google-groups/removals/cancel" {
+		job, err := p.loadScheduledMembershipJob(target.ID)
+		if errors.Is(err, errScheduledMembershipJobNotFound) {
+			fail(http.StatusConflict, "The scheduled removal has already finished or was cancelled. Refresh the overview.")
+			return
+		}
+		if err == nil {
+			err = p.deleteScheduledMembershipJob(job.ID)
+		}
+		if err != nil {
+			p.reportError("Cancel scheduled team removal failed", "job_id", target.ID, "error", err)
+			fail(http.StatusInternalServerError, "Could not cancel the scheduled removal. Please retry.")
+			return
+		}
+		p.auditAt(auditSyncs, fmt.Sprintf("User `%s` cancelled scheduled team removal `%s` (team `%s`).", userID, job.ID, job.TargetID))
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": "Scheduled removal cancelled. Users already removed stay removed."})
 		return
 	}
 	if r.URL.Path == "/google-groups/usergroup-syncs/run" {
@@ -214,5 +254,42 @@ func (p *Plugin) googleGroupSyncsForConsole() (*googleGroupSyncOverview, error) 
 		}
 		entries = append(entries, entry)
 	}
-	return &googleGroupSyncOverview{Syncs: entries, Cycle: cycle}, nil
+	removals, err := p.scheduledRemovalsForConsole()
+	if err != nil {
+		return nil, err
+	}
+	return &googleGroupSyncOverview{Syncs: entries, Removals: removals, Cycle: cycle}, nil
+}
+
+func (p *Plugin) scheduledRemovalsForConsole() ([]scheduledRemovalConsoleEntry, error) {
+	jobs, err := p.scheduledMembershipJobs()
+	if err != nil {
+		return nil, err
+	}
+	location, err := time.LoadLocation(scheduledmembership.TimeZone)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]scheduledRemovalConsoleEntry, 0, len(jobs))
+	for _, job := range jobs {
+		if job.TargetType != scheduledmembership.TargetTeam || job.Action != scheduledmembership.ActionRemove {
+			continue
+		}
+		entry := scheduledRemovalConsoleEntry{
+			ID: job.ID, TeamName: job.TargetID, Selection: teamRemovalSelectorLabel(job.Selector),
+			Exemptions: teamRemovalExemptionLabels(job.Exemptions), State: job.State, DM: job.DM, Contact: job.ContactLabel,
+			CreatorName: job.CreatedBy,
+		}
+		if at, err := p.teamRemovalTime(job, location); err == nil {
+			entry.ScheduledAt = at.UnixMilli()
+		}
+		if team, appErr := p.API.GetTeam(job.TargetID); appErr == nil && team != nil {
+			entry.TeamName = team.DisplayName
+		}
+		if user, appErr := p.API.GetUser(job.CreatedBy); appErr == nil && user != nil {
+			entry.CreatorName = user.Username
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
 }

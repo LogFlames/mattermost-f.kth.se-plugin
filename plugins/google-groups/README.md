@@ -40,6 +40,34 @@ Direct and nested (indirect) group members are included; only users are
 added, never groups. Channel additions only include users already in the team.
 An active sync may add removed users again.
 
+### Scheduled team removal (system admins)
+
+`/google group team remove <group>|@all {options}` removes the group's users,
+or every team member with `@all`, now or on a date. Run
+`/google group team remove --admin` for the full help.
+
+| Option | Effect |
+|---|---|
+| `except:[g:<group>,u:<username>,mm_createat:YYYY-MM-DD,g_creationtime:YYYY-MM-DD]` | Keep Google Group members (including nested), a user, or accounts created in Mattermost or Google on or after the date. |
+| `at:YYYY-MM-DD` | Remove at **Scheduled team removal time** (Stockholm) on that date. |
+| `dm:true` | DM users one week before removal (immediately if sooner) and after removal. |
+| `contact:@user` or `contact:@usergroup` | Who the DMs refer to; defaults to the creator. Requires `dm:true`. |
+
+Example for a year team, keeping new students and the board:
+`/google group team remove @all {except:[g:year-27,g:styrelsen,g_creationtime:2027-07-01],at:2027-10-01,dm:true,contact:@helpdesk}`
+
+- You, the contact user, bots, and deactivated accounts are never removed.
+  The confirmation lists who would be removed, who is kept by exemptions,
+  and who is kept because no Google account creation time was found, as if
+  the removal ran now. Everything is re-evaluated when the removal runs.
+- `--admin list`, `--admin cancel ID`, and `--admin exclude ID ITEM...`
+  (adds exemptions; existing ones cannot be removed) manage scheduled
+  removals. The System Console overview can also cancel them.
+- If the warning could not be sent before the removal time, the removal still
+  runs and only the removal DM is sent. A removal that cannot start within 24
+  hours of its time is cancelled and reported. Users without a Google account
+  are kept when `g_creationtime` is used.
+
 ### Recurring syncs
 
 | Command | Effect |
@@ -99,6 +127,7 @@ managers can use this without admin rights.
 | Team `add`/`remove` | Team or system admins who are members of the channel they run it in and have permission to add/remove team members. |
 | `sync start`, `sync now`, `sync list` | Team or system admins who are members of the current channel. Channel syncs also need channel member-management permission, team syncs need team add permission. `sync list` also needs access to every listed group. |
 | `sync stop` | The sync creator or a team/system admin, from the target channel (or any team channel for team syncs). No Google access needed. |
+| `@all`, removal options, `--admin` | System admins only; scheduled removals are cancelled if the creator stops being one. |
 | Deadline more than one year ahead (UTC) | System admins only. |
 | Groups above **Team admin group size threshold** (default 30) | Team or system admins. |
 | Groups above **System admin group size threshold** (default 100) | System admins only. |
@@ -179,8 +208,12 @@ access is restored or the sync expires.
 - **Channel sync addition DM**, **Team sync addition DM**: required
   placeholders `{{channel}}` or `{{team}}`, and `{{creator}}`; the optional
   `{{group}}` is appended if missing. Empty uses the default text.
+- **Scheduled team removal time** (default `14:00`, Stockholm), **Scheduled
+  team removal warning DM** (`{{team}}`, `{{date}}`, `{{contact}}`), and
+  **Scheduled team removal DM** (`{{team}}`, `{{contact}}`). Invalid values
+  pause scheduled removals and are reported in the server log.
 - **Configured team and channel syncs**: the system admin overview, grouped by
-  team, including expired syncs awaiting cleanup.
+  team, including expired syncs awaiting cleanup, and scheduled removals.
 
 **Usergroup sync**
 
