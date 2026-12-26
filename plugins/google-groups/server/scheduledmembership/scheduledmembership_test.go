@@ -16,7 +16,7 @@ func stockholm(t *testing.T) *time.Location {
 }
 
 func TestParseOptions(t *testing.T) {
-	options, err := ParseOptions("{except:[g:year-27, u:@Alice, mm_createat:2026-08-01, u:alice],at:2027-10-01,dm:true,contact:@helpdesk}")
+	options, err := ParseOptions("{except:[g:year-27, u:@Alice, mm_createat_after:2026-08-01, u:alice],at:2027-10-01,dm:true,contact:@helpdesk}")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestParseOptions(t *testing.T) {
 		"{dm:yes}":                      "true or false",
 		"{except:g:group}":              "must be a list",
 		"{except:[x:value]}":            "unknown exemption type",
-		"{except:[mm_createat:soon]}":   "YYYY-MM-DD",
+		"{except:[mm_createat_after:soon]}": "YYYY-MM-DD",
 		"{except:[[g:group]]}":          "",
 	} {
 		if _, err := ParseOptions(input); err == nil || !strings.Contains(err.Error(), wantErr) {

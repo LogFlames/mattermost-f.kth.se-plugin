@@ -50,7 +50,7 @@ func teamRemovalAdminUsage() string {
 		"Removes members of this team, now or on a scheduled date. `@all` selects every team member. You, bots, and deactivated accounts are never removed.",
 		"",
 		"Options (comma-separated inside braces, all optional):",
-		"- `except:[ITEM,...]` keeps matching users. Items: `g:GROUP` (Google Group members, including nested groups), `u:USERNAME`, `mm_createat:YYYY-MM-DD` (Mattermost accounts created on or after the date), `g_creationtime:YYYY-MM-DD` (Google accounts created on or after the date).",
+		"- `except:[ITEM,...]` keeps matching users. Items: `g:GROUP` (Google Group members, including nested groups), `u:USERNAME`, `mm_createat_after:YYYY-MM-DD` (Mattermost accounts created on or after the date), `g_creationtime_after:YYYY-MM-DD` (Google accounts created on or after the date).",
 		"- `at:YYYY-MM-DD` removes at the configured time (Stockholm time) on that date instead of now.",
 		"- `dm:true` sends a direct message one week before removal (immediately if sooner) and another after removal.",
 		"- `contact:@USERNAME` or `contact:@USER_GROUP` is who the messages direct users to. Requires `dm:true`; defaults to you.",
@@ -62,7 +62,7 @@ func teamRemovalAdminUsage() string {
 		"- `/google group team remove --admin cancel ID`",
 		"- `/google group team remove --admin exclude ID ITEM [ITEM...]` adds exemptions.",
 		"",
-		"Example: `/google group team remove @all {except:[g:year-27,u:username,mm_createat:2026-08-01],at:2027-10-01,dm:true,contact:@helpdesk}`",
+		"Example: `/google group team remove @all {except:[g:year-27,u:username,mm_createat_after:2026-08-01],at:2027-10-01,dm:true,contact:@helpdesk}`",
 	}, "\n")
 }
 

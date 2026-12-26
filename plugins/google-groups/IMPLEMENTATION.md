@@ -100,7 +100,7 @@ post so the original command stays visible.
   and retries after five minutes; users without an organization address or
   Google account are counted as unknown and kept.
 - The confirmation preview uses the same decision as the worker. When any
-  member depends on `g_creationtime`, it lists all Workspace users once
+  member depends on `g_creationtime_after`, it lists all Workspace users once
   (`users.list`, `customer=my_customer`, primary emails and aliases) instead of
   looking each member up; the worker looks users up one at a time per page.
 - Invalid removal settings are stored as `teamRemovalSettingsError` in the

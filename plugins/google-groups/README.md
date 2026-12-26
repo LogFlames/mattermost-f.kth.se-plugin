@@ -48,13 +48,13 @@ or every team member with `@all`, now or on a date. Run
 
 | Option | Effect |
 |---|---|
-| `except:[g:<group>,u:<username>,mm_createat:YYYY-MM-DD,g_creationtime:YYYY-MM-DD]` | Keep Google Group members (including nested), a user, or accounts created in Mattermost or Google on or after the date. |
+| `except:[g:<group>,u:<username>,mm_createat_after:YYYY-MM-DD,g_creationtime_after:YYYY-MM-DD]` | Keep Google Group members (including nested), a user, or accounts created in Mattermost or Google on or after the date. |
 | `at:YYYY-MM-DD` | Remove at **Scheduled team removal time** (Stockholm) on that date. |
 | `dm:true` | DM users one week before removal (immediately if sooner) and after removal. |
 | `contact:@user` or `contact:@usergroup` | Who the DMs refer to; defaults to the creator. Requires `dm:true`. |
 
 Example for a year team, keeping new students and the board:
-`/google group team remove @all {except:[g:year-27,g:styrelsen,g_creationtime:2027-07-01],at:2027-10-01,dm:true,contact:@helpdesk}`
+`/google group team remove @all {except:[g:year-27,g:styrelsen,g_creationtime_after:2027-07-01],at:2027-10-01,dm:true,contact:@helpdesk}`
 
 - You, the contact user, bots, and deactivated accounts are never removed.
   The confirmation lists who would be removed, who is kept by exemptions,
@@ -66,7 +66,7 @@ Example for a year team, keeping new students and the board:
 - If the warning could not be sent before the removal time, the removal still
   runs and only the removal DM is sent. A removal that cannot start within 24
   hours of its time is cancelled and reported. Users without a Google account
-  are kept when `g_creationtime` is used.
+  are kept when `g_creationtime_after` is used.
 
 ### Recurring syncs
 

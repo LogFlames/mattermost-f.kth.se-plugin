@@ -115,7 +115,7 @@ func TestTeamRemovalAdminOptionsRequireSystemAdmin(t *testing.T) {
 		t.Fatalf("system admin usage should mention --admin: %q", response.Text)
 	}
 	args.Command = "/google group team remove --admin"
-	if response, _ := p.googleGroupTeamCommand(args); !strings.Contains(response.Text, "g_creationtime") {
+	if response, _ := p.googleGroupTeamCommand(args); !strings.Contains(response.Text, "g_creationtime_after") {
 		t.Fatalf("system admin help should describe options: %q", response.Text)
 	}
 }
@@ -130,7 +130,7 @@ func TestTeamRemovalAdminUsageSurvivesSlackLinkParsing(t *testing.T) {
 func TestTeamRemovalImmediateRemovalWithDirectMessages(t *testing.T) {
 	p, api := newTeamRemovalTestPlugin(t)
 	args := &model.CommandArgs{
-		Command: "/google group team remove @all {except:[u:kept,mm_createat:2026-08-01],dm:true,contact:@helper}",
+		Command: "/google group team remove @all {except:[u:kept,mm_createat_after:2026-08-01],dm:true,contact:@helper}",
 		UserId:  "admin", TeamId: "team", ChannelId: "channel", TriggerId: "trigger",
 	}
 	response, appErr := p.googleGroupTeamCommand(args)
@@ -194,7 +194,7 @@ func TestTeamRemovalPreviewChecksGoogleCreationTimes(t *testing.T) {
 		return http.StatusNotFound, `{}`
 	})
 	args := &model.CommandArgs{
-		Command: "/google group team remove @all {except:[g_creationtime:2026-08-01]}",
+		Command: "/google group team remove @all {except:[g_creationtime_after:2026-08-01]}",
 		UserId:  "admin", TeamId: "team", ChannelId: "channel", TriggerId: "trigger",
 	}
 	if response, appErr := p.googleGroupTeamCommand(args); appErr != nil || api.dialog.TriggerId == "" {

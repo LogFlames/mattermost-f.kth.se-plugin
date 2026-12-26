@@ -15,8 +15,8 @@ const (
 
 	KindGroup               = "g"
 	KindUser                = "u"
-	KindMattermostCreatedAt = "mm_createat"
-	KindGoogleCreationTime  = "g_creationtime"
+	KindMattermostCreatedAt = "mm_createat_after"
+	KindGoogleCreationTime  = "g_creationtime_after"
 
 	dateLayout = "2006-01-02"
 )
@@ -45,7 +45,7 @@ type Options struct {
 }
 
 // ParseOptions parses a block such as
-// {except:[g:group,u:name,mm_createat:2026-08-01],at:2027-10-01,dm:true,contact:@user}.
+// {except:[g:group,u:name,mm_createat_after:2026-08-01],at:2027-10-01,dm:true,contact:@user}.
 func ParseOptions(input string) (Options, error) {
 	var options Options
 	input = strings.TrimSpace(input)
@@ -145,7 +145,7 @@ func splitTopLevel(input string) ([]string, error) {
 	return append(entries, input[start:]), nil
 }
 
-// ParseItems parses exemptions such as g:group, u:@name, or mm_createat:2026-08-01.
+// ParseItems parses exemptions such as g:group, u:@name, or mm_createat_after:2026-08-01.
 func ParseItems(parts []string) ([]Item, error) {
 	items := make([]Item, 0, len(parts))
 	for _, part := range parts {
@@ -168,7 +168,7 @@ func ParseItem(input string) (Item, error) {
 	kind, value, ok := strings.Cut(input, ":")
 	value = strings.TrimSpace(value)
 	if !ok || value == "" {
-		return Item{}, fmt.Errorf("exemption %q must be one of `g:GROUP`, `u:USERNAME`, `mm_createat:YYYY-MM-DD`, or `g_creationtime:YYYY-MM-DD`", input)
+		return Item{}, fmt.Errorf("exemption %q must be one of `g:GROUP`, `u:USERNAME`, `mm_createat_after:YYYY-MM-DD`, or `g_creationtime_after:YYYY-MM-DD`", input)
 	}
 	if strings.IndexFunc(value, invalidNameRune) >= 0 {
 		return Item{}, fmt.Errorf("exemption %q contains invalid characters", input)
@@ -185,7 +185,7 @@ func ParseItem(input string) (Item, error) {
 			return Item{}, fmt.Errorf("exemption %q: %w", input, err)
 		}
 	default:
-		return Item{}, fmt.Errorf("unknown exemption type %q; use g:, u:, mm_createat:, or g_creationtime:", kind)
+		return Item{}, fmt.Errorf("unknown exemption type %q; use g:, u:, mm_createat_after:, or g_creationtime_after:", kind)
 	}
 	return Item{Kind: kind, Value: value}, nil
 }
