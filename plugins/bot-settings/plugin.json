@@ -25,7 +25,7 @@
                 "key": "general",
                 "title": "General",
                 "settings": [
-                    {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional operational error reports, posted by the selected bot. Give it access to this channel; full diagnostics remain in the server log."}
+                    {"key": "ErrorChannelID", "display_name": "Error reporting channel", "type": "custom", "help_text": "Optional operational error reports for this plugin, posted by the selected bot. Give it access to this channel; full diagnostics remain in the server log."}
                 ]
             },
             {
