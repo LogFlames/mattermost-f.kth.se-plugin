@@ -55,6 +55,23 @@ func TestParseOptions(t *testing.T) {
 	}
 }
 
+func TestParseUsernames(t *testing.T) {
+	names, err := ParseUsernames("@Alice, @bob  @alice,@carol.d @users")
+	if err != nil || strings.Join(names, " ") != "alice bob carol.d users" {
+		t.Fatalf("ParseUsernames = %v, %v", names, err)
+	}
+	for input, wantErr := range map[string]string{
+		"":            "at least one",
+		"@alice,bob":  "not a user",
+		"@":           "not a user",
+		"@alice,@all": "cannot be combined",
+	} {
+		if _, err := ParseUsernames(input); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("ParseUsernames(%q) error = %v, want %q", input, err, wantErr)
+		}
+	}
+}
+
 func TestAppendUniqueKeepsExistingItems(t *testing.T) {
 	existing := []Item{{Kind: KindUser, Value: "id1", Label: "@alice"}}
 	items, err := ParseItems(SplitItems("u:ID1, g:board  g:Board"))

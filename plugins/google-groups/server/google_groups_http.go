@@ -276,7 +276,7 @@ func (p *Plugin) scheduledRemovalsForConsole() ([]scheduledRemovalConsoleEntry, 
 			continue
 		}
 		entry := scheduledRemovalConsoleEntry{
-			ID: job.ID, TeamName: job.TargetID, Selection: teamRemovalSelectorLabel(job.Selector),
+			ID: job.ID, TeamName: job.TargetID, Selection: teamRemovalSelectorLabel(job),
 			Exemptions: teamRemovalExemptionLabels(job.Exemptions), State: job.State, DM: job.DM, Contact: job.ContactLabel,
 			CreatorName: job.CreatedBy,
 		}

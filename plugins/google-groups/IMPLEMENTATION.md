@@ -92,6 +92,12 @@ post so the original command stays visible.
   creator, not a bot) and exemptions are reloaded each batch, so `exclude`
   takes effect for unprocessed users. Warnings are at least once; removal DMs
   at most once.
+- Listed-user removals store selector `@users` and resolved user IDs in
+  `Targets`, so renames do not change the selection. `include` only changes
+  `pending` jobs, re-checked under the lock when confirmed, because each phase
+  snapshots its candidates; users added later would miss the warning.
+- Users who left the team are skipped, not failures, including when a removal
+  fails because the user left after the membership check.
 - `Next` decides the step: once the removal time is reached, unsent warnings
   are skipped. A job that has not started removing expires 24 hours after its
   time; a started removal may finish within seven days.

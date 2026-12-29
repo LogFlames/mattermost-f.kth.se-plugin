@@ -42,9 +42,10 @@ An active sync may add removed users again.
 
 ### Scheduled team removal (system admins)
 
-`/google group team remove <group>|@all {options}` removes the group's users,
-or every team member with `@all`, now or on a date. Run
-`/google group team remove --admin` for the full help.
+`/google group team remove <group>|@all|@user1,@user2 {options}` removes the
+group's users, every team member with `@all`, or the listed users, now or on a
+date. Unknown usernames are rejected; listed users who are not team members
+are skipped. Run `/google group team remove --admin` for the full help.
 
 | Option | Effect |
 |---|---|
@@ -62,7 +63,9 @@ Example for a year team, keeping new students and the board:
   the removal ran now. Everything is re-evaluated when the removal runs.
 - `--admin list`, `--admin cancel ID`, and `--admin exclude ID ITEM...`
   (adds exemptions; existing ones cannot be removed) manage scheduled
-  removals. The System Console overview can also cancel them.
+  removals. `--admin include ID @user...` adds users to a removal of listed
+  users before its warnings or removal start. The System Console overview can
+  also cancel them.
 - If the warning could not be sent before the removal time, the removal still
   runs and only the removal DM is sent. A removal that cannot start within 24
   hours of its time is cancelled and reported. Users without a Google account

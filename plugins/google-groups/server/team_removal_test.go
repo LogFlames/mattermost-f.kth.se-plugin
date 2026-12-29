@@ -98,6 +98,7 @@ func TestTeamRemovalAdminOptionsRequireSystemAdmin(t *testing.T) {
 	api.channelMembers["official"] = &model.ChannelMember{ChannelId: "channel", UserId: "official"}
 	for _, command := range []string{
 		"/google group team remove @all",
+		"/google group team remove @official",
 		"/google group team remove group@example.org {at:2030-01-01}",
 		"/google group team remove --admin",
 		"/google group team remove --admin cancel " + model.NewId(),
@@ -253,6 +254,185 @@ func TestTeamRemovalWarnsThenAcceptsAddedExemptions(t *testing.T) {
 	}
 }
 
+func setupTeamRemovalExemptionGoogle(t *testing.T, p *Plugin) {
+	t.Helper()
+	p.configuration.GoogleGroupsSyncServiceAccountKey = setupGoogleTestTransport(t, func(request *http.Request) (int, string) {
+		switch {
+		case request.URL.Host == "oauth2.googleapis.com":
+			return http.StatusOK, `{"access_token":"token","expires_in":3600}`
+		case request.URL.Path == "/admin/directory/v1/groups/board@example.org":
+			return http.StatusOK, `{"id":"board-id","email":"board@example.org"}`
+		case request.URL.Path == "/admin/directory/v1/groups/board-id/members":
+			if request.URL.Query().Get("includeDerivedMembership") != "true" {
+				t.Error("exempt group lookup did not include nested members")
+			}
+			return http.StatusOK, `{"members":[{"email":"official@example.org","type":"USER"}]}`
+		case request.URL.Path == "/admin/directory/v1/groups/missing@example.org":
+			return http.StatusNotFound, `{}`
+		case request.URL.Path == "/admin/directory/v1/groups/forbidden@example.org":
+			return http.StatusOK, `{"id":"forbidden-id","email":"forbidden@example.org"}`
+		case request.URL.Path == "/admin/directory/v1/groups/forbidden-id/members":
+			return http.StatusForbidden, `{}`
+		case request.URL.Path == "/admin/directory/v1/users/helper@example.org":
+			return http.StatusOK, `{"creationTime":"2026-09-01T00:00:00Z"}`
+		case request.URL.Path == "/admin/directory/v1/users/old@example.org":
+			return http.StatusOK, `{"creationTime":"2025-01-01T00:00:00Z"}`
+		default:
+			t.Errorf("unexpected Google request: %s", request.URL)
+			return http.StatusNotFound, `{}`
+		}
+	})
+}
+
+func TestTeamRemovalRejectsInvalidExemptions(t *testing.T) {
+	for _, test := range []struct {
+		name, item, want string
+	}{
+		{"missing group", "g:missing", "could not read Google Group"},
+		{"unreadable group members", "g:forbidden", "could not read Google Group"},
+		{"invalid group address", "g:bad@@example.org", "valid Google Group"},
+		{"missing user", "u:@missing", "could not find an active Mattermost user"},
+		{"deactivated user", "u:inactive", "could not find an active Mattermost user"},
+		{"invalid Mattermost date", "mm_createat_after:2026-02-30", "YYYY-MM-DD"},
+		{"invalid Google date", "g_creationtime_after:2026-02-30", "YYYY-MM-DD"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p, api := newTeamRemovalTestPlugin(t)
+			setupTeamRemovalExemptionGoogle(t, p)
+			api.usersByName["inactive"] = &model.User{Id: "inactive", Username: "inactive", DeleteAt: 1}
+			job := scheduledmembership.Job{
+				ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam,
+				TargetID: "team", CreatedBy: "admin", Selector: scheduledmembership.SelectorAll,
+				State:      scheduledmembership.StatePending,
+				Exemptions: []scheduledmembership.Item{{Kind: scheduledmembership.KindUser, Value: "helper", Label: "@helper"}},
+			}
+			if err := p.saveScheduledMembershipJob(job); err != nil {
+				t.Fatal(err)
+			}
+			commands := []string{
+				"/google group team remove @all {except:[u:kept," + test.item + "]}",
+				"/google group team remove --admin exclude " + job.ID + " u:kept," + test.item,
+			}
+			for _, command := range commands {
+				args := &model.CommandArgs{Command: command, UserId: "admin", TeamId: "team", ChannelId: "channel", TriggerId: "trigger"}
+				response, appErr := p.googleGroupTeamCommand(args)
+				if appErr != nil || response == nil || !strings.Contains(response.Text, test.want) {
+					t.Fatalf("%s: response=%+v err=%v, want %q", command, response, appErr, test.want)
+				}
+				if api.dialog.TriggerId != "" {
+					t.Fatalf("%s opened a confirmation for invalid exemptions", command)
+				}
+				stored, err := p.loadScheduledMembershipJob(job.ID)
+				if err != nil || !slices.Equal(stored.Exemptions, job.Exemptions) {
+					t.Fatalf("%s changed exemptions: %+v, %v", command, stored.Exemptions, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTeamRemovalAddedGroupAndDateExemptionsApply(t *testing.T) {
+	p, api := newTeamRemovalTestPlugin(t)
+	setupTeamRemovalExemptionGoogle(t, p)
+	old := &model.User{Id: "old", Username: "old", Email: "old@example.org", CreateAt: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()}
+	api.teamUsers = append(api.teamUsers, old)
+	api.usersByID[old.Id] = old
+	api.usersByName[old.Username] = old
+	api.teamMembers[old.Id] = &model.TeamMember{TeamId: "team", UserId: old.Id}
+	job := scheduledmembership.Job{
+		ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam,
+		TargetID: "team", ChannelID: "channel", CreatedBy: "admin", CreatedAt: time.Now().UnixMilli(),
+		Selector: scheduledmembership.SelectorAll, State: scheduledmembership.StatePending,
+	}
+	if err := p.saveScheduledMembershipJob(job); err != nil {
+		t.Fatal(err)
+	}
+	args := &model.CommandArgs{
+		Command: "/google group team remove --admin exclude " + job.ID + " u:@Kept,u:kept g:board mm_createat_after:2026-08-01 g_creationtime_after:2026-08-01",
+		UserId:  "admin", TeamId: "team", ChannelId: "channel",
+	}
+	response, appErr := p.googleGroupTeamCommand(args)
+	if appErr != nil || response == nil || !strings.Contains(response.Text, "Updated scheduled removal") {
+		t.Fatalf("adding exemptions: response=%+v err=%v", response, appErr)
+	}
+	stored, err := p.loadScheduledMembershipJob(job.ID)
+	want := []scheduledmembership.Item{
+		{Kind: scheduledmembership.KindUser, Value: "kept", Label: "@kept"},
+		{Kind: scheduledmembership.KindGroup, Value: "board@example.org"},
+		{Kind: scheduledmembership.KindMattermostCreatedAt, Value: "2026-08-01"},
+		{Kind: scheduledmembership.KindGoogleCreationTime, Value: "2026-08-01"},
+	}
+	if err != nil || !slices.Equal(stored.Exemptions, want) {
+		t.Fatalf("stored exemptions = %+v, err=%v, want %+v", stored.Exemptions, err, want)
+	}
+	p.runTeamRemovals(t.Context(), stockholmLocation(t), map[string]string{})
+	if !slices.Equal(api.teamRemoved, []string{"old"}) {
+		t.Fatalf("removed = %v, want only old", api.teamRemoved)
+	}
+	if _, err := p.loadScheduledMembershipJob(job.ID); err == nil {
+		t.Fatal("completed removal should be deleted")
+	}
+}
+
+func TestTeamRemovalGroupExemptionFailsClosedAfterPreview(t *testing.T) {
+	p, api := newTeamRemovalTestPlugin(t)
+	groupAvailable := true
+	p.configuration.GoogleGroupsSyncServiceAccountKey = setupGoogleTestTransport(t, func(request *http.Request) (int, string) {
+		switch {
+		case request.URL.Host == "oauth2.googleapis.com":
+			return http.StatusOK, `{"access_token":"token","expires_in":3600}`
+		case request.URL.Path == "/admin/directory/v1/groups/board@example.org":
+			if !groupAvailable {
+				return http.StatusNotFound, `{}`
+			}
+			return http.StatusOK, `{"id":"board-id","email":"board@example.org"}`
+		case request.URL.Path == "/admin/directory/v1/groups/board-id/members":
+			if request.URL.Query().Get("includeDerivedMembership") != "true" {
+				t.Error("exempt group lookup did not include nested members")
+			}
+			return http.StatusOK, `{"members":[{"email":"official@example.org","type":"USER"}]}`
+		default:
+			t.Errorf("unexpected Google request: %s", request.URL)
+			return http.StatusNotFound, `{}`
+		}
+	})
+	args := &model.CommandArgs{
+		Command: "/google group team remove @all {except:[g:board,u:@kept]}",
+		UserId:  "admin", TeamId: "team", ChannelId: "channel", TriggerId: "trigger",
+	}
+	response, appErr := p.googleGroupTeamCommand(args)
+	if appErr != nil || api.dialog.TriggerId == "" {
+		t.Fatalf("preview: response=%+v err=%v", response, appErr)
+	}
+	var plan googleGroupConfirmation
+	if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &plan); err != nil {
+		t.Fatal(err)
+	}
+	want := []scheduledmembership.Item{
+		{Kind: scheduledmembership.KindGroup, Value: "board@example.org"},
+		{Kind: scheduledmembership.KindUser, Value: "kept", Label: "@kept"},
+	}
+	if plan.ScheduledJob == nil || !slices.Equal(plan.ScheduledJob.Exemptions, want) || plan.MemberCount != 2 {
+		t.Fatalf("preview plan = %+v, want exemptions %+v and two removals", plan, want)
+	}
+	if _, err := p.applyGoogleGroupConfirmation(plan); err != nil {
+		t.Fatal(err)
+	}
+	groupAvailable = false
+	if delay := p.runTeamRemovals(t.Context(), stockholmLocation(t), map[string]string{}); len(api.teamRemoved) != 0 || delay > teamRemovalRetryDelay {
+		t.Fatalf("unreadable group: removed=%v, retry delay=%s", api.teamRemoved, delay)
+	}
+	if _, err := p.loadScheduledMembershipJob(plan.ScheduledJob.ID); err != nil {
+		t.Fatalf("job should remain for retry: %v", err)
+	}
+	groupAvailable = true
+	p.runTeamRemovals(t.Context(), stockholmLocation(t), map[string]string{})
+	slices.Sort(api.teamRemoved)
+	if !slices.Equal(api.teamRemoved, []string{"helper", "student"}) {
+		t.Fatalf("removed after retry = %v, want helper and student", api.teamRemoved)
+	}
+}
+
 func TestTeamRemovalFailsClosedOnGoogleErrors(t *testing.T) {
 	p, api := newTeamRemovalTestPlugin(t)
 	p.configuration.GoogleGroupsSyncServiceAccountKey = setupGoogleTestTransport(t, func(request *http.Request) (int, string) {
@@ -298,5 +478,180 @@ func TestTeamRemovalExpiresAfterGracePeriod(t *testing.T) {
 	}
 	if got := api.dmRecipients("expired"); !slices.Equal(got, []string{"admin"}) {
 		t.Fatalf("creator should be told about the expiry: %v", got)
+	}
+}
+
+// leavingTeamRemovalTestAPI simulates users leaving the team just before the
+// worker removes them.
+type leavingTeamRemovalTestAPI struct {
+	*teamRemovalTestAPI
+	leaves map[string]bool
+}
+
+func (a *leavingTeamRemovalTestAPI) DeleteTeamMember(_, userID, _ string) *model.AppError {
+	if a.leaves[userID] {
+		delete(a.teamMembers, userID)
+		return testAppError(http.StatusBadRequest)
+	}
+	return a.teamRemovalTestAPI.DeleteTeamMember("team", userID, "")
+}
+
+func addTeamRemovalOutsider(api *teamRemovalTestAPI) {
+	outsider := &model.User{Id: "outsider", Username: "outsider", Email: "outsider@example.org"}
+	api.usersByID[outsider.Id] = outsider
+	api.usersByName[outsider.Username] = outsider
+}
+
+func confirmationPlan(t *testing.T, api *teamRemovalTestAPI) googleGroupConfirmation {
+	t.Helper()
+	var plan googleGroupConfirmation
+	if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &plan); err != nil {
+		t.Fatal(err)
+	}
+	return plan
+}
+
+func TestTeamRemovalListedUsers(t *testing.T) {
+	p, api := newTeamRemovalTestPlugin(t)
+	addTeamRemovalOutsider(api)
+	args := &model.CommandArgs{Command: "/google group team remove @official,@nobody", UserId: "admin", TeamId: "team", ChannelId: "channel", TriggerId: "trigger"}
+	if response, _ := p.googleGroupTeamCommand(args); !strings.Contains(response.Text, "@nobody") || api.dialog.TriggerId != "" {
+		t.Fatalf("unknown username should be rejected: %+v", response)
+	}
+
+	args.Command = "/google group team remove @Official, @student @outsider,@admin,@bot1,@official {except:[u:student]}"
+	if response, appErr := p.googleGroupTeamCommand(args); appErr != nil || api.dialog.TriggerId == "" {
+		t.Fatalf("preview: response=%+v err=%v", response, appErr)
+	}
+	plan := confirmationPlan(t, api)
+	if plan.ScheduledJob == nil || plan.ScheduledJob.Selector != scheduledmembership.SelectorUsers || len(plan.ScheduledJob.Targets) != 5 || plan.MemberCount != 1 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	intro := strings.Split(api.dialog.Dialog.IntroductionText, "\n")
+	for _, want := range []string{"@official", "@student", "@outsider, @admin, @bot1"} {
+		if !slices.Contains(intro, want) {
+			t.Fatalf("preview should list %q on its own line:\n%s", want, api.dialog.Dialog.IntroductionText)
+		}
+	}
+	if _, err := p.applyGoogleGroupConfirmation(plan); err != nil {
+		t.Fatal(err)
+	}
+	p.runTeamRemovals(t.Context(), stockholmLocation(t), map[string]string{})
+	if !slices.Equal(api.teamRemoved, []string{"official"}) {
+		t.Fatalf("removed = %v, want only official", api.teamRemoved)
+	}
+}
+
+func TestTeamRemovalSkipsUsersWhoLeftTheTeam(t *testing.T) {
+	p, api := newTeamRemovalTestPlugin(t)
+	leaving := &leavingTeamRemovalTestAPI{teamRemovalTestAPI: api, leaves: map[string]bool{"kept": true}}
+	p.SetAPI(leaving)
+	for _, selector := range []string{scheduledmembership.SelectorAll, scheduledmembership.SelectorUsers} {
+		api.teamRemoved, api.posts = nil, nil
+		for _, id := range []string{"official", "kept", "student"} {
+			api.teamMembers[id] = &model.TeamMember{TeamId: "team", UserId: id}
+		}
+		job := scheduledmembership.Job{
+			ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam, TargetID: "team",
+			CreatedBy: "admin", CreatedAt: time.Now().UnixMilli(), Selector: selector, State: scheduledmembership.StatePending,
+			Exemptions: []scheduledmembership.Item{{Kind: scheduledmembership.KindUser, Value: "helper", Label: "@helper"}},
+		}
+		if selector == scheduledmembership.SelectorUsers {
+			job.Targets = []scheduledmembership.Item{
+				{Kind: scheduledmembership.KindUser, Value: "official", Label: "@official"},
+				{Kind: scheduledmembership.KindUser, Value: "kept", Label: "@kept"},
+				{Kind: scheduledmembership.KindUser, Value: "student", Label: "@student"},
+			}
+		}
+		if err := p.saveScheduledMembershipJob(job); err != nil {
+			t.Fatal(err)
+		}
+		// The job's candidates are snapshotted before the student leaves.
+		if err := p.startTeamRemovalPhase(&job, scheduledmembership.StateApplying, ""); err != nil {
+			t.Fatal(err)
+		}
+		delete(api.teamMembers, "student")
+		reported := map[string]string{}
+		p.runTeamRemovals(t.Context(), stockholmLocation(t), reported)
+		if !slices.Equal(api.teamRemoved, []string{"official"}) || len(reported) != 0 {
+			t.Fatalf("%s: removed = %v, reported = %v", selector, api.teamRemoved, reported)
+		}
+		if got := api.dmRecipients("failed operations 0"); !slices.Equal(got, []string{"admin"}) {
+			t.Fatalf("%s: users who left should not count as failures: %v", selector, got)
+		}
+	}
+}
+
+func TestTeamRemovalIncludeAddsListedUsers(t *testing.T) {
+	p, api := newTeamRemovalTestPlugin(t)
+	addTeamRemovalOutsider(api)
+	location := stockholmLocation(t)
+	job := scheduledmembership.Job{
+		ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam, TargetID: "team",
+		ChannelID: "channel", CreatedBy: "admin", CreatedAt: time.Now().UnixMilli(), Selector: scheduledmembership.SelectorUsers,
+		Date: time.Now().In(location).AddDate(0, 0, 30).Format("2006-01-02"), DM: true, State: scheduledmembership.StatePending,
+		Targets: []scheduledmembership.Item{{Kind: scheduledmembership.KindUser, Value: "official", Label: "@official"}},
+	}
+	if err := p.saveScheduledMembershipJob(job); err != nil {
+		t.Fatal(err)
+	}
+	args := &model.CommandArgs{UserId: "admin", TeamId: "team", ChannelId: "channel", TriggerId: "trigger"}
+	args.Command = "/google group team remove --admin include " + job.ID + " @official"
+	if response, _ := p.googleGroupTeamCommand(args); !strings.Contains(response.Text, "already part") || api.dialog.TriggerId != "" {
+		t.Fatalf("already listed: %+v", response)
+	}
+	args.Command = "/google group team remove --admin include " + job.ID + " @nobody"
+	if response, _ := p.googleGroupTeamCommand(args); !strings.Contains(response.Text, "@nobody") || api.dialog.TriggerId != "" {
+		t.Fatalf("unknown username: %+v", response)
+	}
+	args.Command = "/google group team remove --admin include " + job.ID + " @Student, @official @outsider"
+	if response, appErr := p.googleGroupTeamCommand(args); appErr != nil || api.dialog.TriggerId == "" {
+		t.Fatalf("include preview: response=%+v err=%v", response, appErr)
+	}
+	intro := strings.Split(api.dialog.Dialog.IntroductionText, "\n")
+	if !slices.Contains(intro, "@student") || !slices.Contains(intro, "@outsider") || slices.Contains(intro, "@official") {
+		t.Fatalf("preview should list only added users:\n%s", api.dialog.Dialog.IntroductionText)
+	}
+	plan := confirmationPlan(t, api)
+	if _, err := p.applyGoogleGroupConfirmation(plan); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := p.loadScheduledMembershipJob(job.ID)
+	want := []scheduledmembership.Item{
+		{Kind: scheduledmembership.KindUser, Value: "official", Label: "@official"},
+		{Kind: scheduledmembership.KindUser, Value: "student", Label: "@student"},
+		{Kind: scheduledmembership.KindUser, Value: "outsider", Label: "@outsider"},
+	}
+	if err != nil || !slices.Equal(stored.Targets, want) {
+		t.Fatalf("targets = %+v, %v", stored.Targets, err)
+	}
+
+	// A confirmation opened before warnings started must not add users afterwards.
+	api.dialog = model.OpenDialogRequest{}
+	args.Command = "/google group team remove --admin include " + job.ID + " @kept"
+	if response, _ := p.googleGroupTeamCommand(args); api.dialog.TriggerId == "" {
+		t.Fatalf("include preview: %+v", response)
+	}
+	plan = confirmationPlan(t, api)
+	stored.State = scheduledmembership.StateNotified
+	if err := p.saveScheduledMembershipJob(stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.applyGoogleGroupConfirmation(plan); err == nil || !strings.Contains(err.Error(), "already started") {
+		t.Fatalf("include after warnings: %v", err)
+	}
+	api.dialog = model.OpenDialogRequest{}
+	if response, _ := p.googleGroupTeamCommand(args); !strings.Contains(response.Text, "already started") || api.dialog.TriggerId != "" {
+		t.Fatalf("include command after warnings: %+v", response)
+	}
+
+	other := job
+	other.ID, other.Selector, other.Targets = model.NewId(), scheduledmembership.SelectorAll, nil
+	if err := p.saveScheduledMembershipJob(other); err != nil {
+		t.Fatal(err)
+	}
+	args.Command = "/google group team remove --admin include " + other.ID + " @kept"
+	if response, _ := p.googleGroupTeamCommand(args); !strings.Contains(response.Text, "listed users") || api.dialog.TriggerId != "" {
+		t.Fatalf("include on @all removal: %+v", response)
 	}
 }

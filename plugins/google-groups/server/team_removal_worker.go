@@ -298,11 +298,11 @@ func (p *Plugin) processTeamRemovalPage(job *scheduledmembership.Job, rules sche
 		if user == nil || user.DeleteAt != 0 || user.IsBot || user.Id == job.CreatedBy {
 			continue
 		}
-		member, appErr := p.API.GetTeamMember(job.TargetID, id)
-		if appErr != nil && appErr.StatusCode != http.StatusNotFound {
-			return fmt.Errorf("check team membership: %w", appErr)
+		member, err := p.teamRemovalMember(job.TargetID, id)
+		if err != nil {
+			return err
 		}
-		if member == nil || member.DeleteAt != 0 {
+		if !member {
 			continue
 		}
 		decision, err := p.decideTeamRemoval(rules, user, lookup)
@@ -329,6 +329,10 @@ func (p *Plugin) processTeamRemovalPage(job *scheduledmembership.Job, rules sche
 			continue
 		}
 		if appErr := p.API.DeleteTeamMember(job.TargetID, id, job.CreatedBy); appErr != nil {
+			// A user who left the team after the membership check is not a failure.
+			if member, err := p.teamRemovalMember(job.TargetID, id); err == nil && !member {
+				continue
+			}
 			failed++
 			if firstFailure == nil {
 				firstFailure = fmt.Errorf("remove team member: %s", appErr.Error())
@@ -371,7 +375,7 @@ func (p *Plugin) finishTeamRemoval(job scheduledmembership.Job, outcome string, 
 		return err
 	}
 	summary := fmt.Sprintf("Scheduled team removal `%s` (team `%s`, %s) %s: removed %d, exempt %d, unknown Google accounts %d, failed operations %d.",
-		job.ID, job.TargetID, teamRemovalSelectorLabel(job.Selector), outcome, job.Applied, job.Kept, job.Unknown, job.Failed)
+		job.ID, job.TargetID, teamRemovalSelectorLabel(job), outcome, job.Applied, job.Kept, job.Unknown, job.Failed)
 	if job.NoticesSkipped {
 		summary += " Warning direct messages were skipped because the removal time was reached first."
 	}

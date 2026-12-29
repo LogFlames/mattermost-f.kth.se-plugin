@@ -152,7 +152,7 @@ func (p *Plugin) teamRemovalAdminEmail() (string, error) {
 }
 
 func teamRemovalNeedsGoogle(selector string, items []scheduledmembership.Item) bool {
-	if selector != scheduledmembership.SelectorAll {
+	if teamRemovalSelectsGoogleGroup(selector) {
 		return true
 	}
 	for _, item := range items {
@@ -330,11 +330,18 @@ func (p *Plugin) decideTeamRemoval(rules scheduledmembership.Rules, user *model.
 	return teamRemovalApply, nil
 }
 
+func teamRemovalSelectsGoogleGroup(selector string) bool {
+	return selector != scheduledmembership.SelectorAll && selector != scheduledmembership.SelectorUsers
+}
+
 // teamRemovalCandidates lists active, non-bot team members matching the
 // selector, excluding the creator.
 func (p *Plugin) teamRemovalCandidates(job scheduledmembership.Job, adminEmail string) ([]*model.User, error) {
+	if job.Selector == scheduledmembership.SelectorUsers {
+		return p.teamRemovalTargetCandidates(job)
+	}
 	var selected map[string]bool
-	if job.Selector != scheduledmembership.SelectorAll {
+	if teamRemovalSelectsGoogleGroup(job.Selector) {
 		emails, err := p.googleGroupUserEmails(job.Selector, adminEmail)
 		if err != nil {
 			return nil, fmt.Errorf("read Google Group %q: %w", job.Selector, err)
@@ -366,6 +373,57 @@ func (p *Plugin) teamRemovalCandidates(job scheduledmembership.Job, adminEmail s
 	}
 	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
 	return users, nil
+}
+
+// teamRemovalTargetCandidates lists the job's listed users that can be
+// removed now. Listed users that were deleted or left the team are skipped.
+func (p *Plugin) teamRemovalTargetCandidates(job scheduledmembership.Job) ([]*model.User, error) {
+	var users []*model.User
+	for _, target := range job.Targets {
+		user, appErr := p.API.GetUser(target.Value)
+		if appErr != nil && appErr.StatusCode != http.StatusNotFound {
+			return nil, fmt.Errorf("load listed user: %w", appErr)
+		}
+		if user == nil || user.IsBot || user.DeleteAt != 0 || user.Id == job.CreatedBy {
+			continue
+		}
+		member, err := p.teamRemovalMember(job.TargetID, user.Id)
+		if err != nil {
+			return nil, err
+		}
+		if member {
+			users = append(users, user)
+		}
+	}
+	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
+	return users, nil
+}
+
+// teamRemovalMember reports whether a user is an active team member; users
+// who left the team are not an error.
+func (p *Plugin) teamRemovalMember(teamID, userID string) (bool, error) {
+	member, appErr := p.API.GetTeamMember(teamID, userID)
+	if appErr != nil && appErr.StatusCode != http.StatusNotFound {
+		return false, fmt.Errorf("check team membership: %w", appErr)
+	}
+	return member != nil && member.DeleteAt == 0, nil
+}
+
+// resolveTeamRemovalTargets resolves listed usernames to user IDs. Only
+// unknown usernames are rejected; other users are skipped when the removal runs.
+func (p *Plugin) resolveTeamRemovalTargets(names []string) ([]scheduledmembership.Item, error) {
+	targets := make([]scheduledmembership.Item, 0, len(names))
+	for _, name := range names {
+		user, appErr := p.API.GetUserByUsername(name)
+		if appErr != nil && appErr.StatusCode != http.StatusNotFound {
+			return nil, fmt.Errorf("could not look up Mattermost user @%s; retry the command", name)
+		}
+		if user == nil {
+			return nil, fmt.Errorf("could not find Mattermost user @%s", name)
+		}
+		targets = append(targets, scheduledmembership.Item{Kind: scheduledmembership.KindUser, Value: user.Id, Label: "@" + user.Username})
+	}
+	return scheduledmembership.AppendUnique(nil, targets...), nil
 }
 
 // resolveTeamRemovalItems resolves usernames to IDs and checks groups.
@@ -434,11 +492,27 @@ func (p *Plugin) teamRemovalContactMention(job scheduledmembership.Job) (string,
 	return "@" + creator.Username, nil
 }
 
-func teamRemovalSelectorLabel(selector string) string {
-	if selector == scheduledmembership.SelectorAll {
+func teamRemovalSelectorLabel(job scheduledmembership.Job) string {
+	switch job.Selector {
+	case scheduledmembership.SelectorAll:
 		return "everyone (`@all`)"
+	case scheduledmembership.SelectorUsers:
+		return fmt.Sprintf("%d listed users (%s)", len(job.Targets), teamRemovalTargetLabels(job.Targets))
 	}
-	return "members of Google Group `" + strings.ReplaceAll(selector, "`", "'") + "`"
+	return "members of Google Group `" + strings.ReplaceAll(job.Selector, "`", "'") + "`"
+}
+
+// teamRemovalTargetLabels quotes usernames so that posts do not mention them.
+func teamRemovalTargetLabels(targets []scheduledmembership.Item) string {
+	labels := make([]string, 0, len(targets))
+	for _, target := range targets {
+		label := target.Label
+		if label == "" {
+			label = target.Value
+		}
+		labels = append(labels, "`"+strings.ReplaceAll(label, "`", "'")+"`")
+	}
+	return teamRemovalPreviewList(labels)
 }
 
 func teamRemovalExemptionLabels(items []scheduledmembership.Item) string {

@@ -51,16 +51,19 @@ func (p *Plugin) auditConfirmation(plan googleGroupConfirmation, outcome string)
 	}
 	if plan.ScheduledJob != nil {
 		level = teamRemovalAuditLevel(*plan.ScheduledJob)
-	} else if plan.Action == "team_removal_cancel" {
+	} else if plan.Action == "team_removal_cancel" || plan.Action == "team_removal_include" {
 		level = auditSyncs
 	}
 	message := fmt.Sprintf("Google Groups action `%s` %s by user `%s`: group `%s`, team `%s`, channel `%s`, member `%s`.", plan.Action, outcome, plan.UserID, plan.GroupEmail, plan.TeamID, plan.ChannelID, plan.MemberUserID)
 	if plan.ScheduledJob != nil {
 		message += fmt.Sprintf(" Scheduled removal `%s` of %s, exemptions: %s, date: `%s`, direct messages: %t.",
-			plan.ScheduledJob.ID, teamRemovalSelectorLabel(plan.ScheduledJob.Selector), teamRemovalExemptionLabels(plan.ScheduledJob.Exemptions), plan.ScheduledJob.Date, plan.ScheduledJob.DM)
+			plan.ScheduledJob.ID, teamRemovalSelectorLabel(*plan.ScheduledJob), teamRemovalExemptionLabels(plan.ScheduledJob.Exemptions), plan.ScheduledJob.Date, plan.ScheduledJob.DM)
 	}
 	if plan.ScheduledJobID != "" {
 		message += fmt.Sprintf(" Scheduled removal `%s`.", plan.ScheduledJobID)
+	}
+	if len(plan.ScheduledTargets) > 0 {
+		message += " Included users: " + teamRemovalTargetLabels(plan.ScheduledTargets) + "."
 	}
 	if plan.Action == "sync_now" {
 		var groups []string

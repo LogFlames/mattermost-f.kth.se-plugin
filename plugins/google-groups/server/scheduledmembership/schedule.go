@@ -38,6 +38,7 @@ type Job struct {
 	CreatedBy       string `json:"created_by"`
 	CreatedAt       int64  `json:"created_at"`
 	Selector        string `json:"selector"`
+	Targets         []Item `json:"targets,omitempty"`
 	Exemptions      []Item `json:"exemptions,omitempty"`
 	Date            string `json:"date,omitempty"`
 	DM              bool   `json:"dm,omitempty"`

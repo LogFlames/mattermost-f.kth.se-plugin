@@ -60,27 +60,28 @@ type googleGroupSyncPreview struct {
 }
 
 type googleGroupConfirmation struct {
-	Action           string                   `json:"action"`
-	UserID           string                   `json:"user_id"`
-	RequesterEmail   string                   `json:"requester_email,omitempty"`
-	TeamID           string                   `json:"team_id"`
-	ChannelID        string                   `json:"channel_id"`
-	TargetTeam       bool                     `json:"target_team,omitempty"`
-	AlsoInviteToTeam bool                     `json:"also_invite_to_team,omitempty"`
-	GroupEmail       string                   `json:"group_email"`
-	MemberEmail      string                   `json:"member_email,omitempty"`
-	MemberUserID     string                   `json:"member_user_id,omitempty"`
-	ActingEmail      string                   `json:"acting_email"`
-	SnapshotEmail    string                   `json:"snapshot_email,omitempty"`
-	DeadlineAt       int64                    `json:"deadline_at,omitempty"`
-	SnapshotHash     string                   `json:"snapshot_hash"`
-	SyncRecordHash   string                   `json:"sync_record_hash,omitempty"`
-	ExpiresAt        int64                    `json:"expires_at"`
-	TargetChannelID  string                   `json:"target_channel_id,omitempty"`
-	SyncPreviews     []googleGroupSyncPreview `json:"sync_previews,omitempty"`
-	MemberCount      int                      `json:"member_count,omitempty"`
-	ScheduledJob     *scheduledmembership.Job `json:"scheduled_job,omitempty"`
-	ScheduledJobID   string                   `json:"scheduled_job_id,omitempty"`
+	Action           string                     `json:"action"`
+	UserID           string                     `json:"user_id"`
+	RequesterEmail   string                     `json:"requester_email,omitempty"`
+	TeamID           string                     `json:"team_id"`
+	ChannelID        string                     `json:"channel_id"`
+	TargetTeam       bool                       `json:"target_team,omitempty"`
+	AlsoInviteToTeam bool                       `json:"also_invite_to_team,omitempty"`
+	GroupEmail       string                     `json:"group_email"`
+	MemberEmail      string                     `json:"member_email,omitempty"`
+	MemberUserID     string                     `json:"member_user_id,omitempty"`
+	ActingEmail      string                     `json:"acting_email"`
+	SnapshotEmail    string                     `json:"snapshot_email,omitempty"`
+	DeadlineAt       int64                      `json:"deadline_at,omitempty"`
+	SnapshotHash     string                     `json:"snapshot_hash"`
+	SyncRecordHash   string                     `json:"sync_record_hash,omitempty"`
+	ExpiresAt        int64                      `json:"expires_at"`
+	TargetChannelID  string                     `json:"target_channel_id,omitempty"`
+	SyncPreviews     []googleGroupSyncPreview   `json:"sync_previews,omitempty"`
+	MemberCount      int                        `json:"member_count,omitempty"`
+	ScheduledJob     *scheduledmembership.Job   `json:"scheduled_job,omitempty"`
+	ScheduledJobID   string                     `json:"scheduled_job_id,omitempty"`
+	ScheduledTargets []scheduledmembership.Item `json:"scheduled_targets,omitempty"`
 }
 
 func googleUserFacingError(err error) string {

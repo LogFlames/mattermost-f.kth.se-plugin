@@ -12,6 +12,8 @@ import (
 
 const (
 	SelectorAll = "@all"
+	// SelectorUsers selects the job's Targets, resolved Mattermost user IDs.
+	SelectorUsers = "@users"
 
 	KindGroup               = "g"
 	KindUser                = "u"
@@ -188,6 +190,31 @@ func ParseItem(input string) (Item, error) {
 		return Item{}, fmt.Errorf("unknown exemption type %q; use g:, u:, mm_createat_after:, or g_creationtime_after:", kind)
 	}
 	return Item{Kind: kind, Value: value}, nil
+}
+
+// ParseUsernames parses @user1,@user2 lists separated by commas or whitespace,
+// returning lower-case usernames without duplicates.
+func ParseUsernames(input string) ([]string, error) {
+	parts := SplitItems(input)
+	if len(parts) == 0 {
+		return nil, fmt.Errorf("list at least one user as `@USERNAME`")
+	}
+	seen := make(map[string]bool, len(parts))
+	names := make([]string, 0, len(parts))
+	for _, part := range parts {
+		name := strings.ToLower(strings.TrimPrefix(part, "@"))
+		if !strings.HasPrefix(part, "@") || name == "" || strings.IndexFunc(name, invalidNameRune) >= 0 {
+			return nil, fmt.Errorf("%q is not a user; list users as `@USERNAME`", part)
+		}
+		if "@"+name == SelectorAll {
+			return nil, fmt.Errorf("`%s` cannot be combined with listed users", SelectorAll)
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 // AppendUnique appends items that are not already present (case-insensitively).
