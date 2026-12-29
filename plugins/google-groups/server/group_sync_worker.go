@@ -265,21 +265,26 @@ func (p *Plugin) googleGroupSyncRecords() ([]googleGroupSyncRecord, error) {
 }
 
 func (p *Plugin) runGoogleGroupSyncJobs(ctx context.Context) {
-	p.runGoogleGroupSyncJobsMode(ctx, false, nil)
+	var contention googleSyncLockContention
+	p.runGoogleGroupSyncJobsMode(ctx, false, &contention)
 }
 
 func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool, contention *googleSyncLockContention) (wait time.Duration) {
 	const retryDelay = 2 * time.Second
 	config := p.getConfiguration()
 	if !config.ChannelSyncEnabled {
-		if continuous {
-			*contention = googleSyncLockContention{}
-		}
+		*contention = googleSyncLockContention{}
 		return 30 * time.Second
 	}
 	if (config.GoogleGroupsSyncMode == "continuous") != continuous {
+		*contention = googleSyncLockContention{}
+		return 0
+	}
+	// Avoid contending with other operations for the lock when no syncs exist.
+	if keys, err := kvutil.ListKeys(p.API, googleGroupSyncPrefix, 100); err == nil && len(keys) == 0 {
+		*contention = googleSyncLockContention{}
 		if continuous {
-			*contention = googleSyncLockContention{}
+			return 30 * time.Second
 		}
 		return 0
 	}
@@ -293,18 +298,17 @@ func (p *Plugin) runGoogleGroupSyncJobsMode(ctx context.Context, continuous bool
 	attemptStarted := time.Now()
 	if err := lock.LockWithContext(lockCtx); err != nil {
 		if ctx.Err() == nil {
+			contention.busy = true
 			config := p.getConfiguration()
 			if config.ChannelSyncEnabled && (config.GoogleGroupsSyncMode == "continuous") == continuous &&
-				(!continuous || contention.shouldReport(attemptStarted, time.Now())) {
+				contention.shouldReport(attemptStarted, time.Now()) {
 				p.reportError("Lock Google Group sync failed", "error", err)
 			}
 		}
 		return retryDelay
 	}
 	defer lock.Unlock()
-	if continuous {
-		*contention = googleSyncLockContention{}
-	}
+	*contention = googleSyncLockContention{}
 
 	config = p.getConfiguration()
 	if !continuous {

@@ -1,12 +1,12 @@
 package main
 
 import (
-"net/http"
-"strings"
-"testing"
+	"net/http"
+	"strings"
+	"testing"
 
-"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/groupapi"
-"github.com/mattermost/mattermost/server/public/model"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/groupapi"
+	"github.com/mattermost/mattermost/server/public/model"
 )
 
 type syncNotificationTestAPI struct {

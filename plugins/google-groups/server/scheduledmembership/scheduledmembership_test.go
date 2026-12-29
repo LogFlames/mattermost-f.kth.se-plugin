@@ -37,17 +37,17 @@ func TestParseOptions(t *testing.T) {
 	}
 
 	for input, wantErr := range map[string]string{
-		"at:2027-10-01":                 "braces",
-		"{at:2027-10-01,at:2027-10-02}": "more than once",
-		"{at:2027-02-30}":               "YYYY-MM-DD",
-		"{when:2027-10-01}":             "unknown option",
-		"{contact:@helpdesk}":           "requires `dm:true`",
-		"{dm:true,contact:helpdesk}":    "@user",
-		"{dm:yes}":                      "true or false",
-		"{except:g:group}":              "must be a list",
-		"{except:[x:value]}":            "unknown exemption type",
+		"at:2027-10-01":                     "braces",
+		"{at:2027-10-01,at:2027-10-02}":     "more than once",
+		"{at:2027-02-30}":                   "YYYY-MM-DD",
+		"{when:2027-10-01}":                 "unknown option",
+		"{contact:@helpdesk}":               "requires `dm:true`",
+		"{dm:true,contact:helpdesk}":        "@user",
+		"{dm:yes}":                          "true or false",
+		"{except:g:group}":                  "must be a list",
+		"{except:[x:value]}":                "unknown exemption type",
 		"{except:[mm_createat_after:soon]}": "YYYY-MM-DD",
-		"{except:[[g:group]]}":          "",
+		"{except:[[g:group]]}":              "",
 	} {
 		if _, err := ParseOptions(input); err == nil || !strings.Contains(err.Error(), wantErr) {
 			t.Errorf("ParseOptions(%q) error = %v, want %q", input, err, wantErr)

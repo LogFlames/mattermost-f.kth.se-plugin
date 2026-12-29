@@ -265,7 +265,17 @@ func (p *Plugin) runHourlyGoogleGroupWorker(ctx context.Context, wake <-chan str
 		if !ok {
 			return
 		}
-		p.runGoogleGroupSyncJobs(ctx)
+		// A busy lock delays the run instead of skipping it until the next hour.
+		var contention googleSyncLockContention
+		for {
+			p.runGoogleGroupSyncJobsMode(ctx, false, &contention)
+			if !contention.busy || time.Now().After(next) {
+				break
+			}
+			if _, ok := worker.Wait(ctx, nil, 30*time.Second); !ok {
+				return
+			}
+		}
 		if !woken || !time.Now().Before(next) {
 			next = nextGoogleGroupSyncRun(time.Now())
 		}

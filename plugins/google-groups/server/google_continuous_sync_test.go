@@ -1,16 +1,16 @@
 package main
 
 import (
-"context"
-"encoding/json"
-"math"
-"strings"
-"sync"
-"testing"
-"time"
+	"context"
+	"encoding/json"
+	"math"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 
-"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/groupapi"
-"github.com/mattermost/mattermost/server/public/model"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/groupapi"
+	"github.com/mattermost/mattermost/server/public/model"
 )
 
 func TestGoogleGroupSyncCycleDescription(t *testing.T) {
@@ -146,6 +146,11 @@ func TestContinuousSyncLockTimeoutAndRecovery(t *testing.T) {
 	if api.lockAttempts != 0 {
 		t.Fatal("hourly worker tried to acquire the lock in continuous mode")
 	}
+	if wait := p.runGoogleGroupSyncJobsMode(context.Background(), true, &contention); wait != 30*time.Second || api.lockAttempts != 0 {
+		t.Fatalf("idle worker contended for the lock: wait=%v attempts=%d", wait, api.lockAttempts)
+	}
+	data, _ := json.Marshal(googleGroupSync{TeamID: "team", ChannelID: "channel", GroupEmail: "group@example.org", DeadlineAt: time.Now().Add(time.Hour).UnixMilli()})
+	base.kv[googleGroupSyncKey("team", "channel", "group@example.org")] = data
 	if wait := p.runGoogleGroupSyncJobsMode(context.Background(), true, &contention); wait != 2*time.Second {
 		t.Fatalf("lock timeout retry delay = %v", wait)
 	}
@@ -157,6 +162,21 @@ func TestContinuousSyncLockTimeoutAndRecovery(t *testing.T) {
 	if len(api.errors) != 1 || api.errors[0] != "Lock Google Group sync failed" || !contention.reported {
 		t.Fatalf("prolonged contention: errors=%v, state=%+v", api.errors, contention)
 	}
+
+	p.setConfiguration(&configuration{ChannelSyncEnabled: true, GoogleGroupsSyncMode: "hourly"})
+	hourly := googleSyncLockContention{since: time.Now().Add(-10 * time.Minute)}
+	api.errors = nil
+	p.runGoogleGroupSyncJobsMode(context.Background(), false, &hourly)
+	if len(api.errors) != 1 || !hourly.busy {
+		t.Fatalf("hourly prolonged contention: errors=%v, state=%+v", api.errors, hourly)
+	}
+	hourly = googleSyncLockContention{}
+	api.errors = nil
+	p.runGoogleGroupSyncJobsMode(context.Background(), false, &hourly)
+	if len(api.errors) != 0 || !hourly.busy {
+		t.Fatalf("hourly transient contention reported: errors=%v, state=%+v", api.errors, hourly)
+	}
+	p.setConfiguration(&configuration{ChannelSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10})
 
 	delete(base.kv, "mutex_google_groups_sync")
 	p.runGoogleGroupSyncJobsMode(context.Background(), true, &contention)

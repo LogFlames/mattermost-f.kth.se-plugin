@@ -17,6 +17,7 @@ type googleContinuousSyncState struct {
 type googleSyncLockContention struct {
 	since    time.Time
 	reported bool
+	busy     bool
 }
 
 func (c *googleSyncLockContention) shouldReport(attemptStarted, now time.Time) bool {
