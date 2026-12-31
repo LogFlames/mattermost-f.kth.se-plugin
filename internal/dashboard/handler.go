@@ -26,6 +26,7 @@ type Input struct {
 	Username  string `json:"username"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
+	Name      string `json:"name,omitempty"`
 }
 
 type Change struct {
@@ -82,6 +83,7 @@ func AvailableDuringApply(ctx context.Context) bool {
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	fail := func(status int, message string) {
 		if status >= 500 && message != "This feature is disabled." && h.Report != nil {
 			h.Report(message)

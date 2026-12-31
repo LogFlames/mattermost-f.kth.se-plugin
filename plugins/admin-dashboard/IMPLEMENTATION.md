@@ -16,8 +16,12 @@ credentials are owned by this dashboard.
 
 Currently available actions are category sync, per-user international-student
 onboarding re-runs, setting and unsetting default channels, adding team
-members to a channel, creating and inspecting Keycloak accounts, and
-previewing or publishing test digests without advancing scheduled coverage.
+members to a channel, switching Town Square, changing team URL names,
+searching posts by regular expression, creating and inspecting Keycloak
+accounts, and previewing or publishing test digests without advancing
+scheduled coverage. Post search, like Keycloak inspection, calls a read-only
+owner route instead of the preview flow. The `name` input is sent only to
+actions that use it, because older owners reject unknown fields.
 Dagblad serves its own digest endpoints rather than the shared preview flow. Other commands remain available
 through their existing interfaces.
 Keycloak account inspection requires a Keycloak plugin version that advertises

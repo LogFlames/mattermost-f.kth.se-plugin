@@ -14,13 +14,23 @@ jest.mock('mattermost-redux/client', () => ({
     },
 }));
 
+function mockPicker(selection) {
+    // eslint-disable-next-line global-require
+    const {createElement} = require('react');
+
+    // eslint-disable-next-line react/prop-types
+    return ({id, onChange}) => createElement('button', {type: 'button', id, onClick: () => onChange(selection)}, `Pick ${id}`);
+}
+jest.mock('../../../../../webapp/src/shared/components/admin_settings/inputs/teams_input', () => mockPicker([{id: 'other', display_name: 'Other'}]));
+jest.mock('../../../../../webapp/src/shared/components/admin_settings/inputs/channels_input', () => mockPicker([{id: 'secret', display_name: 'Secret', team_display_name: 'Fysiksektionen', type: 'P'}]));
+
 let container;
 let request;
 let preview;
 let applyResult;
 
-function button(text) {
-    return Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent.startsWith(text));
+function button(text, scope = '') {
+    return Array.from(container.querySelectorAll(`${scope} button`)).find((entry) => entry.textContent.startsWith(text));
 }
 
 function change(selector, value) {
@@ -47,7 +57,7 @@ beforeEach(async () => {
     applyResult = {completed: 0, queued: 26, failed: 0, message: 'Reviewed category moves queued in the background.'};
     request = jest.fn(async (url) => {
         if (url.endsWith('/capabilities')) {
-            return {version: 1, actions: ['categories', 'international_onboarding', 'default_set', 'default_unset', 'mass_add', 'keycloak_new_user', 'keycloak_inspect', 'digest_test', 'digest_clear_coverage']};
+            return {version: 1, actions: ['categories', 'international_onboarding', 'default_set', 'default_unset', 'mass_add', 'keycloak_new_user', 'keycloak_inspect', 'digest_test', 'digest_clear_coverage', 'post_search', 'town_square_switch', 'team_rename']};
         }
         if (url.includes('/options')) {
             return {system_admin: true, teams: [{id: 'team', name: 'Fysiksektionen', can_manage: true}], channels: [{id: 'news', name: 'News', category: 'Reception', can_add: true, is_default: false}]};
@@ -267,6 +277,48 @@ it('inspects an account without creating a preview and clears details on edits',
     expect(container.querySelector('[aria-label="Change preview"]')).toBe(null);
     change('#admin-username', 'another');
     expect(container.querySelector('[aria-label="Keycloak account details"]')).toBe(null);
+});
+
+it('searches posts in selected teams and channels without a preview', async () => {
+    request.mockImplementation(async (url) => {
+        if (url.includes('/options')) {
+            return {system_admin: true, teams: [{id: 'team', name: 'Fysiksektionen'}], channels: []};
+        }
+        return {results: [{id: 'post', team: 'Fysiksektionen', channel: 'Secret', username: 'member', create_at: 1, message: 'Exam on Monday', permalink: 'https://chat.example/f/pl/post'}], channels: 2, limit: 100, truncated: true, timed_out: false};
+    });
+    await act(async () => button('Search posts').click());
+    expect(container.querySelector('#admin-team')).toBe(null);
+    expect(button('Search posts', 'form').disabled).toBe(true);
+    change('#admin-pattern', '(?i)exam');
+    act(() => container.querySelector('#admin-search-teams').click());
+    act(() => container.querySelector('#admin-search-channels').click());
+    await generate();
+    expect(JSON.parse(request.mock.calls.find(([url]) => url.endsWith('/se.fysiksektionen.mattermost.general/admin/post-search'))[1].body)).toEqual({pattern: '(?i)exam', team_ids: ['other'], channel_ids: ['secret']});
+    const results = container.querySelector('[aria-label="Search results"]');
+    expect(results.textContent).toContain('1 matching post');
+    expect(results.textContent).toContain('Exam on Monday');
+    expect(results.textContent).toContain('older matches may exist');
+    expect(results.querySelector('a').getAttribute('href')).toBe('https://chat.example/f/pl/post');
+    expect(request.mock.calls.some(([url]) => url.endsWith('/preview'))).toBe(false);
+});
+
+it('sends the new URL name only to actions that use it', async () => {
+    request.mockImplementation(async (url) => {
+        if (url.includes('/options')) {
+            return {system_admin: true, teams: [{id: 'team', name: 'Fysiksektionen', url_name: 'fysik'}], channels: [{id: 'ts', name: 'Town Square', url_name: 'town-square', built_in: true}, {id: 'news', name: 'News'}, {id: 'secret', name: 'Secret', private: true}]};
+        }
+        return preview;
+    });
+    await act(async () => button('Switch Town Square').click());
+    expect(Array.from(container.querySelectorAll('#admin-channel option')).map((entry) => entry.value)).toEqual(['', 'news']);
+    expect(container.textContent).toContain('Current Town Square: Town Square (URL name: town-square)');
+    change('#admin-channel', 'news');
+    change('#admin-name', 'old-town');
+    await generate();
+    expect(JSON.parse(request.mock.calls.filter(([url]) => url.endsWith('/preview')).pop()[1].body)).toMatchObject({action: 'town_square_switch', channel_id: 'news', name: 'old-town'});
+    await act(async () => button('Add team members').click());
+    await generate();
+    expect(JSON.parse(request.mock.calls.filter(([url]) => url.endsWith('/preview')).pop()[1].body)).not.toHaveProperty('name');
 });
 
 it('previews and optionally publishes a selected test digest', async () => {

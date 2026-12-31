@@ -42,7 +42,24 @@ export default `
 .fkth-admin .admin-check {display: flex; align-items: flex-start; gap: 10px; margin-top: 20px; font-weight: 400;}
 .fkth-admin input[type=checkbox] {margin: 4px 0 0; accent-color: var(--button-bg, #1c58bd); flex-shrink: 0;}
 .fkth-admin .admin-empty {padding: 20px 0; max-width: 480px; color: rgba(var(--center-channel-color-rgb, 40,52,73), .7);}
+.fkth-admin .admin-select input {min-height: 0; margin: 0; padding: 0; border: 0; background: transparent;}
 @media(hover: hover) {.fkth-admin button:not(:disabled):hover {filter: brightness(1.12); border-color: var(--link-color, #1c58bd);}}
 @media(max-width: 800px) {.fkth-admin {padding: 20px;} .fkth-admin .admin-layout {grid-template-columns: 1fr;} .fkth-admin nav {grid-template-columns: repeat(2, minmax(0, 1fr));} .fkth-admin .admin-panel {padding: 18px;}}
 @media(max-width: 500px) {.fkth-admin {padding: 18px 12px;} .fkth-admin .admin-fields {grid-template-columns: 1fr;} .fkth-admin .admin-footer {align-items: stretch; flex-direction: column;} .fkth-admin .admin-preview-header {align-items: flex-start;} .fkth-admin h1 {font-size: 24px;} .fkth-admin .admin-panel {padding: 14px;} .fkth-admin .admin-pagination {gap: 8px;}}
 `;
+
+const color = (alpha) => `rgba(var(--center-channel-color-rgb, 40,52,73), ${alpha})`;
+
+// react-select renders its menu in a portal outside .fkth-admin, so theme colors are set here.
+export const selectStyles = {
+    control: (provided, state) => ({...provided, marginTop: 7, minHeight: 40, background: 'var(--center-channel-bg, #fff)', borderColor: state.isFocused ? 'var(--button-bg, #1c58bd)' : color(0.28), boxShadow: state.isFocused ? '0 0 0 1px var(--button-bg, #1c58bd)' : 'none', '&:hover': {borderColor: color(0.48)}}),
+    input: (provided) => ({...provided, color: 'var(--center-channel-color, #283449)'}),
+    placeholder: (provided) => ({...provided, color: color(0.64)}),
+    menu: (provided) => ({...provided, background: 'var(--center-channel-bg, #fff)', border: `1px solid ${color(0.16)}`, boxShadow: '0 8px 24px rgba(0,0,0,.24)'}),
+    option: (provided, state) => ({...provided, color: 'var(--center-channel-color, #283449)', background: state.isFocused ? color(0.12) : 'transparent', cursor: 'pointer'}),
+    noOptionsMessage: (provided) => ({...provided, color: color(0.64)}),
+    loadingMessage: (provided) => ({...provided, color: color(0.64)}),
+    multiValue: (provided) => ({...provided, background: color(0.12)}),
+    multiValueLabel: (provided) => ({...provided, color: 'var(--center-channel-color, #283449)', whiteSpace: 'normal', overflowWrap: 'anywhere'}),
+    multiValueRemove: (provided) => ({...provided, color: color(0.72), '&:hover': {color: 'var(--error-text, #d24b4e)', background: color(0.16)}}),
+};

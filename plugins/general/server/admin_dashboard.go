@@ -15,13 +15,32 @@ func eligibleMassAddChannel(channel *model.Channel, teamID string) bool {
 }
 
 func (p *Plugin) serveAdminDashboard(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/admin/post-search" {
+		p.serveAdminPostSearch(w, r)
+		return
+	}
 	dashboard.Handler{
-		API: p.API, Actions: []string{"mass_add"},
+		API: p.API, Actions: []string{"mass_add", postSearchAction, townSquareSwitchAction, teamRenameAction},
 		Options: p.adminOptions, Build: p.buildAdminPreview, Apply: p.applyAdminPreview,
+		Lock: func(context.Context, dashboard.Input) (func(), *model.AppError) {
+			p.adminActionLock.Lock()
+			return p.adminActionLock.Unlock, nil
+		},
 		Report: func(message string) { p.reportError("Dashboard operation failed", "detail", message) },
 		Audit:  p.audit,
 		Available: func(action string) bool {
-			return action == "mass_add" && p.getConfiguration().MassAddEnabled
+			config := p.getConfiguration()
+			switch action {
+			case "mass_add":
+				return config.MassAddEnabled
+			case postSearchAction:
+				return config.PostSearchEnabled
+			case townSquareSwitchAction:
+				return config.TownSquareSwitchEnabled
+			case teamRenameAction:
+				return config.TeamRenameEnabled
+			}
+			return false
 		},
 	}.ServeHTTP(w, r)
 }
@@ -66,7 +85,7 @@ func (p *Plugin) adminOptions(_ context.Context, userID, teamID string) (map[str
 		for _, channel := range channels {
 			if eligibleMassAddChannel(channel, teamID) {
 				channelOptions = append(channelOptions, map[string]any{
-					"id": channel.Id, "name": channel.DisplayName, "private": channel.Type == model.ChannelTypePrivate,
+					"id": channel.Id, "name": channel.DisplayName, "url_name": channel.Name, "private": channel.Type == model.ChannelTypePrivate,
 					"category": channel.DefaultCategoryName, "can_add": dashboard.CanManageChannelMembers(p.API, userID, channel),
 					"built_in": channel.Name == model.DefaultChannelName,
 				})
@@ -77,6 +96,12 @@ func (p *Plugin) adminOptions(_ context.Context, userID, teamID string) (map[str
 }
 
 func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input dashboard.Input) (*dashboard.Preview, *model.AppError) {
+	switch input.Action {
+	case townSquareSwitchAction:
+		return p.buildTownSquarePreview(ctx, input)
+	case teamRenameAction:
+		return p.buildTeamRenamePreview(input)
+	}
 	if input.Action != "mass_add" {
 		return nil, dashboard.Error(http.StatusBadRequest, "Choose an implemented dashboard action.")
 	}
@@ -107,6 +132,12 @@ func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input das
 }
 
 func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input dashboard.Input, _ string, preview *dashboard.Preview) map[string]any {
+	switch input.Action {
+	case townSquareSwitchAction:
+		return p.applyTownSquareSwitch(ctx, userID, input, preview)
+	case teamRenameAction:
+		return p.applyTeamRename(ctx, input, preview)
+	}
 	if len(preview.Changes) == 0 {
 		return map[string]any{"completed": 0, "failed": 0, "queued": 0, "message": "Nothing to change."}
 	}

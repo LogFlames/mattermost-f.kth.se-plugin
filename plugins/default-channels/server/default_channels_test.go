@@ -523,3 +523,81 @@ func TestDefaultChannelThousandJoinsRestartAndRetry(t *testing.T) {
 		t.Fatalf("incomplete/duplicate memberships after recovery: added=%d jobs=%d", len(api.added), len(api.kv))
 	}
 }
+
+func TestDefaultChannelSetRejectsTownSquare(t *testing.T) {
+	p, api := newDefaultChannelTestPlugin(t)
+	api.channel.Name = model.DefaultChannelName
+	if text := defaultCommand(t, p, "set"); !strings.Contains(text, "Town Square") || api.saves != 0 || len(api.kv) != 0 {
+		t.Fatalf("town-square was accepted: %q", text)
+	}
+}
+
+func TestTownSquareRenamePrunesConfiguredDefault(t *testing.T) {
+	p, api := newDefaultChannelTestPlugin(t)
+	api.channels["b"] = model.Channel{Id: "b", Name: "beta", TeamId: "team", Type: model.ChannelTypeOpen}
+	api.settings["defaultchannels_custom"] = []string{"channel", "b"}
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	old := api.channel
+	renamed := api.channel
+	renamed.Name = model.DefaultChannelName
+	p.ChannelWillBeUpdated(nil, &renamed, &old)
+	other := api.channels["b"]
+	p.ChannelWillBeUpdated(nil, &other, &other)
+	if len(api.kv) != 1 {
+		t.Fatalf("expected one queued removal, got %v", api.kv)
+	}
+
+	// The rename has not committed yet: nothing is removed.
+	p.runTownSquarePrunes(context.Background())
+	if api.saves != 0 || len(api.kv) != 0 {
+		t.Fatal("removed a default channel whose rename did not commit")
+	}
+
+	p.ChannelWillBeUpdated(nil, &renamed, &old)
+	api.channel = renamed
+	p.runTownSquarePrunes(context.Background())
+	if api.saves != 1 || len(api.kv) != 0 || !slices.Equal(p.getConfiguration().defaultChannelIDs(), []string{"b"}) {
+		t.Fatalf("saves=%d kv=%v ids=%v", api.saves, api.kv, p.getConfiguration().defaultChannelIDs())
+	}
+	if api.settings["UnrelatedSetting"] != "keep" {
+		t.Fatal("lost unrelated configuration")
+	}
+}
+
+func TestTownSquareRenameHidesJoinLeaveMessages(t *testing.T) {
+	p, api := newDefaultChannelTestPlugin(t)
+	api.settings["defaultchannels_joinleavefreeteams"] = []string{"team"}
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	old := api.channel
+	renamed := old
+	renamed.Name = model.DefaultChannelName
+	replacement, reason := p.ChannelWillBeUpdated(nil, &renamed, &old)
+	if reason != "" || replacement == nil || !replacement.DisableJoinLeaveMessages || replacement.Name != model.DefaultChannelName || renamed.DisableJoinLeaveMessages {
+		t.Fatalf("replacement=%+v reason=%q", replacement, reason)
+	}
+
+	for name, mutate := range map[string]func(newChannel, oldChannel *model.Channel){
+		"not renamed":     func(newChannel, oldChannel *model.Channel) { oldChannel.Name = model.DefaultChannelName },
+		"other name":      func(newChannel, _ *model.Channel) { newChannel.Name = "other" },
+		"already hidden":  func(newChannel, _ *model.Channel) { newChannel.DisableJoinLeaveMessages = true },
+		"unselected team": func(newChannel, _ *model.Channel) { newChannel.TeamId = "other" },
+		"archived":        func(newChannel, _ *model.Channel) { newChannel.DeleteAt = 1 },
+	} {
+		newChannel, oldChannel := renamed, old
+		mutate(&newChannel, &oldChannel)
+		if replacement, _ := p.ChannelWillBeUpdated(nil, &newChannel, &oldChannel); replacement != nil {
+			t.Fatalf("%s: unexpected replacement %+v", name, replacement)
+		}
+	}
+	api.settings["defaultchannels_onoffbool"] = false
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	if replacement, _ := p.ChannelWillBeUpdated(nil, &renamed, &old); replacement != nil {
+		t.Fatal("changed a channel while default channels are disabled")
+	}
+}

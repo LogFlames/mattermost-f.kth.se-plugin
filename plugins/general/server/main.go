@@ -32,12 +32,16 @@ type configuration struct {
 	TeamCommandsEnabled          bool
 	TeamLeaveCleanupEnabled      bool
 	MassAddEnabled               bool
+	PostSearchEnabled            bool
+	TownSquareSwitchEnabled      bool
+	TeamRenameEnabled            bool
 }
 
 type Plugin struct {
 	plugin.MattermostPlugin
 	configurationUpdateLock sync.Mutex
 	configurationLock       sync.RWMutex
+	adminActionLock         sync.Mutex
 	configuration           *configuration
 	pluginBot               model.Bot
 	emojiRegexes            []*regexp.Regexp

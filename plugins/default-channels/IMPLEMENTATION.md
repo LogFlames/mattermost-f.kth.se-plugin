@@ -2,6 +2,19 @@
 
 See the [administrator guide](README.md) for setup and commands.
 
+`ChannelWillBeUpdated` runs before a rename commits, so a configured default
+renamed to `town-square` only queues a `town_square_prune_` marker. The worker
+rechecks the committed channel name under the `default_channels` mutex and
+then removes the ID from the saved configuration; markers for renames that did
+not commit are discarded. Renames while default channels are disabled are not
+pruned.
+
+The join/leave setting is tracked per team and was applied to the Town Square
+of that time. When a channel in a selected team is renamed to `town-square`,
+`ChannelWillBeUpdated` returns a copy with `DisableJoinLeaveMessages` set, so
+the setting commits atomically with the rename, whichever plugin or API made
+it. The former Town Square keeps its setting. Renames while default channels are disabled are not handled.
+
 Membership hooks coalesce category intents in memory before flushing them
 into durable jobs; a restart before the flush can lose those intents. The
 worker processes the saved jobs, checks that their features are still enabled,

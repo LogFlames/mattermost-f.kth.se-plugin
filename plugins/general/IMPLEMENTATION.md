@@ -60,7 +60,24 @@ are audited.
   and deactivated users, and stops early if the feature is disabled.
 - The Admin dashboard's **Add team members** action is served by
   `server/admin_dashboard.go` through `internal/dashboard`; the dashboard
-  plugin itself is webapp-only.
+  plugin itself is webapp-only. Dashboard executions are serialized by an
+  in-process lock.
+- **Switch Town Square** and **Change team URL** (`server/admin_actions.go`)
+  use the shared preview/execute flow. The switch renames the current
+  `town-square` first (channel names are unique per team), then the target;
+  if the second rename fails, the first is reverted. Plugin `UpdateChannel`
+  bypasses the REST guard against renaming `town-square` but still runs
+  `ChannelWillBeUpdated` hooks. Members are then added with
+  `AddUserToChannel`; guests are skipped because Mattermost does not add
+  guests to Town Square on team join.
+- **Search posts** (`server/post_search.go`) is a read-only
+  `/admin/post-search` route outside the preview flow. It pages each channel
+  newest-first with `GetPostsForChannel`/`GetPostsBefore`, skips system
+  messages, and stops a channel once its posts are older than the 100th
+  newest match. The search times out after two minutes and returns partial
+  results. The dashboard picks teams and channels with the shared System
+  Console team and channel inputs, which search every team and channel
+  (including private channels the admin is not in) through the REST API.
 
 ## Webapp
 

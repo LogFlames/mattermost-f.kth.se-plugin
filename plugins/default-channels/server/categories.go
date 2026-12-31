@@ -101,12 +101,20 @@ func (p *Plugin) forceSyncCategories(args *model.CommandArgs) (*model.CommandRes
 }
 
 func (p *Plugin) ChannelWillBeUpdated(_ *plugin.Context, newChannel, oldChannel *model.Channel) (*model.Channel, string) {
+	p.queueTownSquarePrune(newChannel, oldChannel)
+	if reason := p.queueCategorySync(newChannel, oldChannel); reason != "" {
+		return nil, reason
+	}
+	return p.hideJoinLeaveInNewTownSquare(newChannel, oldChannel), ""
+}
+
+func (p *Plugin) queueCategorySync(newChannel, oldChannel *model.Channel) string {
 	if config := p.getConfiguration(); !config.CategoriesEnabled {
-		return nil, ""
+		return ""
 	}
 	if newChannel.DefaultCategoryName == oldChannel.DefaultCategoryName || newChannel.TeamId == "" ||
 		(newChannel.Type != model.ChannelTypeOpen && newChannel.Type != model.ChannelTypePrivate) {
-		return nil, ""
+		return ""
 	}
 	job := &categoryJob{
 		ChannelID: newChannel.Id, OldName: oldChannel.DefaultCategoryName, NewName: newChannel.DefaultCategoryName,
@@ -114,9 +122,9 @@ func (p *Plugin) ChannelWillBeUpdated(_ *plugin.Context, newChannel, oldChannel 
 	}
 	if err := p.saveCategoryJob(categoryJobPrefix+model.NewId(), job); err != nil {
 		p.reportError("Cannot queue default category synchronization", "channel_id", newChannel.Id, "error", err)
-		return nil, "Could not schedule the category update. Please try again."
+		return "Could not schedule the category update. Please try again."
 	}
-	return nil, ""
+	return ""
 }
 
 func (p *Plugin) saveCategoryJob(key string, job *categoryJob) error {

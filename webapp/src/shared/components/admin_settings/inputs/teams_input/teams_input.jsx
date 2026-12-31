@@ -18,6 +18,7 @@ export default class TeamsInput extends React.PureComponent {
         onChange: PropTypes.func,
         onInputChange: PropTypes.func,
         wrapContent: PropTypes.bool,
+        styles: PropTypes.object,
         isMulti: PropTypes.bool,
         actions: PropTypes.shape({
             searchTeams: PropTypes.func.isRequired,
@@ -83,7 +84,7 @@ export default class TeamsInput extends React.PureComponent {
                 value={this.props.teams}
                 components={{DropdownIndicator: () => null, IndicatorSeparator: () => null}}
                 menuPortalTarget={document.body}
-                styles={this.props.wrapContent ? wrappedStyles : customStyles}
+                styles={{...(this.props.wrapContent ? wrappedStyles : customStyles), ...this.props.styles}}
             />
         );
     }

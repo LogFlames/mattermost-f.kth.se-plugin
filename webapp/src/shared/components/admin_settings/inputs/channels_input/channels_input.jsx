@@ -18,6 +18,7 @@ export default class ChannelsInput extends React.PureComponent {
         onChange: PropTypes.func,
         onInputChange: PropTypes.func,
         wrapContent: PropTypes.bool,
+        styles: PropTypes.object,
         isMulti: PropTypes.bool,
         publicOnly: PropTypes.bool,
         actions: PropTypes.shape({
@@ -127,7 +128,7 @@ export default class ChannelsInput extends React.PureComponent {
                 value={this.props.channels}
                 components={{DropdownIndicator: () => null, IndicatorSeparator: () => null}}
                 menuPortalTarget={document.body}
-                styles={this.props.wrapContent ? wrappedStyles : customStyles}
+                styles={{...(this.props.wrapContent ? wrappedStyles : customStyles), ...this.props.styles}}
             />
         );
     }

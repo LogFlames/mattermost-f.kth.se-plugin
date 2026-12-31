@@ -55,6 +55,20 @@ channel, without removing anyone. It requires permission to manage members of
 that channel and reports the number of additions, failures, and skipped users.
 The same setting enables the Admin dashboard's **Add team members** action.
 
+### Admin dashboard actions
+
+These system-admin actions are only available from the
+[Admin dashboard](../admin-dashboard/README.md), each behind its own setting:
+
+- **Search posts** finds the 100 newest posts matching a regular expression
+  (Go RE2 syntax; prefix `(?i)` to ignore case) in selected channels, or in
+  all public channels of selected teams. Channel membership is not checked;
+  each search is recorded in the audit channel.
+- **Switch Town Square** gives the current Town Square a new URL name, makes
+  another public channel the team's Town Square, and adds current non-guest
+  team members to it. Old channel links stop working; nobody is removed.
+- **Change team URL** changes a team's URL name. Old team links stop working.
+
 ### Team leave cleanup
 
 After a server-initiated team leave (for example `/team leave` or removal by
@@ -108,6 +122,7 @@ System Console sections and their switches:
 | **General** | **Error reporting channel**, **Audit channel**, **Audit level** (**None** or **All supported events**) |
 | **Team membership** | **Enable team and member commands**, **Enable team leave cleanup** |
 | **Channel membership** | **Enable mass add** |
+| **Admin dashboard actions** | **Enable regex post search**, **Enable Town Square switch**, **Enable team URL rename** |
 | **Onboarding** | **Enable onboarding**, **Authentication methods** (none by default), **Default teams** |
 | **Interface fixes** | **Wrap profile popover text**, **Adjust System Console layout** |
 | **Text emoticons** | **Prevent text-to-emoji conversion** |
@@ -125,7 +140,7 @@ include identifiers such as the rule entry number and HTTP status; full errors
 are in the server log, and `/mass_add` and `@reactions` diagnostics appear at
 the Mattermost **Debug** log level. With **All supported events**, the audit
 channel records moderator reminders, reaction channel joins, `/team` and
-`/member` changes, and mass adds.
+`/member` changes, mass adds, and admin dashboard actions.
 
 Thread locking and channel-wide mention limits are in the
 [Moderation plugin](../moderation/README.md). See

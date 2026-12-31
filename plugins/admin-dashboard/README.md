@@ -25,6 +25,9 @@ together.
 | Sync categories | Default channels: **Enable category synchronization** | `/force_sync_categories` |
 | Set / Unset default channel | Default channels: **Enable default channels** | `/default_channel set\|unset` |
 | Add team members | General: **Enable mass add** | `/mass_add` |
+| Switch Town Square | General: **Enable Town Square switch** | — |
+| Change team URL | General: **Enable team URL rename** | — |
+| Search posts | General: **Enable regex post search** | — |
 | Re-run international onboarding | Keycloak: **Enable international student onboarding** | `/force_sync_internationals @user` |
 | Create Keycloak account | Keycloak: **Enable Keycloak management** | `/keycloak new-user` (domestic only) |
 | Inspect Keycloak account | Keycloak: **Enable Keycloak management** | `/keycloak get` |

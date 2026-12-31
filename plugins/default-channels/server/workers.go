@@ -28,6 +28,7 @@ func (p *Plugin) startWorkers() error {
 					}
 					p.runCategoryJobs(ctx)
 					lock.Unlock()
+					p.runTownSquarePrunes(ctx)
 					p.runDefaultChannelSettings(ctx)
 					p.runDefaultChannelJobs(ctx)
 				}

@@ -8,8 +8,10 @@ import defaultChannelsManifest from '../../../../default-channels/plugin.json';
 import generalManifest from '../../../../general/plugin.json';
 import keycloakManifest from '../../../../keycloak/plugin.json';
 import digestManifest from '../../../../digest/plugin.json';
+import ChannelsInput from '../../../../../webapp/src/shared/components/admin_settings/inputs/channels_input';
+import TeamsInput from '../../../../../webapp/src/shared/components/admin_settings/inputs/teams_input';
 
-import styles from './styles';
+import styles, {selectStyles} from './styles';
 
 const actions = [
     {id: 'categories', capability: 'categories', owner: defaultChannelsManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Sync categories', command: '/force_sync_categories', description: 'Move channels to their default categories, including those in Favorites.'},
@@ -17,6 +19,9 @@ const actions = [
     {id: 'default_set', capability: 'default_set', owner: defaultChannelsManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Set default channel', command: '/default_channel set', description: 'Add current and future team members automatically.'},
     {id: 'default_unset', capability: 'default_unset', owner: defaultChannelsManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Unset default channel', command: '/default_channel unset', description: 'Stop automatic additions without removing existing members.'},
     {id: 'mass_add', capability: 'mass_add', owner: generalManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Add team members', command: '/mass_add', description: 'Add current team members to one channel.'},
+    {id: 'town_square_switch', capability: 'town_square_switch', owner: generalManifest, access: 'system', family: 'default', fields: ['team', 'channel', 'name'], previewRoute: 'preview', applyRoute: 'execute', label: 'Switch Town Square', command: 'Dashboard only', description: 'Make another public channel the team’s Town Square, give the current Town Square a new URL name, and add current non-guest team members to the new one.'},
+    {id: 'team_rename', capability: 'team_rename', owner: generalManifest, access: 'system', family: 'default', fields: ['team', 'name'], previewRoute: 'preview', applyRoute: 'execute', label: 'Change team URL', command: 'Dashboard only', description: 'Change the team’s URL name. The display name is unchanged and old links stop working.'},
+    {id: 'post_search', capability: 'post_search', owner: generalManifest, access: 'system', family: 'default', fields: ['search'], previewRoute: 'post-search', applyRoute: null, label: 'Search posts', command: 'Regular expression', description: 'Find the 100 newest posts matching a regular expression in selected channels, or in every public channel of selected teams. Channel membership is not required.'},
     {id: 'keycloak_new_user', capability: 'keycloak_new_user', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['account'], previewRoute: 'preview', applyRoute: 'execute', label: 'Create Keycloak account', command: '/keycloak new-user', description: 'Create a non-international account with a temporary password.'},
     {id: 'keycloak_inspect', capability: 'keycloak_inspect', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], previewRoute: 'keycloak-account', applyRoute: null, label: 'Inspect Keycloak account', command: '/keycloak get', description: 'View a user’s Mattermost authentication and linked Keycloak profile.'},
     {id: 'digest_test', capability: 'digest_test', owner: digestManifest, access: 'system', family: 'digest', fields: [], previewRoute: 'digest-preview', applyRoute: 'digest-publish', label: 'Test digest', command: 'Dagblad', description: 'Generate a test digest without advancing scheduled coverage. Generation can take a few minutes and uses Mistral tokens, so it has a nonzero cost.'},
@@ -31,7 +36,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         instance.setUrl(siteURL.replace(/\/$/, ''));
         return instance;
     }, [siteURL]);
-    const [input, setInput] = useState({action: 'categories', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: ''});
+    const [input, setInput] = useState({action: 'categories', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: '', name: ''});
     const action = actions.find((entry) => entry.id === input.action);
     const owner = action.owner;
     const internationalOnboarding = input.action === 'international_onboarding';
@@ -49,6 +54,10 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const [preview, setPreview] = useState(null);
     const [result, setResult] = useState(null);
     const [accountDetails, setAccountDetails] = useState(null);
+    const [searchPattern, setSearchPattern] = useState('');
+    const [searchTeams, setSearchTeams] = useState([]);
+    const [searchChannels, setSearchChannels] = useState([]);
+    const [searchResults, setSearchResults] = useState(null);
     const [digestPreview, setDigestPreview] = useState(null);
     const [digestCadence, setDigestCadence] = useState('daily');
     const [digestLanguage, setDigestLanguage] = useState('sv');
@@ -100,6 +109,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setConfirmed(false);
         setResult(null);
         setAccountDetails(null);
+        setSearchResults(null);
         setDigestPreview(null);
         setBusy('');
         return () => {
@@ -185,6 +195,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setPreview(null);
         setResult(null);
         setAccountDetails(null);
+        setSearchResults(null);
         setDigestPreview(null);
         setConfirmed(false);
         setPassword('');
@@ -199,12 +210,20 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         }
         const version = ++generation.current;
         const inspect = input.action === 'keycloak_inspect';
-        setBusy(inspect ? 'inspecting' : 'previewing');
+        const postSearch = input.action === 'post_search';
+        let pending = 'previewing';
+        if (inspect) {
+            pending = 'inspecting';
+        } else if (postSearch) {
+            pending = 'searching';
+        }
+        setBusy(pending);
         setError('');
         setPreview(null);
         setConfirmed(false);
         setResult(null);
         setAccountDetails(null);
+        setSearchResults(null);
         setDigestPreview(null);
         setPage(0);
         setSearch('');
@@ -214,6 +233,12 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                 body = {cadence: digestCadence, language: digestLanguage};
             } else if (inspect) {
                 body = {username: input.username};
+            } else if (postSearch) {
+                body = {pattern: searchPattern, team_ids: searchTeams.map((entry) => entry.id), channel_ids: searchChannels.map((entry) => entry.id)};
+            } else if (!action.fields.includes('name')) {
+                // Owners built before the name field reject unknown fields.
+                const {name, ...rest} = input; // eslint-disable-line no-unused-vars
+                body = rest;
             }
             const data = await client.doFetch(`${baseURL}/${action.previewRoute}`, {method: 'post', body: JSON.stringify(body)});
             if (version === generation.current) {
@@ -224,6 +249,11 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                     setDigestPreview(data);
                 } else if (inspect) {
                     setAccountDetails(data);
+                } else if (postSearch) {
+                    if (!Array.isArray(data.results)) {
+                        throw new Error('The General plugin returned invalid search results.');
+                    }
+                    setSearchResults(data);
                 } else {
                     setPreview(data);
                 }
@@ -231,7 +261,13 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
             }
         } catch (err) {
             if (version === generation.current) {
-                setError(err.message || (inspect ? 'Could not inspect the account.' : 'Could not generate a preview. Nothing was applied.'));
+                let fallback = 'Could not generate a preview. Nothing was applied.';
+                if (inspect) {
+                    fallback = 'Could not inspect the account.';
+                } else if (postSearch) {
+                    fallback = 'Could not search posts.';
+                }
+                setError(err.message || fallback);
             }
         } finally {
             if (version === generation.current) {
@@ -321,6 +357,9 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const permitted = action.access === 'system' ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
     const needsUser = action.fields.includes('username');
     const needsChannel = action.fields.includes('channel');
+    const needsName = action.fields.includes('name');
+    const postSearch = input.action === 'post_search';
+    const townSquare = options.channels.find((entry) => entry.built_in);
     const channels = options.channels.filter((entry) => {
         if (input.action === 'categories') {
             return Boolean(entry.category);
@@ -328,13 +367,19 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         if (input.action === 'mass_add') {
             return entry.can_add;
         }
+        if (input.action === 'town_square_switch') {
+            return !entry.private && !entry.built_in;
+        }
         return !entry.built_in && entry.is_default === (input.action === 'default_unset');
     });
     const expired = preview && now >= preview.expires_at;
     let submitLabel = busy === 'previewing' ? 'Generating preview…' : 'Generate preview';
     if (inspect) {
         submitLabel = busy === 'inspecting' ? 'Loading account…' : 'Inspect account';
+    } else if (postSearch) {
+        submitLabel = busy === 'searching' ? 'Searching…' : 'Search posts';
     }
+    const searchScopeEmpty = postSearch && searchTeams.length === 0 && searchChannels.length === 0;
     const changes = preview ? preview.changes.filter((entry) => Object.values(entry).join(' ').toLowerCase().includes(search.toLowerCase())) : [];
     const pages = Math.max(1, Math.ceil(changes.length / pageSize));
     let emptyMessage = 'Choose a team and action, then generate a preview to see the affected users and channels.';
@@ -350,6 +395,9 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     } else if (inspect) {
         emptyMessage = 'Enter a Mattermost username to inspect its linked account.';
         previewNotice = 'This lookup does not change the account.';
+    } else if (postSearch) {
+        emptyMessage = 'Enter a regular expression and choose teams or channels to search.';
+        previewNotice = 'Searching does not change anything. The search is recorded in the audit channel.';
     }
     let resultTitle = 'Completed';
     if (result?.failed) {
@@ -396,7 +444,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                 <p className='admin-muted'>{action.description}</p>
                                 <fieldset disabled={Boolean(busy) || loading || !available}>
                                     <div className='admin-fields'>
-                                        {!account && !needsUser && !digestAction && (
+                                        {!account && !needsUser && !digestAction && !postSearch && (
                                             <label htmlFor='admin-team'>{'Team'}
                                                 <select
                                                     id='admin-team'
@@ -479,6 +527,38 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                                 </select>
                                             </label>
                                         )}
+                                        {needsName && (
+                                            <label htmlFor='admin-name'>{input.action === 'team_rename' ? 'New team URL name' : 'New URL name for the current Town Square'}
+                                                <input
+                                                    id='admin-name'
+                                                    required={true}
+                                                    autoComplete='off'
+                                                    value={input.name}
+                                                    onChange={(event) => changeInput({name: event.target.value})}
+                                                />
+                                                <small className='admin-muted'>
+                                                    {input.action === 'team_rename' ? `Current URL name: ${team?.url_name || 'unknown'}` : `Current Town Square: ${townSquare ? `${townSquare.name} (URL name: ${townSquare.url_name || 'town-square'})` : 'none found'}`}
+                                                </small>
+                                            </label>
+                                        )}
+                                        {postSearch && (
+                                            <label htmlFor='admin-pattern'>{'Regular expression'}
+                                                <input
+                                                    id='admin-pattern'
+                                                    required={true}
+                                                    maxLength={1000}
+                                                    autoComplete='off'
+                                                    spellCheck={false}
+                                                    placeholder='(?i)exam(ple)?'
+                                                    value={searchPattern}
+                                                    onChange={(event) => {
+                                                        setSearchPattern(event.target.value);
+                                                        changeInput({});
+                                                    }}
+                                                />
+                                                <small className='admin-muted'>{'Go RE2 syntax. Prefix with (?i) to ignore case. System messages are skipped.'}</small>
+                                            </label>
+                                        )}
                                         {account && ['email', 'username', 'first_name', 'last_name'].map((field) => (
                                             <label
                                                 key={field}
@@ -506,6 +586,43 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                             </label>
                                         )}
                                     </div>
+                                    {postSearch && (
+                                        <div className='admin-fields'>
+                                            <label
+                                                htmlFor='admin-search-teams'
+                                                className='admin-select'
+                                            >{'All public channels in teams'}
+                                                <TeamsInput
+                                                    id='admin-search-teams'
+                                                    isMulti={true}
+                                                    placeholder='Type a team name'
+                                                    styles={selectStyles}
+                                                    teams={searchTeams}
+                                                    onChange={(value) => {
+                                                        setSearchTeams(value || []);
+                                                        changeInput({});
+                                                    }}
+                                                />
+                                            </label>
+                                            <label
+                                                htmlFor='admin-search-channels'
+                                                className='admin-select'
+                                            >{'Channels'}
+                                                <ChannelsInput
+                                                    id='admin-search-channels'
+                                                    isMulti={true}
+                                                    placeholder='Type a channel name'
+                                                    styles={selectStyles}
+                                                    channels={searchChannels}
+                                                    onChange={(value) => {
+                                                        setSearchChannels(value || []);
+                                                        changeInput({});
+                                                    }}
+                                                />
+                                                <small className='admin-muted'>{'Searches public and private channels in every team, including channels you are not a member of.'}</small>
+                                            </label>
+                                        </div>
+                                    )}
                                     {input.action.startsWith('default_') && (
                                         <details className='admin-defaults'>
                                             <summary>{'Current default channels'}</summary>
@@ -541,7 +658,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                             <button
                                                 className='admin-primary'
                                                 type='submit'
-                                                disabled={!permitted || loading || Boolean(busy)}
+                                                disabled={!permitted || loading || Boolean(busy) || searchScopeEmpty}
                                             >{submitLabel}</button>
                                         </div>
                                     )}
@@ -602,6 +719,33 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                         <dt>{'Name'}</dt>
                                         <dd>{[accountDetails.keycloak.first_name, accountDetails.keycloak.last_name].filter(Boolean).join(' ')}</dd>
                                     </dl>
+                                </section>
+                            )}
+                            {searchResults && (
+                                <section
+                                    className='admin-panel'
+                                    aria-label='Search results'
+                                >
+                                    <h2
+                                        ref={resultHeading}
+                                        tabIndex={-1}
+                                    >{`${searchResults.results.length} matching ${searchResults.results.length === 1 ? 'post' : 'posts'}`}</h2>
+                                    <p className='admin-muted'>{`Searched ${searchResults.channels} ${searchResults.channels === 1 ? 'channel' : 'channels'}. Newest first.`}</p>
+                                    {searchResults.truncated && <p className='admin-notice'>{`Showing the ${searchResults.limit} newest matches; older matches may exist. Narrow the pattern or scope to see them.`}</p>}
+                                    {searchResults.timed_out && <p className='admin-notice'>{'The search timed out. Results are incomplete.'}</p>}
+                                    {searchResults.results.map((entry) => (
+                                        <article key={entry.id}>
+                                            <h3>
+                                                <a
+                                                    href={entry.permalink}
+                                                    target='_blank'
+                                                    rel='noopener noreferrer'
+                                                >{`${entry.team} · ${entry.channel}`}</a>
+                                                <small>{` @${entry.username || entry.user_id} · ${new Date(entry.create_at).toLocaleString()}`}</small>
+                                            </h3>
+                                            <pre className='admin-digest-part'>{entry.message}</pre>
+                                        </article>
+                                    ))}
                                 </section>
                             )}
                             {digestPreview && (
@@ -754,7 +898,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     )}
                                 </section>
                             )}
-                            {!preview && !result && !accountDetails && !digestPreview && !busy && <p className='admin-empty'>{emptyMessage}</p>}
+                            {!preview && !result && !accountDetails && !searchResults && !digestPreview && !busy && <p className='admin-empty'>{emptyMessage}</p>}
                         </div>
                     </div>
                 )}

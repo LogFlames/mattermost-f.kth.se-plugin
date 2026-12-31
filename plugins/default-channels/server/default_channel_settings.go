@@ -221,3 +221,19 @@ func (p *Plugin) applyDefaultChannelSettings(job defaultChannelSettingsJob) erro
 	}
 	return nil
 }
+
+// hideJoinLeaveInNewTownSquare keeps join and leave messages hidden when a
+// channel in a selected team becomes its Town Square. The returned channel
+// replaces the pending update, so the setting commits with the rename.
+func (p *Plugin) hideJoinLeaveInNewTownSquare(newChannel, oldChannel *model.Channel) *model.Channel {
+	config := p.getConfiguration()
+	if !config.DefaultChannels_OnOffBool || newChannel.DisableJoinLeaveMessages ||
+		newChannel.Name != model.DefaultChannelName || oldChannel.Name == model.DefaultChannelName ||
+		!slices.Contains(config.DefaultChannels_JoinLeaveFreeTeams, newChannel.TeamId) ||
+		!eligibleDefaultChannel(newChannel, newChannel.TeamId) {
+		return nil
+	}
+	updated := newChannel.DeepCopy()
+	updated.DisableJoinLeaveMessages = true
+	return updated
+}

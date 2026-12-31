@@ -21,6 +21,11 @@ Team administrators can also run these commands in a channel:
 - `/default_channel list` lists the team's defaults and their categories;
   Town Square is shown separately as a built-in channel.
 
+Town Square is always a default channel and cannot be set. If a configured
+default channel is renamed to `town-square` (for example by the General
+plugin's **Switch Town Square** action), it is removed from the configured
+list within a few seconds.
+
 Members can leave after being added; membership is not continuously enforced.
 Archived channels, deactivated users, and users who have left the team are
 skipped. Work runs in the background and pauses while disabled. Avoid
@@ -28,8 +33,9 @@ simultaneous console edits and commands: configuration updates can conflict.
 
 Optionally select teams under **Hide join and leave messages in default
 channels**. Mattermost's native setting hides those messages, including in
-Town Square. Removing a selection does not restore the former setting or delete
-messages.
+Town Square. If another channel later becomes the team's Town Square, its
+messages are hidden too. Removing a selection does not restore the former
+setting or delete messages.
 
 ## Category synchronization
 

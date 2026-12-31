@@ -19,6 +19,7 @@ import (
 
 const defaultChannelJobPrefix = "default_channel_add_"
 const defaultChannelCompletedSavePrefix = "default_channel_completed_save_"
+const townSquarePrunePrefix = "town_square_prune_"
 const defaultChannelDescription = "Default channels automatically add new team members. Setting a channel as default also adds all current team members."
 
 // Default channels are a flat ID list. Categories belong to Mattermost's channels.
@@ -83,21 +84,15 @@ func (p *Plugin) defaultChannelCommand(args *model.CommandArgs) (*model.CommandR
 			return response, nil
 		}
 		defer lock.Unlock()
-		// Read persisted settings, not a potentially stale hook snapshot.
-		settings := maps.Clone(p.API.GetPluginConfig())
-		var config configuration
-		data, err := json.Marshal(settings)
-		if err == nil {
-			err = json.Unmarshal(data, &config)
-		}
+		settings, config, err := p.persistedConfig()
 		if err != nil {
 			response.Text = "Could not read default channel configuration."
 		} else if !config.DefaultChannels_OnOffBool {
 			response.Text = "The Default Channels module is disabled. Ask a system admin to enable it in the plugin settings."
 		} else if fields[1] == "list" {
-			return p.listDefaultChannels(args.TeamId, &config)
+			return p.listDefaultChannels(args.TeamId, config)
 		} else {
-			return p.setDefaultChannel(args, fields[1] == "set", settings, &config)
+			return p.setDefaultChannel(args, fields[1] == "set", settings, config)
 		}
 	}
 	return response, nil
@@ -163,6 +158,10 @@ func (p *Plugin) setDefaultChannel(args *model.CommandArgs, set bool, settings m
 		response.Text = "Use this command in an active public or private channel in this team."
 		return response, nil
 	}
+	if set && channel.Name == model.DefaultChannelName {
+		response.Text = "Town Square is always a default channel and cannot be set explicitly."
+		return response, nil
+	}
 	exists := slices.Contains(config.defaultChannelIDs(), channel.Id)
 	if exists == set {
 		if set {
@@ -186,20 +185,7 @@ func (p *Plugin) setDefaultChannel(args *model.CommandArgs, set bool, settings m
 	} else {
 		config.DefaultChannels_Custom = slices.DeleteFunc(config.DefaultChannels_Custom, func(id string) bool { return id == channel.Id })
 	}
-	// The System Console lowercases schema keys. Remove other spellings to
-	// avoid ambiguous duplicate keys when LoadPluginConfiguration folds case.
-	for key := range settings {
-		if strings.EqualFold(key, "defaultchannels_custom") {
-			delete(settings, key)
-		}
-	}
-	// Keep plugin RPC values generic: gob does not register our named Go types.
-	ids := make([]any, len(config.DefaultChannels_Custom))
-	for i, id := range config.DefaultChannels_Custom {
-		ids[i] = id
-	}
-	settings["defaultchannels_custom"] = ids
-	if err := p.API.SavePluginConfig(settings); err != nil {
+	if err := p.saveDefaultChannelIDs(settings, config.DefaultChannels_Custom); err != nil {
 		if set {
 			if deleteErr := p.API.KVDelete(key); deleteErr != nil {
 				p.reportError("Delete uncommitted default channel job failed", "error", deleteErr)
@@ -219,6 +205,104 @@ func (p *Plugin) setDefaultChannel(args *model.CommandArgs, set bool, settings m
 		response.Text = "This channel is no longer a default channel. Existing members have not been removed."
 	}
 	return response, nil
+}
+
+// persistedConfig reads persisted settings, not a potentially stale hook snapshot.
+func (p *Plugin) persistedConfig() (map[string]any, *configuration, error) {
+	settings := maps.Clone(p.API.GetPluginConfig())
+	var config configuration
+	data, err := json.Marshal(settings)
+	if err == nil {
+		err = json.Unmarshal(data, &config)
+	}
+	return settings, &config, err
+}
+
+// saveDefaultChannelIDs replaces the configured default channels in settings
+// and saves them. Callers must hold the "default_channels" mutex.
+func (p *Plugin) saveDefaultChannelIDs(settings map[string]any, channelIDs []string) *model.AppError {
+	// The System Console lowercases schema keys. Remove other spellings to
+	// avoid ambiguous duplicate keys when LoadPluginConfiguration folds case.
+	for key := range settings {
+		if strings.EqualFold(key, "defaultchannels_custom") {
+			delete(settings, key)
+		}
+	}
+	// Keep plugin RPC values generic: gob does not register our named Go types.
+	ids := make([]any, len(channelIDs))
+	for i, id := range channelIDs {
+		ids[i] = id
+	}
+	settings["defaultchannels_custom"] = ids
+	return p.API.SavePluginConfig(settings)
+}
+
+// queueTownSquarePrune is called before a rename commits, so the worker
+// rechecks the channel before removing it from the configured defaults.
+func (p *Plugin) queueTownSquarePrune(newChannel, oldChannel *model.Channel) {
+	config := p.getConfiguration()
+	if newChannel.Name != model.DefaultChannelName || oldChannel.Name == model.DefaultChannelName ||
+		!config.DefaultChannels_OnOffBool || !slices.Contains(config.DefaultChannels_Custom, newChannel.Id) {
+		return
+	}
+	if err := p.API.KVSet(townSquarePrunePrefix+newChannel.Id, []byte{1}); err != nil {
+		p.reportError("Queue Town Square default channel removal failed", "channel_id", newChannel.Id, "error", err)
+	}
+}
+
+// runTownSquarePrunes removes configured default channels that became a
+// team's Town Square, which is always a default channel.
+func (p *Plugin) runTownSquarePrunes(ctx context.Context) {
+	keys, err := kvutil.ListKeys(p.API, townSquarePrunePrefix, 100)
+	if err != nil {
+		p.reportError("List Town Square default channel removals failed", "error", err)
+		return
+	}
+	if len(keys) == 0 {
+		return
+	}
+	lock, err := cluster.NewMutex(p.API, "default_channels")
+	if err != nil {
+		p.reportError("Create default channel lock failed", "error", err)
+		return
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if lock.LockWithContext(lockCtx) != nil {
+		return
+	}
+	defer lock.Unlock()
+	settings, config, readErr := p.persistedConfig()
+	if readErr != nil {
+		p.reportError("Read default channel configuration failed", "error", readErr)
+		return
+	}
+	ids := config.defaultChannelIDs()
+	var removed []string
+	for _, key := range keys {
+		channelID := strings.TrimPrefix(key, townSquarePrunePrefix)
+		channel, err := p.API.GetChannel(channelID)
+		if err != nil && err.StatusCode != http.StatusNotFound {
+			// Retry on the next tick.
+			return
+		}
+		if err == nil && channel != nil && channel.Name == model.DefaultChannelName && slices.Contains(ids, channelID) {
+			ids = slices.DeleteFunc(ids, func(id string) bool { return id == channelID })
+			removed = append(removed, channelID)
+		}
+	}
+	if len(removed) > 0 {
+		if err := p.saveDefaultChannelIDs(settings, ids); err != nil {
+			p.reportError("Remove Town Square from default channels failed", "error", err)
+			return
+		}
+		p.audit(fmt.Sprintf("Removed default channels that became Town Square: `%s`.", strings.Join(removed, "`, `")))
+	}
+	for _, key := range keys {
+		if err := p.API.KVDelete(key); err != nil {
+			p.reportError("Delete Town Square default channel removal failed", "error", err)
+		}
+	}
 }
 
 func (p *Plugin) saveDefaultChannelJob(key string, job *defaultChannelJob) *model.AppError {

@@ -144,6 +144,16 @@
                         "help_text": "Enter a post ID, select emoji names in :name: format and destination channels for each rule. Repeat a post ID to map different reactions to different channels."
                     }
                 ]
+            },
+            {
+                "key": "admin-dashboard-actions",
+                "title": "Admin dashboard actions",
+                "subtitle": "System admin actions that are only available from the admin dashboard.",
+                "settings": [
+                    {"key": "PostSearchEnabled", "display_name": "Enable regex post search", "type": "bool", "default": false, "help_text": "Lets system admins search posts with a regular expression in selected channels, or in all public channels of selected teams, regardless of channel membership."},
+                    {"key": "TownSquareSwitchEnabled", "display_name": "Enable Town Square switch", "type": "bool", "default": false, "help_text": "Lets system admins choose which channel is a team's Town Square and add current non-guest team members to it."},
+                    {"key": "TeamRenameEnabled", "display_name": "Enable team URL rename", "type": "bool", "default": false, "help_text": "Lets system admins change a team's URL name. Existing links to the old URL stop working."}
+                ]
             }
         ]
     }

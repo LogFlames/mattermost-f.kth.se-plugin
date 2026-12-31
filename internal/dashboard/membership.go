@@ -49,7 +49,7 @@ func TeamOptions(api plugin.API, userID string) (teams []map[string]any, systemA
 	teams = []map[string]any{}
 	for _, team := range all {
 		if team != nil && team.DeleteAt == 0 {
-			teams = append(teams, map[string]any{"id": team.Id, "name": team.DisplayName, "can_manage": api.HasPermissionToTeam(userID, team.Id, model.PermissionManageTeam)})
+			teams = append(teams, map[string]any{"id": team.Id, "name": team.DisplayName, "url_name": team.Name, "can_manage": api.HasPermissionToTeam(userID, team.Id, model.PermissionManageTeam)})
 		}
 	}
 	return teams, systemAdmin, nil

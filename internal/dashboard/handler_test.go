@@ -35,6 +35,17 @@ func (a *dashboardTestAPI) KVSetWithOptions(key string, data []byte, options mod
 }
 func (a *dashboardTestAPI) LogInfo(string, ...any) {}
 
+func TestDashboardCapabilitiesAreJSON(t *testing.T) {
+	h := Handler{API: &dashboardTestAPI{admin: true}, Actions: []string{"test"}}
+	r := httptest.NewRequest(http.MethodGet, "/admin/capabilities", nil)
+	r.Header.Set("Mattermost-User-Id", "admin")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if got := w.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q; Client4 only parses JSON responses", got)
+	}
+}
+
 func TestDashboardRechecksAvailabilityAndPermission(t *testing.T) {
 	for _, scenario := range []string{"feature", "permission"} {
 		t.Run(scenario, func(t *testing.T) {
