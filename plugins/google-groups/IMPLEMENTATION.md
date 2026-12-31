@@ -135,7 +135,8 @@ groups, one group above the team admin threshold makes the action "large".
 - `server/google_sync_notification.go`: addition DMs and shared DM helpers.
 - `server/team_removal*.go`, `server/scheduledmembership`: scheduled team
   removal.
-- `server/google_groups_http.go`: System Console overview and usergroup
-  **Sync now** endpoints.
+- `server/google_groups_http.go`: separate System Console reads for configured
+  syncs and scheduled team removals, plus stop, cancel, and usergroup **Sync
+  now** actions.
 - `server/groupapi`: Directory and Cloud Identity snapshot readers.
 - `webapp/src/components`: custom System Console settings.

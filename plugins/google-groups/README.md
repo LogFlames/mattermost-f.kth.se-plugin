@@ -64,8 +64,9 @@ Example for a year team, keeping new students and the board:
 - `--admin list`, `--admin cancel ID`, and `--admin exclude ID ITEM...`
   (adds exemptions; existing ones cannot be removed) manage scheduled
   removals. `--admin include ID @user...` adds users to a removal of listed
-  users before its warnings or removal start. The System Console overview can
-  also cancel them.
+  users before its warnings or removal start. In the System Console, go to
+  **Advanced team removal → Scheduled team removal status** to view or cancel
+  jobs across teams.
 - If the warning could not be sent before the removal time, the removal still
   runs and only the removal DM is sent. A removal that cannot start within 24
   hours of its time is cancelled and reported. Users without a Google account
@@ -157,7 +158,7 @@ access is restored or the sync expires.
 
 ## Configuration
 
-**General**
+**Error reporting and audit**
 
 - **Error reporting channel**, **Audit channel**: optional; add
   `@f.kth.se-groups-bot` so it can post. Restrict access to the error channel.
@@ -195,7 +196,7 @@ access is restored or the sync expires.
 
 **Group management**: **Enable group management** (the `manage` commands).
 
-**Teams and channels**
+**Team and channel operations**
 
 - **Enable team and channel group operations**: all other `/google group`
   commands and recurring syncs.
@@ -211,12 +212,16 @@ access is restored or the sync expires.
 - **Channel sync addition DM**, **Team sync addition DM**: required
   placeholders `{{channel}}` or `{{team}}`, and `{{creator}}`; the optional
   `{{group}}` is appended if missing. Empty uses the default text.
+- **Configured team and channel syncs**: the system admin overview, grouped by
+  team, including expired syncs awaiting cleanup.
+
+**Advanced team removal**
+
 - **Scheduled team removal time** (default `14:00`, Stockholm), **Scheduled
   team removal warning DM** (`{{team}}`, `{{date}}`, `{{contact}}`), and
   **Scheduled team removal DM** (`{{team}}`, `{{contact}}`). Invalid values
   pause scheduled removals and are reported in the server log.
-- **Configured team and channel syncs**: the system admin overview, grouped by
-  team, including expired syncs awaiting cleanup, and scheduled removals.
+- **Scheduled team removal status**: view and cancel scheduled jobs.
 
 **Usergroup sync**
 

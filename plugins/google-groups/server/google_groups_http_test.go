@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/google-groups/server/scheduledmembership"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -102,37 +103,95 @@ func (a *googleSyncConsoleTestAPI) KVList(page, perPage int) ([]string, *model.A
 	return a.categoryTestAPI.KVList(page, perPage)
 }
 
-func googleSyncConsoleRequest(p *Plugin, method, user string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, "/google-groups/syncs", nil)
+func googleGroupsConsoleRequest(p *Plugin, method, path, user string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, nil)
 	r.Header.Set("Mattermost-User-Id", user)
 	w := httptest.NewRecorder()
 	p.ServeHTTP(nil, w, r)
 	return w
 }
 
-func TestGoogleSyncConsoleAuthorization(t *testing.T) {
+func TestGoogleGroupsConsoleReadAuthorization(t *testing.T) {
 	api := &googleSyncConsoleTestAPI{googleGroupSyncTestAPI: &googleGroupSyncTestAPI{
 		categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{}},
 		systemAdmins:    map[string]bool{"system": true},
 	}}
-	p := &Plugin{configuration: &configuration{ChannelSyncEnabled: true, UsergroupSyncEnabled: true}}
+	p := &Plugin{configuration: &configuration{}}
 	p.SetAPI(api)
-	for _, tc := range []struct {
-		method, user string
-		status       int
+	for _, endpoint := range []struct {
+		path, listKey string
 	}{
-		{http.MethodGet, "", http.StatusUnauthorized},
-		{http.MethodGet, "admin", http.StatusForbidden},
-		{http.MethodPost, "system", http.StatusMethodNotAllowed},
-		{http.MethodGet, "system", http.StatusOK},
+		{"/google-groups/syncs", "syncs"},
+		{"/google-groups/removals", "removals"},
 	} {
-		w := googleSyncConsoleRequest(p, tc.method, tc.user)
-		if w.Code != tc.status {
-			t.Errorf("%s %q: status %d, body %s", tc.method, tc.user, w.Code, w.Body)
-		}
-		if tc.status == http.StatusOK && !strings.Contains(w.Body.String(), `"syncs":[]`) {
-			t.Errorf("empty list should be an array: %s", w.Body)
-		}
+		t.Run(endpoint.listKey, func(t *testing.T) {
+			for _, tc := range []struct {
+				method, user string
+				status       int
+			}{
+				{http.MethodGet, "", http.StatusUnauthorized},
+				{http.MethodGet, "admin", http.StatusForbidden},
+				{http.MethodPost, "system", http.StatusMethodNotAllowed},
+				{http.MethodGet, "system", http.StatusOK},
+			} {
+				w := googleGroupsConsoleRequest(p, tc.method, endpoint.path, tc.user)
+				if w.Code != tc.status {
+					t.Errorf("%s %q: status %d, body %s", tc.method, tc.user, w.Code, w.Body)
+				}
+				if tc.status == http.StatusOK && !strings.Contains(w.Body.String(), `"`+endpoint.listKey+`":[]`) {
+					t.Errorf("empty list should be an array: %s", w.Body)
+				}
+			}
+		})
+	}
+}
+
+func TestGoogleTeamRemovalConsoleStatusIsIndependentOfSyncs(t *testing.T) {
+	job := scheduledmembership.Job{
+		ID: model.NewId(), TargetType: scheduledmembership.TargetTeam, Action: scheduledmembership.ActionRemove,
+		TargetID: "team", CreatedBy: "system", Selector: scheduledmembership.SelectorAll,
+		Date: "2027-10-01", State: scheduledmembership.StatePending, DM: true, ContactLabel: "@helpdesk",
+	}
+	badSyncKey := googleGroupSyncPrefix + "bad"
+	api := &googleSyncConsoleTestAPI{
+		googleGroupSyncTestAPI: &googleGroupSyncTestAPI{
+			categoryTestAPI: &categoryTestAPI{kv: map[string][]byte{badSyncKey: []byte("{")}},
+			systemAdmins:    map[string]bool{"system": true},
+			usersByID:       map[string]*model.User{"system": {Id: "system", Username: "alice"}},
+		},
+		teams: map[string]*model.Team{"team": {Id: "team", DisplayName: "Physics"}},
+	}
+	p := &Plugin{configuration: &configuration{GoogleGroupsTeamRemovalTime: "14:00"}}
+	p.SetAPI(api)
+	if err := p.saveScheduledMembershipJob(job); err != nil {
+		t.Fatal(err)
+	}
+
+	w := googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/removals", "system")
+	if w.Code != http.StatusOK {
+		t.Fatalf("load removals: %d %s", w.Code, w.Body)
+	}
+	var result map[string][]scheduledRemovalConsoleEntry
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result) != 1 || len(result["removals"]) != 1 {
+		t.Fatalf("expected only the scheduled removal: %+v", result)
+	}
+	entry := result["removals"][0]
+	if entry.ID != job.ID || entry.TeamName != "Physics" || entry.CreatorName != "alice" ||
+		entry.State != job.State || !entry.DM || entry.Contact != job.ContactLabel ||
+		entry.ScheduledAt != time.Date(2027, time.October, 1, 12, 0, 0, 0, time.UTC).UnixMilli() {
+		t.Fatalf("incorrect removal details: %+v", entry)
+	}
+
+	delete(api.kv, badSyncKey)
+	api.kv[scheduledMembershipJobKey(job.ID)] = []byte("{")
+	if w = googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/removals", "system"); w.Code != http.StatusInternalServerError {
+		t.Fatalf("malformed removal not reported: %d %s", w.Code, w.Body)
+	}
+	if w = googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/syncs", "system"); w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"removals"`) {
+		t.Fatalf("sync overview should be independent of removals: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -162,7 +221,7 @@ func TestGoogleSyncConsoleReportsStoredSyncs(t *testing.T) {
 	}
 	p := &Plugin{configuration: &configuration{ChannelSyncEnabled: true, UsergroupSyncEnabled: true}}
 	p.SetAPI(api)
-	w := googleSyncConsoleRequest(p, http.MethodGet, "system")
+	w := googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/syncs", "system")
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
@@ -194,7 +253,7 @@ func TestGoogleSyncConsoleReportsStoredSyncs(t *testing.T) {
 		}
 	}
 	p.setConfiguration(&configuration{GroupManagementEnabled: true, ChannelSyncEnabled: true, UsergroupSyncEnabled: true, GoogleGroupsSyncMode: "continuous", GoogleGroupsSyncDelaySeconds: 10})
-	w = googleSyncConsoleRequest(p, http.MethodGet, "system")
+	w = googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/syncs", "system")
 	if w.Code != http.StatusOK {
 		t.Fatalf("continuous overview status %d: %s", w.Code, w.Body)
 	}
@@ -217,17 +276,17 @@ func TestGoogleSyncConsoleReportsStoredSyncs(t *testing.T) {
 		}
 	}
 	api.failList = true
-	if w = googleSyncConsoleRequest(p, http.MethodGet, "system"); w.Code != http.StatusInternalServerError {
+	if w = googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/syncs", "system"); w.Code != http.StatusInternalServerError {
 		t.Fatalf("list failure not reported: %d %s", w.Code, w.Body)
 	}
 	api.failList = false
 	base.failChannel = "channel"
-	if w = googleSyncConsoleRequest(p, http.MethodGet, "system"); w.Code != http.StatusInternalServerError {
+	if w = googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/syncs", "system"); w.Code != http.StatusInternalServerError {
 		t.Fatalf("channel lookup failure not reported: %d %s", w.Code, w.Body)
 	}
 	base.failChannel = ""
 	base.kv[googleGroupSyncPrefix+"bad"] = []byte("{")
-	if w = googleSyncConsoleRequest(p, http.MethodGet, "system"); w.Code != http.StatusInternalServerError {
+	if w = googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/syncs", "system"); w.Code != http.StatusInternalServerError {
 		t.Fatalf("malformed record not reported: %d %s", w.Code, w.Body)
 	}
 }

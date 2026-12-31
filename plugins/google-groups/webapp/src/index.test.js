@@ -16,6 +16,7 @@ test('registers Google Groups settings under the Google Groups plugin', async ()
             'GoogleGroupsUsergroupSyncReportChannelID',
             'GoogleGroupsSyncAdminUsers',
             'GoogleGroupsSyncOverview',
+            'GoogleGroupsTeamRemovalStatus',
             'GoogleGroupsAliases',
             'GoogleGroupsUsergroupSyncs',
         ]);

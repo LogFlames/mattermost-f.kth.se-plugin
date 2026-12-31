@@ -146,7 +146,7 @@ func TestGoogleAuditConsoleEvents(t *testing.T) {
 			if w.Code != http.StatusOK {
 				t.Fatalf("stop: %d %s", w.Code, w.Body)
 			}
-			if w = googleSyncConsoleRequest(p, http.MethodGet, "system"); w.Code != http.StatusOK {
+			if w = googleGroupsConsoleRequest(p, http.MethodGet, "/google-groups/syncs", "system"); w.Code != http.StatusOK {
 				t.Fatalf("overview: %d %s", w.Code, w.Body)
 			}
 			r = httptest.NewRequest(http.MethodPost, "/google-groups/usergroup-syncs/run", nil)

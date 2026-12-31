@@ -332,9 +332,8 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	config := p.getConfiguration()
-	if r.URL.Path != "/google-groups/syncs" &&
-		((r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
-			((r.URL.Path == "/google-groups/syncs/stop" || r.URL.Path == "/google-groups/removals/cancel") && !config.ChannelSyncEnabled)) {
+	if (r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
+		((r.URL.Path == "/google-groups/syncs/stop" || r.URL.Path == "/google-groups/removals/cancel") && !config.ChannelSyncEnabled) {
 		http.Error(w, "This Google Groups feature is disabled.", http.StatusServiceUnavailable)
 		return
 	}
@@ -343,8 +342,10 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.serveGoogleGroupConfirmation(w, r)
 	case "/google-groups/syncs":
 		p.serveGoogleGroupSyncOverview(w, r)
+	case "/google-groups/removals":
+		p.serveScheduledTeamRemovalStatus(w, r)
 	case "/google-groups/syncs/stop", "/google-groups/usergroup-syncs/run", "/google-groups/removals/cancel":
-		p.serveGoogleGroupSyncAction(w, r)
+		p.serveGoogleGroupsConsoleAction(w, r)
 	default:
 		http.NotFound(w, r)
 	}

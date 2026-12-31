@@ -39,57 +39,71 @@ type scheduledRemovalConsoleEntry struct {
 }
 
 type googleGroupSyncOverview struct {
-	Syncs    []googleGroupSyncConsoleEntry  `json:"syncs"`
-	Removals []scheduledRemovalConsoleEntry `json:"removals"`
-	Cycle    string                         `json:"cycle"`
+	Syncs []googleGroupSyncConsoleEntry `json:"syncs"`
+	Cycle string                        `json:"cycle"`
+}
+
+func writeGoogleGroupsConsoleError(w http.ResponseWriter, status int, message string) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
+}
+
+func (p *Plugin) authorizeGoogleGroupsConsoleRequest(w http.ResponseWriter, r *http.Request, method, operation string) string {
+	userID := r.Header.Get("Mattermost-User-Id")
+	if userID == "" {
+		writeGoogleGroupsConsoleError(w, http.StatusUnauthorized, "Sign in to "+operation+".")
+		return ""
+	}
+	if !p.isSystemAdmin(userID) {
+		writeGoogleGroupsConsoleError(w, http.StatusForbidden, "Only system admins can "+operation+".")
+		return ""
+	}
+	if r.Method != method {
+		w.Header().Set("Allow", method)
+		writeGoogleGroupsConsoleError(w, http.StatusMethodNotAllowed, "Method not allowed.")
+		return ""
+	}
+	return userID
 }
 
 func (p *Plugin) serveGoogleGroupSyncOverview(w http.ResponseWriter, r *http.Request) {
-	fail := func(status int, message string) {
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
-	}
-	userID := r.Header.Get("Mattermost-User-Id")
-	if userID == "" {
-		fail(http.StatusUnauthorized, "Sign in to view Google Group syncs.")
-		return
-	}
-	if !p.API.HasPermissionTo(userID, model.PermissionManageSystem) {
-		fail(http.StatusForbidden, "Only system admins can view Google Group syncs across teams.")
-		return
-	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		fail(http.StatusMethodNotAllowed, "Method not allowed.")
+	if p.authorizeGoogleGroupsConsoleRequest(w, r, http.MethodGet, "view Google Group syncs across teams") == "" {
 		return
 	}
 	overview, err := p.googleGroupSyncsForConsole()
 	if err != nil {
 		p.reportError("Load Google Group sync overview failed", "error", err)
-		fail(http.StatusInternalServerError, "Could not load Google Group syncs. Check server logs and try again.")
+		writeGoogleGroupsConsoleError(w, http.StatusInternalServerError, "Could not load Google Group syncs. Check server logs and try again.")
 		return
 	}
 	_ = json.NewEncoder(w).Encode(overview)
 }
 
-func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Request) {
-	fail := func(status int, message string) {
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
+func (p *Plugin) serveScheduledTeamRemovalStatus(w http.ResponseWriter, r *http.Request) {
+	if p.authorizeGoogleGroupsConsoleRequest(w, r, http.MethodGet, "view scheduled team removals") == "" {
+		return
 	}
-	userID := r.Header.Get("Mattermost-User-Id")
+	removals, err := p.scheduledRemovalsForConsole()
+	if err != nil {
+		p.reportError("Load scheduled team removal status failed", "error", err)
+		writeGoogleGroupsConsoleError(w, http.StatusInternalServerError, "Could not load scheduled team removals. Check server logs and try again.")
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string][]scheduledRemovalConsoleEntry{"removals": removals})
+}
+
+func (p *Plugin) serveGoogleGroupsConsoleAction(w http.ResponseWriter, r *http.Request) {
+	isRemoval := r.URL.Path == "/google-groups/removals/cancel"
+	operation := "manage Google Group syncs"
+	if isRemoval {
+		operation = "cancel scheduled team removals"
+	}
+	userID := p.authorizeGoogleGroupsConsoleRequest(w, r, http.MethodPost, operation)
 	if userID == "" {
-		fail(http.StatusUnauthorized, "Sign in to manage Google Group syncs.")
 		return
 	}
-	if !p.API.HasPermissionTo(userID, model.PermissionManageSystem) {
-		fail(http.StatusForbidden, "Only system admins can manage Google Group syncs here.")
-		return
-	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		fail(http.StatusMethodNotAllowed, "Method not allowed.")
-		return
+	fail := func(status int, message string) {
+		writeGoogleGroupsConsoleError(w, status, message)
 	}
 	var target struct {
 		TeamID     string `json:"team_id"`
@@ -98,7 +112,7 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 		RecordHash string `json:"record_hash"`
 		ID         string `json:"id"`
 	}
-	if r.URL.Path == "/google-groups/removals/cancel" {
+	if isRemoval {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&target); err != nil || !model.IsValidId(target.ID) {
 			fail(http.StatusBadRequest, "Specify the scheduled removal to cancel.")
 			return
@@ -131,10 +145,10 @@ func (p *Plugin) serveGoogleGroupSyncAction(w http.ResponseWriter, r *http.Reque
 		fail(http.StatusServiceUnavailable, "This Google Groups feature is disabled.")
 		return
 	}
-	if r.URL.Path == "/google-groups/removals/cancel" {
+	if isRemoval {
 		job, err := p.loadScheduledMembershipJob(target.ID)
 		if errors.Is(err, errScheduledMembershipJobNotFound) {
-			fail(http.StatusConflict, "The scheduled removal has already finished or was cancelled. Refresh the overview.")
+			fail(http.StatusConflict, "The scheduled removal has already finished or was cancelled. Refresh the removal status.")
 			return
 		}
 		if err == nil {
@@ -254,11 +268,7 @@ func (p *Plugin) googleGroupSyncsForConsole() (*googleGroupSyncOverview, error) 
 		}
 		entries = append(entries, entry)
 	}
-	removals, err := p.scheduledRemovalsForConsole()
-	if err != nil {
-		return nil, err
-	}
-	return &googleGroupSyncOverview{Syncs: entries, Removals: removals, Cycle: cycle}, nil
+	return &googleGroupSyncOverview{Syncs: entries, Cycle: cycle}, nil
 }
 
 func (p *Plugin) scheduledRemovalsForConsole() ([]scheduledRemovalConsoleEntry, error) {

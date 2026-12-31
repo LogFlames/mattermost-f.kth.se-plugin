@@ -47,6 +47,7 @@ test.each([
     {manifest: google, sectionKey: 'google-workspace', expectedKeys: ['GoogleGroupsSyncServiceAccountKey', 'GoogleGroupsSyncAdminEmail', 'GoogleGroupsSyncDomain']},
     {manifest: google, sectionKey: 'group-management', expectedKeys: ['GroupManagementEnabled']},
     {manifest: google, sectionKey: 'team-channel-sync', expectedKeys: ['ChannelSyncEnabled', 'GoogleGroupsSyncMode', 'GoogleGroupsSyncOverview']},
+    {manifest: google, sectionKey: 'advanced-team-removal', expectedKeys: ['GoogleGroupsTeamRemovalTime', 'GoogleGroupsTeamRemovalWarningDMText', 'GoogleGroupsTeamRemovalDMText', 'GoogleGroupsTeamRemovalStatus']},
     {manifest: google, sectionKey: 'usergroup-sync', expectedKeys: ['UsergroupSyncEnabled', 'GoogleGroupsUsergroupSyncs', 'GoogleGroupsUsergroupSyncReportOnly', 'GoogleGroupsUsergroupSyncReportChannelID']},
     {manifest: identity, sectionKey: 'keycloak', expectedKeys: ['KeycloakEnabled', 'KeycloakClientID', 'KeycloakClientSecret']},
     {manifest: identity, sectionKey: 'keycloak-account-migration', expectedKeys: ['MigrationEnabled', 'KeycloakMigrationGoogleServiceAccountKey']},
@@ -63,4 +64,8 @@ test('Google Groups usergroup report channel uses a custom selector setting', ()
         type: 'custom',
         default: '',
     });
+});
+
+test('Google Groups exposes team removal status as a custom setting', () => {
+    expect(settings(google).find(({key}) => key === 'GoogleGroupsTeamRemovalStatus')).toMatchObject({type: 'custom'});
 });
