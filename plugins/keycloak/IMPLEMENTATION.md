@@ -16,6 +16,25 @@ the plugin owns delivery and authorization.
   for `keycloak_new_user`, `keycloak_inspect`, and `international_onboarding`.
   Dashboard account creation is always domestic; `/keycloak new-user` creates
   international accounts only when `KeycloakAllowInternationalCreation` is set.
+- `server/keycloak_account_operations.go` holds the plan/apply cores shared by
+  `/keycloak reset-password`, `ban`, `unban`, `set-login-method`, and
+  `delete-user`; `server/account_migration.go` does the same for
+  both migration directions. Plans only read; `keycloakPrecondition` errors are
+  safe to show, while other errors are logged. Results carry the command text, a
+  safe dashboard summary, the command audit line, and an applied/not
+  applied/partial outcome.
+- `server/admin_dashboard_accounts.go` exposes those cores as the dashboard
+  actions `keycloak_reset_password`, `keycloak_ban`, `keycloak_unban`,
+  `keycloak_set_login_method`, `keycloak_delete` (gated on `KeycloakEnabled`)
+  and `keycloak_migrate_google` and `keycloak_migrate_keycloak` (gated on
+  `MigrationEnabled`). They are serialized by a process-local lock, re-plan at
+  apply time, and return generated passwords only in the dashboard `secrets`
+  result. Migration to Google previews the command's post-creation conflict
+  checks read-only.
+  Migration to Keycloak previews the Mattermost user creation (`prep`) or
+  the Keycloak profile and SAML login changes (`create`, `bind`, `update`).
+  `GET /admin/keycloak-org-units` lists migration org-unit keys, and
+  the status page reads only local configuration.
 - The `f.kth.se-keycloak-bot` bot posts migration notifications, moderation
   logs, audits, and error reports.
 - Migration preparation rejects deactivated accounts and Google IDs already

@@ -548,3 +548,46 @@ func TestUnfollowRejectsInsecureRemoteSiteURL(t *testing.T) {
 		t.Fatalf("loopback HTTP should be usable: %v", err)
 	}
 }
+
+type unfollowStatusTestAPI struct {
+	*unfollowTestAPI
+	admin bool
+}
+
+func (a *unfollowStatusTestAPI) HasPermissionTo(string, *model.Permission) bool { return a.admin }
+
+func TestDashboardStatusIsAdminOnlyAndCountsUnfollowJobs(t *testing.T) {
+	p, base, job := newUnfollowTest()
+	api := &unfollowStatusTestAPI{unfollowTestAPI: base}
+	p.SetAPI(api)
+	job.Attempts = 1
+	if err := p.saveUnfollowJob(job); err != nil {
+		t.Fatal(err)
+	}
+	request := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+		req.Header.Set("Mattermost-User-Id", "user")
+		p.ServeHTTP(nil, recorder, req)
+		return recorder
+	}
+	if code := request().Code; code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d", code)
+	}
+	api.admin = true
+	var body struct {
+		Items []struct{ Label, Value, Level string } `json:"items"`
+	}
+	if err := json.NewDecoder(request().Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range body.Items {
+		if item.Label == "Queued unfollow jobs" {
+			if item.Value != "1" || item.Level != "warning" {
+				t.Fatalf("unfollow status = %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatalf("status = %+v", body.Items)
+}

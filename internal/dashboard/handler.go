@@ -27,6 +27,23 @@ type Input struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	Name      string `json:"name,omitempty"`
+	// Params carries action-specific values; owners validate the keys they use.
+	Params map[string]string `json:"params,omitempty"`
+}
+
+// Param returns a trimmed action-specific parameter.
+func (i Input) Param(key string) string {
+	return strings.TrimSpace(i.Params[key])
+}
+
+// SecretsResultKey holds values, such as generated passwords, that are shown
+// to the requester once and never audited or logged.
+const SecretsResultKey = "secrets"
+
+// Secret is a value returned to the requester only.
+type Secret struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 type Change struct {
@@ -72,6 +89,8 @@ type Handler struct {
 	Available func(string) bool
 	Report    func(string)
 	Audit     func(string)
+	// Status reports read-only operational state for the dashboard status page.
+	Status func(context.Context) []StatusItem
 }
 
 type availabilityKey struct{}
@@ -108,6 +127,10 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"version": Version, "actions": actions})
+		return
+	}
+	if r.URL.Path == "/admin/status" && r.Method == http.MethodGet && h.Status != nil {
+		writeStatus(w, h.Status(r.Context()))
 		return
 	}
 	if r.URL.Path == "/admin/options" && r.Method == http.MethodGet {
@@ -200,7 +223,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.Password != nil && h.Password(saved.Input) && strings.TrimSpace(request.Password) == "" {
-		fail(http.StatusBadRequest, "Enter a temporary password before creating the account.")
+		fail(http.StatusBadRequest, "Enter the required password before applying.")
 		return
 	}
 	if h.Available != nil && !h.Available(saved.Input.Action) {
@@ -229,6 +252,15 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			(h.Available == nil || h.Available(saved.Input.Action))
 	})
 	result := h.Apply(ctx, userID, saved.Input, request.Password, preview)
+	logged := result
+	if _, ok := result[SecretsResultKey]; ok {
+		logged = make(map[string]any, len(result))
+		for key, value := range result {
+			if key != SecretsResultKey {
+				logged[key] = value
+			}
+		}
+	}
 	if h.Audit != nil {
 		details, err := json.Marshal(struct {
 			Actor   string         `json:"actor"`
@@ -236,17 +268,17 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Team    string         `json:"team_id,omitempty"`
 			Changes []Change       `json:"changes"`
 			Result  map[string]any `json:"result"`
-		}{userID, saved.Input.Action, saved.Input.TeamID, preview.Changes, result})
+		}{userID, saved.Input.Action, saved.Input.TeamID, preview.Changes, logged})
 		if err != nil {
 			if h.Report != nil {
 				h.Report("Could not encode dashboard audit")
 			}
 		} else if len(details) > 12000 {
-			h.Audit(fmt.Sprintf("Dashboard action %s by %s: %d reviewed changes; result: %v", saved.Input.Action, userID, len(preview.Changes), result))
+			h.Audit(fmt.Sprintf("Dashboard action %s by %s: %d reviewed changes; result: %v", saved.Input.Action, userID, len(preview.Changes), logged))
 		} else {
 			h.Audit("Dashboard action:\n```json\n" + string(details) + "\n```")
 		}
 	}
-	h.API.LogInfo("Admin dashboard action applied", "action", saved.Input.Action, "requester_id", userID, "team_id", saved.Input.TeamID, "result", result)
+	h.API.LogInfo("Admin dashboard action applied", "action", saved.Input.Action, "requester_id", userID, "team_id", saved.Input.TeamID, "result", logged)
 	_ = json.NewEncoder(w).Encode(result)
 }

@@ -62,25 +62,41 @@ func (p *Plugin) addReactorToChannels(reaction *model.Reaction, config *configur
 			if !p.getConfiguration().ReactionChannelsEnabled {
 				return
 			}
-			member, err := p.API.GetChannelMember(channelID, reaction.UserId)
-			if err == nil && member != nil {
-				continue
-			}
-			if err == nil || err.StatusCode != http.StatusNotFound {
-				if err == nil {
-					err = model.NewAppError("reaction_channels", "missing_member", nil, "", http.StatusInternalServerError)
-				}
-				p.reportError("Could not check reaction channel membership", "entry", i+1, "post_id", reaction.PostId, "channel_id", channelID, "user_id", reaction.UserId, "error", err)
-				continue
-			}
-			if _, err := p.API.AddChannelMember(channelID, reaction.UserId); err != nil {
-				member, memberErr := p.API.GetChannelMember(channelID, reaction.UserId)
-				if memberErr != nil || member == nil {
-					p.reportError("Could not add reactor to channel", "entry", i+1, "post_id", reaction.PostId, "channel_id", channelID, "user_id", reaction.UserId, "error", err)
-				}
-			} else {
+			if p.joinReactionChannel(i+1, reaction.PostId, channelID, reaction.UserId) == reactionJoinAdded {
 				p.audit(fmt.Sprintf("Added user `%s` to channel `%s` after reacting to post `%s`.", reaction.UserId, channelID, reaction.PostId))
 			}
 		}
 	}
+}
+
+type reactionJoin int
+
+const (
+	reactionJoinFailed reactionJoin = iota
+	reactionJoinExisting
+	reactionJoinAdded
+)
+
+// joinReactionChannel adds a reactor to a reaction channel entry's channel and
+// reports failures. It is shared by the reaction hook and the dashboard backfill.
+func (p *Plugin) joinReactionChannel(entry int, postID, channelID, userID string) reactionJoin {
+	member, err := p.API.GetChannelMember(channelID, userID)
+	if err == nil && member != nil {
+		return reactionJoinExisting
+	}
+	if err == nil || err.StatusCode != http.StatusNotFound {
+		if err == nil {
+			err = model.NewAppError("reaction_channels", "missing_member", nil, "", http.StatusInternalServerError)
+		}
+		p.reportError("Could not check reaction channel membership", "entry", entry, "post_id", postID, "channel_id", channelID, "user_id", userID, "error", err)
+		return reactionJoinFailed
+	}
+	if _, err := p.API.AddChannelMember(channelID, userID); err != nil {
+		if member, memberErr := p.API.GetChannelMember(channelID, userID); memberErr == nil && member != nil {
+			return reactionJoinExisting
+		}
+		p.reportError("Could not add reactor to channel", "entry", entry, "post_id", postID, "channel_id", channelID, "user_id", userID, "error", err)
+		return reactionJoinFailed
+	}
+	return reactionJoinAdded
 }

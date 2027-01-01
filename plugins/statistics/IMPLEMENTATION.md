@@ -33,6 +33,12 @@ channel-listing failures are reported via `internal/reporting` to the
 configured error channel by `f.kth.se-statistics-bot`, with full details in
 the server log.
 
+## Dashboard status
+
+`GET /admin/status` (system admins) reports configuration validity and whether
+the error channel is set. Statistics are queried on demand, so there is no
+scheduled or queued work to report.
+
 ## Code layout
 
 - `server/stats.go`: request validation, authorization, SQL.

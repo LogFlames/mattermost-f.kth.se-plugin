@@ -37,3 +37,11 @@ dashboard. A dropped child of `/force_sync_categories` is kept as done so the
 parent can still finish; a dropped parent deletes its children. New member
 intents merged into an existing job reset its retry budget and keep
 previously recorded cleanup category IDs.
+
+The dashboard's `default_backfill` action previews missing active team members
+with `dashboard.AddMissingMembers` across the team's configured default
+channels and queues one `default_channel_add_` job per channel with
+`Scanned` set and the reviewed users pending, so the existing worker rechecks
+settings, team membership and user state. The status page counts queued
+`default_channel_add_`, `town_square_prune_` and `category_sync_` keys and
+pending join/leave setting updates.

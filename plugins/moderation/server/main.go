@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/moderation/assets"
@@ -39,6 +40,7 @@ type Plugin struct {
 	emojiWorker             *worker.Group
 	reporter                reporting.Reporter
 	mentionReviewLocks      [64]sync.Mutex
+	configState             dashboard.ConfigState
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -57,6 +59,10 @@ func (p *Plugin) getThreadBotID() string {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	return p.configState.Record(p.loadConfiguration())
+}
+
+func (p *Plugin) loadConfiguration() error {
 	p.configurationUpdateLock.Lock()
 	defer p.configurationUpdateLock.Unlock()
 	config := &configuration{}

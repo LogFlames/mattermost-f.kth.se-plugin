@@ -3,11 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -35,22 +33,15 @@ func (p *Plugin) migrateKeycloakUserToGoogle(args *model.CommandArgs, fields []s
 			response.Text = err.Error()
 			return response, nil
 		}
-		keys := googleOrgUnitKeys(units)
-		for i, key := range keys {
-			for _, unit := range units {
-				resolved, resolveErr := resolveGoogleOrgUnitKey(units, "external", key)
-				if resolveErr == nil && resolved == unit {
-					keys[i] = key + " = " + unit
-					break
-				}
-				resolved, resolveErr = resolveGoogleOrgUnitKey(units, "kth", key)
-				if resolveErr == nil && resolved == unit {
-					keys[i] = key + " = " + unit
-					break
-				}
+		lines := []string{}
+		for _, option := range googleOrgUnitOptions(units) {
+			line := option.Key
+			if option.Unit != "" {
+				line += " = " + option.Unit
 			}
+			lines = append(lines, line)
 		}
-		response.Text = strings.Join(keys, "\n")
+		response.Text = strings.Join(lines, "\n")
 		return response, nil
 	}
 	if fields[2] == "unmigrate" {
@@ -102,143 +93,176 @@ func (p *Plugin) migrateKeycloakUserToGoogle(args *model.CommandArgs, fields []s
 		response.Text = err.Error()
 		return response, nil
 	}
-	if user.AuthData == nil || *user.AuthData == "" {
-		response.Text = "Mattermost user has no authentication data; cannot find the Keycloak account."
+	orgUnitKey := ""
+	if fields[2] != "bind" {
+		orgUnitKey = fields[5]
+	}
+	plan, err := p.planGoogleMigration(fields[2], user, fields[4], orgUnitKey, keepKeycloakLogin)
+	if err != nil {
+		response.Text = err.Error()
 		return response, nil
+	}
+	result := p.executeGoogleMigration(args.UserId, plan)
+	if result.Audit != "" {
+		p.audit(result.Audit)
+	}
+	response.Text = result.Text
+	return response, nil
+}
+
+// googleMigrationPlan is a verified migrate-to-google create-kth,
+// create-external, or bind target.
+type googleMigrationPlan struct {
+	method            string
+	user              *model.User
+	keycloakUser      *keycloakUserRepresentation
+	googleEmail       string
+	orgUnit           string
+	keepKeycloakLogin bool
+	// googleUser is the existing account for bind.
+	googleUser *googleDirectoryUser
+}
+
+// planGoogleMigration validates a Google migration. identifier is the KTH ID
+// for create-kth and the Google address otherwise; orgUnitKey is unused by
+// bind. It only reads from Mattermost, Keycloak, and Google.
+func (p *Plugin) planGoogleMigration(method string, user *model.User, identifier, orgUnitKey string, keepKeycloakLogin bool) (*googleMigrationPlan, error) {
+	if user.AuthData == nil || *user.AuthData == "" {
+		return nil, keycloakPrecondition("Mattermost user has no authentication data; cannot find the Keycloak account.")
 	}
 	if user.AuthService != model.UserAuthServiceSaml {
-		response.Text = "Mattermost user is not currently authenticated with SAML/Keycloak."
-		return response, nil
+		return nil, keycloakPrecondition("Mattermost user is not currently authenticated with SAML/Keycloak.")
 	}
-	if !regexp.MustCompile(`^keycloak[0-9]+$`).MatchString(*user.AuthData) {
-		response.Text = fmt.Sprintf("Mattermost auth data %q is not in the expected Keycloak ID format.", *user.AuthData)
-		return response, nil
+	if !keycloakAuthDataPattern.MatchString(*user.AuthData) {
+		return nil, keycloakPreconditionf("Mattermost auth data %q is not in the expected Keycloak ID format.", *user.AuthData)
 	}
 	keycloakUser, err := p.getKeycloakUserByMattermostID(*user.AuthData)
 	if err != nil {
-		response.Text = fmt.Sprintf("Could not find the Keycloak account for Mattermost user %s: %v", user.Username, err)
-		return response, nil
+		return nil, fmt.Errorf("Could not find the Keycloak account for Mattermost user %s: %w", user.Username, err)
 	}
-
-	var googleUser *googleDirectoryUser
-	var password string
 	if keycloakMigrationAttributeIsTrue(keycloakUser, "accountMigrated") {
-		response.Text = "Keycloak account is already marked as migrated."
-		return response, nil
+		return nil, keycloakPrecondition("Keycloak account is already marked as migrated.")
 	}
 	if keycloakMigrationAttribute(keycloakUser, "mattermostEmail") != "" {
-		response.Text = "Keycloak account already has a Mattermost email migration attribute."
-		return response, nil
+		return nil, keycloakPrecondition("Keycloak account already has a Mattermost email migration attribute.")
 	}
-	switch fields[2] {
-	case "create-kth":
-		password, err = randomPassword(16)
-		if err != nil {
-			response.Text = "Could not generate a temporary password."
-			return response, nil
+	plan := &googleMigrationPlan{method: method, user: user, keycloakUser: keycloakUser, keepKeycloakLogin: keepKeycloakLogin}
+	configuration := p.getConfiguration()
+	switch method {
+	case "create-kth", "create-external":
+		category, googleEmail := "kth", fmt.Sprintf("%s@fysiksektionen.se", identifier)
+		if method == "create-external" {
+			if err = validateFysiksektionenEmail(identifier); err != nil {
+				return nil, keycloakPrecondition(err.Error())
+			}
+			category, googleEmail = "external", identifier
 		}
-		configuration := p.getConfiguration()
-		units, resolveErr := p.listGoogleOrgUnits(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail)
-		if resolveErr != nil {
-			response.Text = resolveErr.Error()
-			return response, nil
-		}
-		orgUnit, resolveErr := resolveGoogleOrgUnitKey(units, "kth", fields[5])
-		if resolveErr != nil {
-			response.Text = resolveErr.Error()
-			return response, nil
-		}
-		googleEmail := fmt.Sprintf("%s@fysiksektionen.se", fields[4])
-		googleUser, err = p.createGoogleUser(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, googleEmail, keycloakUser.FirstName, keycloakUser.LastName, orgUnit, password, keycloakUser.Email)
-	case "create-external":
-		if err = validateFysiksektionenEmail(fields[4]); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-		password, err = randomPassword(16)
-		if err != nil {
-			response.Text = "Could not generate a temporary password."
-			return response, nil
-		}
-		configuration := p.getConfiguration()
 		units, err := p.listGoogleOrgUnits(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail)
 		if err != nil {
-			response.Text = err.Error()
-			return response, nil
+			return nil, err
 		}
-		orgUnit, err := resolveGoogleOrgUnitKey(units, "external", fields[5])
+		orgUnit, err := resolveGoogleOrgUnitKey(units, category, orgUnitKey)
 		if err != nil {
-			response.Text = err.Error()
-			return response, nil
+			return nil, keycloakPrecondition(err.Error())
 		}
-		googleUser, err = p.createGoogleUser(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, fields[4], keycloakUser.FirstName, keycloakUser.LastName, orgUnit, password, keycloakUser.Email)
+		plan.googleEmail, plan.orgUnit = googleEmail, orgUnit
 	case "bind":
-		if err = validateFysiksektionenEmail(fields[4]); err != nil {
-			response.Text = err.Error()
-			return response, nil
+		if err = validateFysiksektionenEmail(identifier); err != nil {
+			return nil, keycloakPrecondition(err.Error())
 		}
-		configuration := p.getConfiguration()
-		googleUser, err = p.getGoogleUser(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, fields[4])
+		googleUser, err := p.getGoogleUser(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, identifier)
 		if err != nil {
-			err = fmt.Errorf("Google account %q does not exist; use create-kth or create-external first", fields[4])
+			return nil, keycloakPreconditionf("Google account %q does not exist; use create-kth or create-external first", identifier)
 		}
+		plan.googleEmail, plan.googleUser = identifier, googleUser
 	default:
-		response.Text = keycloakMigrateUsage["migrate-to-google"]
-		return response, nil
+		return nil, fmt.Errorf("unknown Google migration method %q", method)
 	}
-	if err != nil {
-		response.Text = err.Error()
-		return response, nil
+	return plan, nil
+}
+
+// accountMigrationResult adds the generated password, which is set only
+// after the Google account was created.
+type accountMigrationResult struct {
+	keycloakOperationResult
+	password string
+}
+
+// executeGoogleMigration creates or binds the Google account, updates the
+// Keycloak migration profile and Mattermost identity, and notifies the actor.
+func (p *Plugin) executeGoogleMigration(actorID string, plan *googleMigrationPlan) accountMigrationResult {
+	user, keycloakUser, method, keepKeycloakLogin := plan.user, plan.keycloakUser, plan.method, plan.keepKeycloakLogin
+	configuration := p.getConfiguration()
+	result := accountMigrationResult{}
+	fail := func(text, summary string, outcome keycloakOutcome) accountMigrationResult {
+		result.Text, result.Summary, result.Outcome = text, summary, outcome
+		return result
 	}
-	if fields[2] == "bind" {
-		configuration := p.getConfiguration()
-		alternativeEmail := alternativeGoogleEmail(fields[4], keycloakUser.Email)
-		if alternativeEmail != "" {
-			if err = p.updateGoogleUserAlternativeEmail(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, googleUser.ID, alternativeEmail); err != nil {
-				response.Text = err.Error()
-				return response, nil
+	googleUser := plan.googleUser
+	externalChanged := keycloakNotApplied
+	switch method {
+	case "create-kth", "create-external":
+		password, err := randomPassword(16)
+		if err != nil {
+			return fail("Could not generate a temporary password.", "Could not generate a temporary password. Nothing was changed.", keycloakNotApplied)
+		}
+		googleUser, err = p.createGoogleUser(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, plan.googleEmail, keycloakUser.FirstName, keycloakUser.LastName, plan.orgUnit, password, keycloakUser.Email)
+		if err != nil {
+			return fail(err.Error(), "Could not create the Google account, or its outcome is unknown. Nothing else was changed.", keycloakPartial)
+		}
+		result.password = password
+		externalChanged = keycloakPartial
+	case "bind":
+		if alternativeEmail := alternativeGoogleEmail(plan.googleEmail, keycloakUser.Email); alternativeEmail != "" {
+			if err := p.updateGoogleUserAlternativeEmail(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, googleUser.ID, alternativeEmail); err != nil {
+				return fail(err.Error(), "Could not set the Google account's alternative e-mail, or its outcome is unknown. Nothing else was changed.", keycloakPartial)
 			}
+			externalChanged = keycloakPartial
 		}
 	}
-	if err = p.checkGoogleMigrationConflicts(user, googleUser.ID); err != nil {
-		response.Text = err.Error()
-		return response, nil
+	incomplete := "Migration stopped after the Google account was created or updated. Review the Google account before retrying."
+	if externalChanged == keycloakNotApplied {
+		incomplete = "Migration stopped. Nothing was changed."
 	}
-	if err = p.checkKeycloakMigrationConflicts(googleUser.ID, googleUser.PrimaryEmail, keycloakUser.ID); err != nil {
-		response.Text = err.Error()
-		return response, nil
+	if err := p.checkGoogleMigrationConflicts(user, googleUser.ID); err != nil {
+		return fail(err.Error(), "A Mattermost account already uses this Google account. "+incomplete, externalChanged)
+	}
+	if err := p.checkKeycloakMigrationConflicts(googleUser.ID, googleUser.PrimaryEmail, keycloakUser.ID); err != nil {
+		return fail(err.Error(), "Could not verify that no other Keycloak account uses this Google account. "+incomplete, externalChanged)
 	}
 	previousKeycloakUser := *keycloakUser
 	previousKeycloakUser.Attributes = maps.Clone(keycloakUser.Attributes)
-	if err = p.updateKeycloakMigrationProfile(keycloakUser, true, *user.AuthData, googleUser.ID, googleUser.PrimaryEmail, false, keepKeycloakLogin, keycloakUser.FirstName, keycloakUser.LastName, keycloakUser.Email, keycloakUser.Username, googleUsername(googleUser.PrimaryEmail)); err != nil {
-		response.Text = err.Error()
-		return response, nil
+	if err := p.updateKeycloakMigrationProfile(keycloakUser, true, *user.AuthData, googleUser.ID, googleUser.PrimaryEmail, false, keepKeycloakLogin, keycloakUser.FirstName, keycloakUser.LastName, keycloakUser.Email, keycloakUser.Username, googleUsername(googleUser.PrimaryEmail)); err != nil {
+		return fail(err.Error(), "Could not update the Keycloak migration profile, or its outcome is unknown. Review the Google and Keycloak accounts before retrying.", keycloakPartial)
 	}
 	targetService := model.ServiceOpenid
 	if keepKeycloakLogin {
 		targetService = model.UserAuthServiceSaml
 	}
-	if err = p.updateMattermostIdentity(user, targetService, googleUser.ID); err != nil {
-		p.audit(fmt.Sprintf("Migration to Google by user `%s` for user `%s` was incomplete after external account changes.", args.UserId, user.Id))
+	if err := p.updateMattermostIdentity(user, targetService, googleUser.ID); err != nil {
+		result.Audit = fmt.Sprintf("Migration to Google by user `%s` for user `%s` was incomplete after external account changes.", actorID, user.Id)
+		summary := "Could not update Mattermost authentication. The previous Keycloak profile was restored; the Google account may already have been created or updated."
 		if rollbackErr := p.writeKeycloakMigrationProfile(&previousKeycloakUser); rollbackErr != nil {
-			response.Text = fmt.Sprintf("Keycloak migration profile was updated, but %v; restoring the previous Keycloak profile failed: %v", err, rollbackErr)
+			result.Text = fmt.Sprintf("Keycloak migration profile was updated, but %v; restoring the previous Keycloak profile failed: %v", err, rollbackErr)
+			summary = "Keycloak migration profile was updated, but Mattermost authentication could not be changed and restoring the previous Keycloak profile failed."
 		} else {
-			response.Text = fmt.Sprintf("Could not update Mattermost authentication: %v. The previous Keycloak profile was restored; the Google account may already have been created or updated.", err)
+			result.Text = fmt.Sprintf("Could not update Mattermost authentication: %v. The previous Keycloak profile was restored; the Google account may already have been created or updated.", err)
 		}
-		if password != "" && fields[2] == "create-external" {
-			response.Text += fmt.Sprintf("\n\nTemporary Google password: `%s`", password)
+		if result.password != "" && method == "create-external" {
+			result.Text += fmt.Sprintf("\n\nTemporary Google password: `%s`", result.password)
 		}
-		return response, nil
+		result.Summary, result.Outcome = summary, keycloakPartial
+		return result
 	}
-	if fields[2] == "create-kth" || fields[2] == "create-external" || fields[2] == "bind" {
-		p.notifyMigrationInitiator(args.UserId, user.Username, googleUser.PrimaryEmail, keycloakUser.Email, password, fields[2], keepKeycloakLogin)
+	p.notifyMigrationInitiator(actorID, user.Username, googleUser.PrimaryEmail, keycloakUser.Email, result.password, method, keepKeycloakLogin)
+	result.Summary = fmt.Sprintf("Migrated @%s to Google account %s with Google ID %s. %s", user.Username, googleUser.PrimaryEmail, googleUser.ID, keycloakLoginPermissionMessage(keepKeycloakLogin))
+	result.Text = result.Summary
+	result.Audit = fmt.Sprintf("User `%s` migrated user `%s` to Google (method `%s`).", actorID, user.Id, method)
+	if result.password != "" && method == "create-external" {
+		result.Text += fmt.Sprintf("\n\nTemporary Google password: `%s`", result.password)
 	}
-	response.Text = fmt.Sprintf("Migrated @%s to Google account %s with Google ID %s. %s", user.Username, googleUser.PrimaryEmail, googleUser.ID, keycloakLoginPermissionMessage(keepKeycloakLogin))
-	p.audit(fmt.Sprintf("User `%s` migrated user `%s` to Google (method `%s`).", args.UserId, user.Id, fields[2]))
-	if password != "" && fields[2] == "create-external" {
-		response.Text += fmt.Sprintf("\n\nTemporary Google password: `%s`", password)
-	}
-	return response, nil
+	result.Outcome = keycloakApplied
+	return result
 }
 
 func (p *Plugin) unmigrateKeycloakUserFromGoogle(args *model.CommandArgs, reference string) (*model.CommandResponse, *model.AppError) {
@@ -248,104 +272,115 @@ func (p *Plugin) unmigrateKeycloakUserFromGoogle(args *model.CommandArgs, refere
 		response.Text = err.Error()
 		return response, nil
 	}
-	if user.AuthService != model.ServiceOpenid && user.AuthService != model.UserAuthServiceSaml {
-		response.Text = "Mattermost user is not currently authenticated with Google/OpenID or Keycloak/SAML."
-		return response, nil
-	}
-	if user.AuthData == nil || *user.AuthData == "" {
-		response.Text = "Mattermost user has no Google authentication data."
-		return response, nil
-	}
-
-	keycloakUser, err := p.getKeycloakUserByMattermostID(*user.AuthData)
+	plan, err := p.planGoogleUnmigration(user)
 	if err != nil {
-		response.Text = fmt.Sprintf("Could not find the Keycloak migration account for Mattermost user %s: %v", user.Username, err)
-		return response, nil
-	}
-	if !keycloakMigrationAttributeIsTrue(keycloakUser, "accountMigrated") {
-		response.Text = "Keycloak account is not marked as migrated."
-		return response, nil
-	}
-	if keycloakMigrationAttribute(keycloakUser, "mattermostID") != *user.AuthData {
-		response.Text = "Google account ID does not match the Keycloak migration mattermostID attribute."
-		return response, nil
-	}
-	oldMattermostID := keycloakMigrationAttribute(keycloakUser, "migratedFromID")
-	if !regexp.MustCompile(`^keycloak[0-9]+$`).MatchString(oldMattermostID) {
-		response.Text = "Keycloak account is missing or has invalid migratedFromID migration data."
-		return response, nil
-	}
-	oldMattermostUsername := keycloakMigrationAttribute(keycloakUser, "migratedFromUsername")
-	if oldMattermostUsername == "" {
-		response.Text = "Keycloak account is missing migratedFromUsername migration data."
-		return response, nil
-	}
-
-	if err = p.updateKeycloakMigrationProfile(keycloakUser, false, "", oldMattermostID, "", true, true, keycloakUser.FirstName, keycloakUser.LastName, keycloakUser.Email, "", oldMattermostUsername); err != nil {
 		response.Text = err.Error()
 		return response, nil
 	}
-	if err = p.updateMattermostIdentity(user, model.UserAuthServiceSaml, oldMattermostID); err != nil {
-		p.audit(fmt.Sprintf("Unmigration by user `%s` for user `%s` was incomplete after the Keycloak profile changed.", args.UserId, user.Id))
-		response.Text = fmt.Sprintf("Keycloak migration profile was restored, but %v", err)
-		return response, nil
+	result := p.executeGoogleUnmigration(args.UserId, plan)
+	if result.Audit != "" {
+		p.audit(result.Audit)
 	}
-	response.Text = fmt.Sprintf("Unmigrated @%s back to Keycloak account %s.", user.Username, keycloakUser.Username)
-	p.audit(fmt.Sprintf("User `%s` unmigrated user `%s` to Keycloak.", args.UserId, user.Id))
+	response.Text = result.Text
 	return response, nil
 }
 
-func (p *Plugin) prepMattermostUserFromGoogle(googleEmail string) (*model.CommandResponse, *model.AppError) {
-	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
+// googleUnmigrationPlan is a verified migrate-to-google unmigrate target.
+type googleUnmigrationPlan struct {
+	user                                   *model.User
+	keycloakUser                           *keycloakUserRepresentation
+	oldMattermostID, oldMattermostUsername string
+}
+
+// planGoogleUnmigration validates the Keycloak migration data needed to
+// restore the old Keycloak identity. It has no side effects.
+func (p *Plugin) planGoogleUnmigration(user *model.User) (*googleUnmigrationPlan, error) {
+	if user.AuthService != model.ServiceOpenid && user.AuthService != model.UserAuthServiceSaml {
+		return nil, keycloakPrecondition("Mattermost user is not currently authenticated with Google/OpenID or Keycloak/SAML.")
+	}
+	if user.AuthData == nil || *user.AuthData == "" {
+		return nil, keycloakPrecondition("Mattermost user has no Google authentication data.")
+	}
+	keycloakUser, err := p.getKeycloakUserByMattermostID(*user.AuthData)
+	if err != nil {
+		return nil, fmt.Errorf("Could not find the Keycloak migration account for Mattermost user %s: %w", user.Username, err)
+	}
+	if !keycloakMigrationAttributeIsTrue(keycloakUser, "accountMigrated") {
+		return nil, keycloakPrecondition("Keycloak account is not marked as migrated.")
+	}
+	if keycloakMigrationAttribute(keycloakUser, "mattermostID") != *user.AuthData {
+		return nil, keycloakPrecondition("Google account ID does not match the Keycloak migration mattermostID attribute.")
+	}
+	oldMattermostID := keycloakMigrationAttribute(keycloakUser, "migratedFromID")
+	if !keycloakAuthDataPattern.MatchString(oldMattermostID) {
+		return nil, keycloakPrecondition("Keycloak account is missing or has invalid migratedFromID migration data.")
+	}
+	oldMattermostUsername := keycloakMigrationAttribute(keycloakUser, "migratedFromUsername")
+	if oldMattermostUsername == "" {
+		return nil, keycloakPrecondition("Keycloak account is missing migratedFromUsername migration data.")
+	}
+	return &googleUnmigrationPlan{user: user, keycloakUser: keycloakUser, oldMattermostID: oldMattermostID, oldMattermostUsername: oldMattermostUsername}, nil
+}
+
+// executeGoogleUnmigration restores the Keycloak profile and SAML identity.
+func (p *Plugin) executeGoogleUnmigration(actorID string, plan *googleUnmigrationPlan) keycloakOperationResult {
+	user, keycloakUser := plan.user, plan.keycloakUser
+	if err := p.updateKeycloakMigrationProfile(keycloakUser, false, "", plan.oldMattermostID, "", true, true, keycloakUser.FirstName, keycloakUser.LastName, keycloakUser.Email, "", plan.oldMattermostUsername); err != nil {
+		return keycloakOperationResult{Text: err.Error(), Outcome: keycloakPartial,
+			Summary: "Could not restore the Keycloak migration profile, or its outcome is unknown. Mattermost authentication was not changed."}
+	}
+	if err := p.updateMattermostIdentity(user, model.UserAuthServiceSaml, plan.oldMattermostID); err != nil {
+		return keycloakOperationResult{Outcome: keycloakPartial,
+			Audit:   fmt.Sprintf("Unmigration by user `%s` for user `%s` was incomplete after the Keycloak profile changed.", actorID, user.Id),
+			Text:    fmt.Sprintf("Keycloak migration profile was restored, but %v", err),
+			Summary: "The Keycloak migration profile was restored, but Mattermost authentication could not be changed."}
+	}
+	text := fmt.Sprintf("Unmigrated @%s back to Keycloak account %s.", user.Username, keycloakUser.Username)
+	return keycloakOperationResult{Text: text, Summary: text, Outcome: keycloakApplied,
+		Audit: fmt.Sprintf("User `%s` unmigrated user `%s` to Keycloak.", actorID, user.Id)}
+}
+
+func (p *Plugin) planMattermostUserFromGoogle(googleEmail string) (*model.User, error) {
 	if err := validateFysiksektionenEmail(googleEmail); err != nil {
-		response.Text = err.Error()
-		return response, nil
+		return nil, keycloakPrecondition(err.Error())
 	}
 	configuration := p.getConfiguration()
 	googleUser, err := p.getGoogleUser(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, googleEmail)
 	if err != nil {
-		response.Text = err.Error()
-		return response, nil
+		return nil, err
 	}
 	if googleUser.PrimaryEmail == "" || googleUser.ID == "" {
-		response.Text = "Google account response is missing an account ID or primary e-mail."
-		return response, nil
+		return nil, fmt.Errorf("Google account response is missing an account ID or primary e-mail")
 	}
 
 	existing, appErr := p.API.GetUserByEmail(googleUser.PrimaryEmail)
 	if appErr != nil && appErr.StatusCode != http.StatusNotFound {
-		response.Text = fmt.Sprintf("Could not check for an existing Mattermost user by e-mail: %s", appErr.Error())
-		return response, nil
+		return nil, fmt.Errorf("Could not check for an existing Mattermost user by e-mail: %w", appErr)
 	}
 	if existing != nil {
-		response.Text = fmt.Sprintf("Mattermost user @%s already exists for Google account %s; no account was created.", existing.Username, googleUser.PrimaryEmail)
-		return response, nil
+		return nil, keycloakPreconditionf("Mattermost user @%s already exists for Google account %s; no account was created.", existing.Username, googleUser.PrimaryEmail)
 	}
 
 	username := googleUsername(googleUser.PrimaryEmail)
 	existing, appErr = p.API.GetUserByUsername(username)
 	if appErr != nil && appErr.StatusCode != http.StatusNotFound {
-		response.Text = fmt.Sprintf("Could not check for an existing Mattermost username: %s", appErr.Error())
-		return response, nil
+		return nil, fmt.Errorf("Could not check for an existing Mattermost username: %w", appErr)
 	}
 	if existing != nil {
-		response.Text = fmt.Sprintf("Mattermost username @%s is already in use by another account; no account was created.", username)
-		return response, nil
+		return nil, keycloakPreconditionf("Mattermost username @%s is already in use by another account; no account was created.", username)
 	}
 
 	page := 0
 	for {
 		users, getErr := p.API.GetUsers(&model.UserGetOptions{Page: page, PerPage: 200})
 		if getErr != nil {
-			response.Text = fmt.Sprintf("Could not check Mattermost accounts for Google ID conflicts: %s", getErr.Error())
-			return response, nil
+			return nil, fmt.Errorf("Could not check Mattermost accounts for Google ID conflicts: %w", getErr)
 		}
 		for _, candidate := range users {
 			if candidate != nil && candidate.AuthData != nil &&
 				(*candidate.AuthData == googleUser.ID ||
 					(candidate.AuthService == model.ServiceOpenid && *candidate.AuthData == bannedAuthDataPrefix+googleUser.ID)) {
-				response.Text = fmt.Sprintf("Mattermost user @%s already uses Google account ID %s; no account was created.", candidate.Username, googleUser.ID)
-				return response, nil
+				return nil, keycloakPreconditionf("Mattermost user @%s already uses Google account ID %s; no account was created.", candidate.Username, googleUser.ID)
 			}
 		}
 		if len(users) < 200 {
@@ -354,54 +389,57 @@ func (p *Plugin) prepMattermostUserFromGoogle(googleEmail string) (*model.Comman
 		page++
 	}
 
-	newUser := &model.User{
+	return &model.User{
 		Username:    username,
 		Email:       googleUser.PrimaryEmail,
 		FirstName:   googleUser.Name.GivenName,
 		LastName:    googleUser.Name.FamilyName,
 		AuthService: model.ServiceOpenid,
 		AuthData:    model.NewPointer(googleUser.ID),
-	}
+	}, nil
+}
+
+func (p *Plugin) createMattermostUserFromGoogle(newUser *model.User) keycloakOperationResult {
 	created, appErr := p.API.CreateUser(newUser)
 	if appErr != nil {
-		response.Text = fmt.Sprintf("Could not create Mattermost user for Google account %s: %s", googleUser.PrimaryEmail, appErr.Error())
-		return response, nil
+		return keycloakOperationResult{Outcome: keycloakPartial,
+			Text:    fmt.Sprintf("Could not create Mattermost user for Google account %s: %s", newUser.Email, appErr.Error()),
+			Summary: "Could not confirm Mattermost account creation. Generate a new preview before retrying."}
 	}
 	if created == nil {
-		response.Text = "Mattermost did not return the newly created user."
-		return response, nil
+		const message = "Mattermost did not return the newly created user."
+		return keycloakOperationResult{Outcome: keycloakPartial, Text: message, Summary: message}
 	}
-	response.Text = fmt.Sprintf("Created Mattermost user @%s for Google account %s with Google ID %s.", created.Username, googleUser.PrimaryEmail, googleUser.ID)
-	return response, nil
+	text := fmt.Sprintf("Created Mattermost user @%s for Google account %s with Google ID %s.", created.Username, newUser.Email, *newUser.AuthData)
+	return keycloakOperationResult{Outcome: keycloakApplied, Text: text, Summary: text}
 }
 
 func (p *Plugin) migrateGoogleUserToKeycloak(args *model.CommandArgs, fields []string) (*model.CommandResponse, *model.AppError) {
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
-	if len(fields) < 3 {
-		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["migrate-to-keycloak"], "migrate-to-keycloak")
+	usageKey, mode, argCount := "migrate-to-keycloak", "", 0
+	if len(fields) >= 3 {
+		mode = fields[2]
+		switch mode {
+		case "prep", "update":
+			argCount = 4
+		case "create", "bind":
+			argCount = 5
+		}
+		if argCount != 0 {
+			usageKey += " " + mode
+		}
+	}
+	if argCount == 0 || len(fields) != argCount {
+		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage[usageKey], usageKey)
 		return response, nil
 	}
-	if len(fields) == 3 {
-		usageKey := "migrate-to-keycloak " + fields[2]
-		if usage := keycloakMigrateUsage[usageKey]; usage != "" {
-			response.Text = keycloakUsageWithDescriptions(usage, usageKey)
-			return response, nil
+	if mode == "prep" {
+		user, err := p.planMattermostUserFromGoogle(fields[3])
+		if err != nil {
+			response.Text = err.Error()
+		} else {
+			response.Text = p.createMattermostUserFromGoogle(user).Text
 		}
-		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["migrate-to-keycloak"], "migrate-to-keycloak")
-		return response, nil
-	}
-	if fields[2] == "prep" {
-		if len(fields) != 4 {
-			response.Text = keycloakUsageWithDescriptions(
-				keycloakMigrateUsage["migrate-to-keycloak prep"],
-				"migrate-to-keycloak prep",
-			)
-			return response, nil
-		}
-		return p.prepMattermostUserFromGoogle(fields[3])
-	}
-	if len(fields) < 4 {
-		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["migrate-to-keycloak"], "migrate-to-keycloak")
 		return response, nil
 	}
 	user, err := p.activeMigrationMattermostUser(fields[3])
@@ -409,147 +447,165 @@ func (p *Plugin) migrateGoogleUserToKeycloak(args *model.CommandArgs, fields []s
 		response.Text = err.Error()
 		return response, nil
 	}
-	if user.AuthService != model.ServiceOpenid {
-		response.Text = "Mattermost user is not currently authenticated with Google/OpenID."
-		return response, nil
+	email := ""
+	if len(fields) == 5 {
+		email = fields[4]
 	}
-	if user.AuthData == nil || *user.AuthData == "" {
-		response.Text = "Mattermost user has no Google Auth Data; cannot migrate to Keycloak."
-		return response, nil
-	}
-	configuration := p.getConfiguration()
-	googleUser, err := p.getGoogleUser(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, *user.AuthData)
+	plan, err := p.planMigrationToKeycloak(mode, user, email)
 	if err != nil {
 		response.Text = err.Error()
 		return response, nil
 	}
-	if googleUser.ID != *user.AuthData {
-		response.Text = "Google account ID does not match the Mattermost Google auth data."
-		return response, nil
+	result := p.executeMigrationToKeycloak(args.UserId, plan)
+	if result.Audit != "" {
+		p.audit(result.Audit)
 	}
-	if fields[2] == "create" || fields[2] == "bind" {
-		if err = p.checkGoogleMigrationConflicts(user, googleUser.ID); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-	}
-	keycloakEmail := ""
-	if fields[2] != "update" {
-		if len(fields) != 5 {
-			usageKey := "migrate-to-keycloak " + fields[2]
-			response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage[usageKey], usageKey)
-			return response, nil
-		}
-		keycloakEmail = fields[4]
-	}
-	var keycloakUser *keycloakUserRepresentation
-	migrationPassword := ""
-	switch fields[2] {
-	case "create":
-		if len(fields) != 5 {
-			response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["migrate-to-keycloak create"], "migrate-to-keycloak create")
-			return response, nil
-		}
-		if err = validateKeycloakEmail(keycloakEmail); err == nil {
-			err = p.checkGoogleMigrationKeycloakConflicts(googleUser.ID, googleUser.PrimaryEmail)
-		}
-		if err == nil {
-			migrationPassword, err = randomPassword(16)
-			if err == nil {
-				err = p.createKeycloakMigrationUser(keycloakEmail, migrationPassword, googleUser.Name.GivenName, googleUser.Name.FamilyName, user.Username)
-			}
-		}
-		if err == nil {
-			keycloakUser, err = p.getKeycloakUser(keycloakEmail)
-		}
-	case "bind":
-		if len(fields) != 5 {
-			response.Text = keycloakUsageWithDescriptions(
-				keycloakMigrateUsage["migrate-to-keycloak "+fields[2]],
-				"migrate-to-keycloak "+fields[2],
-			)
-			return response, nil
-		}
-		keycloakUser, err = p.getKeycloakUser(keycloakEmail)
-		if err != nil {
-			err = fmt.Errorf("Keycloak account %q does not exist", keycloakEmail)
-		}
-		if err == nil {
-			if keycloakMigrationAttributeIsTrue(keycloakUser, "accountMigrated") {
-				err = fmt.Errorf("Keycloak account is already marked as migrated; use update instead")
-			} else if keycloakMigrationAttribute(keycloakUser, "mattermostEmail") != "" {
-				err = fmt.Errorf("Keycloak account already has a Mattermost email migration attribute")
-			} else if err = p.checkGoogleMigrationKeycloakConflicts(googleUser.ID, googleUser.PrimaryEmail, keycloakUser.ID); err == nil {
-				oldMattermostID := keycloakMigrationAttribute(keycloakUser, "mattermostID")
-				if !regexp.MustCompile(`^keycloak[0-9]+$`).MatchString(oldMattermostID) {
-					err = fmt.Errorf("Keycloak account is missing or has invalid mattermostID migration data")
-				}
-			}
-		}
-	case "update":
-		if len(fields) != 4 {
-			response.Text = keycloakUsageWithDescriptions(
-				keycloakMigrateUsage["migrate-to-keycloak update"],
-				"migrate-to-keycloak update",
-			)
-			return response, nil
-		}
-		keycloakUser, err = p.findKeycloakUserByQuery("q", "mattermostID:"+googleUser.ID, false)
-		if err != nil {
-			err = fmt.Errorf("Could not find the Keycloak migration account for Google ID %q: %w", googleUser.ID, err)
-		} else if keycloakUser == nil {
-			err = fmt.Errorf("Could not find the Keycloak migration account for Google ID %q", googleUser.ID)
-		}
-		if err == nil {
-			if !keycloakMigrationAttributeIsTrue(keycloakUser, "accountMigrated") {
-				err = fmt.Errorf("Keycloak account has not been marked as migrated; use create or bind before update")
-			} else if keycloakMigrationAttribute(keycloakUser, "mattermostID") != googleUser.ID {
-				err = fmt.Errorf("Google account ID does not match the Keycloak migration mattermostID attribute")
-			}
-		}
-	default:
-		response.Text = keycloakMigrateUsage["migrate-to-keycloak"]
-		return response, nil
-	}
-	if err != nil {
-		response.Text = err.Error()
-		return response, nil
-	}
-	if fields[2] == "create" {
-		if err = p.updateKeycloakMigrationProfile(keycloakUser, true, "", googleUser.ID, googleUser.PrimaryEmail, false, true, googleUser.Name.GivenName, googleUser.Name.FamilyName, googleUser.PrimaryEmail, keycloakUser.Username, googleUsername(googleUser.PrimaryEmail)); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-	} else if fields[2] == "bind" {
-		oldMattermostID := keycloakMigrationAttribute(keycloakUser, "mattermostID")
-		if err = p.updateKeycloakMigrationProfile(keycloakUser, true, oldMattermostID, googleUser.ID, googleUser.PrimaryEmail, false, true, keycloakUser.FirstName, keycloakUser.LastName, keycloakUser.Email, keycloakUser.Username, googleUsername(googleUser.PrimaryEmail)); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-	} else {
-		migratedFromUsername := keycloakMigrationAttribute(keycloakUser, "migratedFromUsername")
-		if migratedFromUsername == "" {
-			migratedFromUsername = keycloakUser.Username
-		}
-		if err = p.updateKeycloakMigrationProfile(keycloakUser, true, keycloakMigrationAttribute(keycloakUser, "migratedFromID"), googleUser.ID, googleUser.PrimaryEmail, false, true, googleUser.Name.GivenName, googleUser.Name.FamilyName, googleUser.PrimaryEmail, migratedFromUsername, googleUsername(googleUser.PrimaryEmail)); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-	}
-	if err = p.updateMattermostIdentity(user, model.UserAuthServiceSaml, googleUser.ID); err != nil {
-		p.audit(fmt.Sprintf("Migration to Keycloak by user `%s` for user `%s` was incomplete after the Keycloak profile changed.", args.UserId, user.Id))
-		response.Text = fmt.Sprintf("Keycloak migration profile was updated, but %v", err)
-		if migrationPassword != "" {
-			response.Text += fmt.Sprintf("\n\nTemporary Keycloak password: `%s`", migrationPassword)
-		}
-		return response, nil
-	}
-	response.Text = fmt.Sprintf("Migrated @%s to Keycloak account %s. The Mattermost account now uses SAML/Keycloak authentication.", user.Username, keycloakUser.Username)
-	p.audit(fmt.Sprintf("User `%s` migrated user `%s` to Keycloak (method `%s`).", args.UserId, user.Id, fields[2]))
-	if fields[2] == "create" && migrationPassword != "" {
-		response.Text += fmt.Sprintf("\n\nTemporary password: `%s`\nKeycloak will require this password to be changed upon first log-in.", migrationPassword)
+	response.Text = result.Text
+	if result.password != "" {
+		response.Text += fmt.Sprintf("\n\nTemporary Keycloak password: `%s`\nKeycloak will require this password to be changed upon first log-in.", result.password)
 	}
 	return response, nil
+}
+
+type migrationToKeycloakPlan struct {
+	mode, email string
+	user        *model.User
+	google      *googleDirectoryUser
+	account     *keycloakUserRepresentation
+}
+
+func (p *Plugin) planMigrationToKeycloak(mode string, user *model.User, email string) (*migrationToKeycloakPlan, error) {
+	if user.DeleteAt != 0 || (user.AuthData != nil && strings.HasPrefix(*user.AuthData, bannedAuthDataPrefix)) {
+		return nil, keycloakPrecondition("Deactivated or banned Mattermost accounts cannot be migrated.")
+	}
+	if user.AuthService != model.ServiceOpenid {
+		return nil, keycloakPrecondition("Mattermost user is not currently authenticated with Google/OpenID.")
+	}
+	if user.AuthData == nil || *user.AuthData == "" {
+		return nil, keycloakPrecondition("Mattermost user has no Google Auth Data; cannot migrate to Keycloak.")
+	}
+	config := p.getConfiguration()
+	google, err := p.getGoogleUser(keycloakMigrationGoogleServiceAccountKey, config.KeycloakMigrationGoogleAdminEmail, *user.AuthData)
+	if err != nil {
+		return nil, err
+	}
+	if google.ID != *user.AuthData || google.PrimaryEmail == "" {
+		return nil, keycloakPrecondition("Could not verify the Google account ID and primary email against Mattermost.")
+	}
+	if mode == "create" || mode == "bind" {
+		if err := validateKeycloakEmail(email); err != nil {
+			return nil, keycloakPrecondition(err.Error())
+		}
+		if err := p.checkGoogleMigrationConflicts(user, google.ID); err != nil {
+			return nil, err
+		}
+	}
+	plan := &migrationToKeycloakPlan{mode: mode, email: email, user: user, google: google}
+	switch mode {
+	case "create":
+		err = p.checkKeycloakMigrationConflicts(google.ID, google.PrimaryEmail)
+		if err == nil && !strings.EqualFold(email, google.PrimaryEmail) {
+			var existing *keycloakUserRepresentation
+			existing, err = p.findKeycloakUserByQuery("email", email, true)
+			if err == nil && existing != nil {
+				err = keycloakPreconditionf("Keycloak account %q already exists. Use bind instead.", email)
+			}
+		}
+	case "bind":
+		plan.account, err = p.getKeycloakUserByQueryWithUniqueness("email", email, true, true)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case keycloakMigrationAttributeIsTrue(plan.account, "accountMigrated"):
+			return nil, keycloakPrecondition("Keycloak account is already marked as migrated; use update instead")
+		case keycloakMigrationAttribute(plan.account, "mattermostEmail") != "":
+			return nil, keycloakPrecondition("Keycloak account already has a Mattermost email migration attribute")
+		case !keycloakAuthDataPattern.MatchString(keycloakMigrationAttribute(plan.account, "mattermostID")):
+			return nil, keycloakPrecondition("Keycloak account is missing or has invalid mattermostID migration data")
+		}
+		err = p.checkKeycloakMigrationConflicts(google.ID, google.PrimaryEmail, plan.account.ID)
+	case "update":
+		plan.account, err = p.getKeycloakUserByQueryWithUniqueness("q", "mattermostID:"+google.ID, false, true)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case !keycloakMigrationAttributeIsTrue(plan.account, "accountMigrated"):
+			return nil, keycloakPrecondition("Keycloak account has not been marked as migrated; use create or bind before update")
+		case keycloakMigrationAttribute(plan.account, "mattermostID") != google.ID:
+			return nil, keycloakPrecondition("Google account ID does not match the Keycloak migration mattermostID attribute")
+		}
+	default:
+		return nil, keycloakPrecondition("Choose create, bind, or update.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if plan.account != nil && plan.account.ID == "" {
+		return nil, fmt.Errorf("Keycloak migration account response is missing its ID")
+	}
+	return plan, nil
+}
+
+func (plan *migrationToKeycloakPlan) migratedProfile(account *keycloakUserRepresentation) keycloakUserRepresentation {
+	profile := *account
+	profile.Attributes = maps.Clone(account.Attributes)
+	fromID, fromUsername := "", account.Username
+	firstName, lastName, email := plan.google.Name.GivenName, plan.google.Name.FamilyName, plan.google.PrimaryEmail
+	switch plan.mode {
+	case "bind":
+		fromID = keycloakMigrationAttribute(account, "mattermostID")
+		firstName, lastName, email = account.FirstName, account.LastName, account.Email
+	case "update":
+		fromID = keycloakMigrationAttribute(account, "migratedFromID")
+		if previous := keycloakMigrationAttribute(account, "migratedFromUsername"); previous != "" {
+			fromUsername = previous
+		}
+	}
+	setKeycloakMigrationProfile(&profile, true, fromID, plan.google.ID, plan.google.PrimaryEmail, false, true, firstName, lastName, email, fromUsername, googleUsername(plan.google.PrimaryEmail))
+	return profile
+}
+
+func (p *Plugin) executeMigrationToKeycloak(actorID string, plan *migrationToKeycloakPlan) accountMigrationResult {
+	user, account := plan.user, plan.account
+	password := ""
+	failure := func(outcome keycloakOutcome, summary string, err error) accountMigrationResult {
+		return accountMigrationResult{password: password, keycloakOperationResult: keycloakOperationResult{
+			Outcome: outcome, Summary: summary, Text: err.Error(),
+			Audit: fmt.Sprintf("Migration to Keycloak by user `%s` for user `%s` did not complete (method `%s`).", actorID, user.Id, plan.mode),
+		}}
+	}
+	if plan.mode == "create" {
+		generated, err := randomPassword(16)
+		if err != nil {
+			return failure(keycloakNotApplied, "Could not generate a temporary password. Nothing was changed.", err)
+		}
+		if err := p.createKeycloakMigrationUser(plan.email, generated, plan.google.Name.GivenName, plan.google.Name.FamilyName, user.Username); err != nil {
+			return failure(keycloakPartial, "Could not confirm Keycloak account creation. Check the account before retrying.", err)
+		}
+		password = generated
+		account, err = p.getKeycloakUserByQueryWithUniqueness("email", plan.email, true, true)
+		if err != nil {
+			return failure(keycloakPartial, "The Keycloak account was created, but could not be looked up for migration.", err)
+		}
+		if account.ID == "" {
+			return failure(keycloakPartial, "The Keycloak account was created, but could not be verified for migration.", fmt.Errorf("Keycloak migration account response is missing its ID"))
+		}
+	}
+	profile := plan.migratedProfile(account)
+	if err := p.writeKeycloakMigrationProfile(&profile); err != nil {
+		return failure(keycloakPartial, "Could not confirm the Keycloak profile update. Mattermost login was not changed.", err)
+	}
+	if err := p.updateMattermostIdentity(user, model.UserAuthServiceSaml, plan.google.ID); err != nil {
+		return failure(keycloakPartial, "The Keycloak profile was updated, but the Mattermost login change could not be confirmed.",
+			fmt.Errorf("Keycloak migration profile was updated, but %w", err))
+	}
+	text := fmt.Sprintf("Migrated @%s to Keycloak account %s. The Mattermost account now uses SAML/Keycloak authentication.", user.Username, profile.Username)
+	return accountMigrationResult{password: password, keycloakOperationResult: keycloakOperationResult{
+		Text: text, Summary: text, Outcome: keycloakApplied,
+		Audit: fmt.Sprintf("User `%s` migrated user `%s` to Keycloak (method `%s`).", actorID, user.Id, plan.mode),
+	}}
 }
 
 const (
@@ -662,7 +718,7 @@ func (p *Plugin) checkGoogleMigrationConflicts(user *model.User, googleID string
 				continue
 			}
 			if candidate.AuthData != nil && *candidate.AuthData == googleID {
-				return fmt.Errorf("Mattermost account conflict: Google ID %q belongs to another Mattermost account", googleID)
+				return keycloakPreconditionf("Mattermost account conflict: Google ID %q belongs to another Mattermost account", googleID)
 			}
 		}
 		if len(users) < 200 {
@@ -680,39 +736,17 @@ func (p *Plugin) checkKeycloakMigrationConflicts(googleID, googleEmail string, a
 	if user, err := p.findKeycloakUserByQuery("q", "mattermostID:"+googleID, false); err != nil {
 		return err
 	} else if user != nil && !isAllowed(user) {
-		return fmt.Errorf("Keycloak account conflict: Google ID %q is already a mattermostID", googleID)
+		return keycloakPreconditionf("Keycloak account conflict: Google ID %q is already a mattermostID", googleID)
 	}
 	if user, err := p.findKeycloakUserByQuery("email", googleEmail, true); err != nil {
 		return err
 	} else if user != nil && !isAllowed(user) {
-		return fmt.Errorf("Keycloak account conflict: Google e-mail %q is already a Keycloak account e-mail", googleEmail)
+		return keycloakPreconditionf("Keycloak account conflict: Google e-mail %q is already a Keycloak account e-mail", googleEmail)
 	}
 	if user, err := p.findKeycloakUserByQuery("q", "mattermostEmail:"+googleEmail, false); err != nil {
 		return err
 	} else if user != nil && !isAllowed(user) {
-		return fmt.Errorf("Keycloak account conflict: Google e-mail %q is already a Keycloak mattermostEmail", googleEmail)
-	}
-	return nil
-}
-
-func (p *Plugin) checkGoogleMigrationKeycloakConflicts(googleID, googleEmail string, allowedKeycloakUserID ...string) error {
-	isAllowed := func(user *keycloakUserRepresentation) bool {
-		return user != nil && len(allowedKeycloakUserID) > 0 && user.ID == allowedKeycloakUserID[0]
-	}
-	if user, err := p.findKeycloakUserByQuery("q", "mattermostID:"+googleID, false); err != nil {
-		return err
-	} else if user != nil && !isAllowed(user) {
-		return fmt.Errorf("Keycloak account conflict: Google ID %q is already a mattermostID", googleID)
-	}
-	if user, err := p.findKeycloakUserByQuery("email", googleEmail, true); err != nil {
-		return err
-	} else if user != nil && !isAllowed(user) {
-		return fmt.Errorf("Keycloak account conflict: Google e-mail %q is already a Keycloak account e-mail", googleEmail)
-	}
-	if user, err := p.findKeycloakUserByQuery("q", "mattermostEmail:"+googleEmail, false); err != nil {
-		return err
-	} else if user != nil && !isAllowed(user) {
-		return fmt.Errorf("Keycloak account conflict: Google e-mail %q is already a Keycloak mattermostEmail", googleEmail)
+		return keycloakPreconditionf("Keycloak account conflict: Google e-mail %q is already a Keycloak mattermostEmail", googleEmail)
 	}
 	return nil
 }
@@ -770,11 +804,7 @@ func (p *Plugin) createKeycloakMigrationUser(email, password, firstName, lastNam
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusCreated {
-		details, readErr := io.ReadAll(io.LimitReader(response.Body, 4096))
-		if readErr != nil {
-			return fmt.Errorf("Keycloak migration user endpoint returned HTTP %d (read error response: %w)", response.StatusCode, readErr)
-		}
-		return fmt.Errorf("Keycloak migration user endpoint returned HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(details)))
+		return fmt.Errorf("Keycloak migration user endpoint returned HTTP %d", response.StatusCode)
 	}
 	return nil
 }

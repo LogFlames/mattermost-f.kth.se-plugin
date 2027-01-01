@@ -70,6 +70,15 @@ are audited.
   `ChannelWillBeUpdated` hooks. Members are then added with
   `AddUserToChannel`; guests are skipped because Mattermost does not add
   guests to Town Square on team join.
+- **Reaction channel backfill** (`reaction_backfill`, param `rule` = 1-based
+  entry or `all`) lists reactions with `GetReactions` and previews missing
+  channel members, skipping bots and deactivated users and warning about
+  users outside the channel's team (the live hook does not add team members
+  either). Apply uses `joinReactionChannel`, shared with the
+  `ReactionHasBeenAdded` hook. Options include `reaction_rules` with post IDs,
+  emoji and channel names only.
+- The dashboard status (`dashboardStatus`) is built from the loaded
+  configuration; the plugin has no durable KV work to report.
 - **Search posts** (`server/post_search.go`) is a read-only
   `/admin/post-search` route outside the preview flow. It pages each channel
   newest-first with `GetPostsForChannel`/`GetPostsBefore`, skips system

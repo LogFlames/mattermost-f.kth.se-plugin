@@ -44,6 +44,8 @@ System Console and enable the plugin. **Enable digests** defaults to off.
   - **Clear digest coverage** resets daily and weekly coverage so that the next
     scheduled digests look back over the initial look-back window. It refuses
     to run while a digest is pending publication.
+- **Admin dashboard status** shows configuration validity, the next scheduled
+  digests and any pending or blocked run.
 
 Example output (links are illustrative):
 

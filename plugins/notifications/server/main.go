@@ -7,6 +7,7 @@ import (
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/channelselector"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
@@ -47,9 +48,14 @@ type Plugin struct {
 	mutedChannel      *channelselector.Feature
 	notificationLocks [64]sync.Mutex
 	reporter          reporting.Reporter
+	configState       dashboard.ConfigState
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	return p.configState.Record(p.loadConfiguration())
+}
+
+func (p *Plugin) loadConfiguration() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var config configuration
@@ -166,6 +172,9 @@ func (p *Plugin) features() []*channelselector.Feature {
 }
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	if dashboard.ServeStatus(w, r, p.API, p.dashboardStatus) {
+		return
+	}
 	p.mu.RLock()
 	var feature *channelselector.Feature
 	switch r.URL.Path {

@@ -12,7 +12,30 @@ export default `
 .fkth-admin .admin-layout {display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 28px; align-items: start;}
 .fkth-admin nav {display: grid; gap: 16px;}
 .fkth-admin nav section {display: grid; gap: 6px;}
-.fkth-admin nav h2 {padding: 0 12px; font-size: 13px;}
+.fkth-admin nav h2 {padding: 0; font-size: 13px;}
+.fkth-admin nav button.admin-category {width: 100%; min-height: 36px; padding: 8px 12px; font-weight: 600; border-color: transparent;}
+.fkth-admin nav [hidden] {display: none;}
+.fkth-admin nav button.admin-category span {display: inline;}
+.fkth-admin nav section > div {display: grid; gap: 6px;}
+.fkth-admin .admin-wide {grid-column: 1 / -1;}
+.fkth-admin textarea {display: block; width: 100%; margin-top: 7px; padding: 8px 10px; border: 1px solid rgba(var(--center-channel-color-rgb, 40,52,73), .28); border-radius: 4px; color: inherit; background: var(--center-channel-bg, #fff); font: inherit; font-weight: 400; resize: vertical;}
+.fkth-admin .admin-field-help {display: block; font-weight: 400;}
+.fkth-admin .admin-secret dd {display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 4px 0 12px;}
+.fkth-admin .admin-secret code {font-size: 15px; padding: 4px 8px; border-radius: 4px; background: var(--center-channel-bg, #fff); user-select: all;}
+.fkth-admin .admin-status-grid {display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0 24px;}
+.fkth-admin .admin-status-card h3 {font-size: 16px; margin: 0; font-weight: 600;}
+.fkth-admin .admin-status-card dl {margin: 12px 0 0;}
+.fkth-admin .admin-status-item {display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 8px 0 8px 10px; border-top: 1px solid rgba(var(--center-channel-color-rgb, 40,52,73), .1); border-left: 3px solid transparent;}
+.fkth-admin .admin-status-item dt {font-weight: 600;}
+.fkth-admin .admin-status-item dd {margin: 0; overflow-wrap: anywhere;}
+.fkth-admin .admin-status-item dd small {display: block;}
+.fkth-admin .admin-status-item.admin-level-warning {border-left-color: #c79e3f;}
+.fkth-admin .admin-status-item.admin-level-error {border-left-color: #d24b4e;}
+.fkth-admin .admin-status-item.admin-level-off {opacity: .75;}
+.fkth-admin .admin-level {font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 20px; background: rgba(var(--center-channel-color-rgb, 40,52,73), .08);}
+.fkth-admin span.admin-level-ok {background: rgba(61,184,135,.18);}
+.fkth-admin span.admin-level-warning {background: rgba(199,158,63,.22);}
+.fkth-admin span.admin-level-error {background: rgba(210,75,78,.2);}
 .fkth-admin button, .fkth-admin input, .fkth-admin select {font: inherit;}
 .fkth-admin button {border: 1px solid rgba(var(--center-channel-color-rgb, 40,52,73), .22); border-radius: 4px; background: var(--center-channel-bg, #fff); color: inherit; padding: 8px 14px; min-height: 40px; cursor: pointer;}
 .fkth-admin nav button {text-align: left; border-color: transparent; padding: 12px;}

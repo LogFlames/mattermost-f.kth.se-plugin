@@ -8,10 +8,47 @@ import defaultChannelsManifest from '../../../../default-channels/plugin.json';
 import generalManifest from '../../../../general/plugin.json';
 import keycloakManifest from '../../../../keycloak/plugin.json';
 import digestManifest from '../../../../digest/plugin.json';
+import googleGroupsManifest from '../../../../google-groups/plugin.json';
+import botSettingsManifest from '../../../../bot-settings/plugin.json';
+import fohserietManifest from '../../../../fohseriet/plugin.json';
+import moderationManifest from '../../../../moderation/plugin.json';
+import notificationsManifest from '../../../../notifications/plugin.json';
+import statisticsManifest from '../../../../statistics/plugin.json';
+import translatorManifest from '../../../../translator/plugin.json';
 import ChannelsInput from '../../../../../webapp/src/shared/components/admin_settings/inputs/channels_input';
 import TeamsInput from '../../../../../webapp/src/shared/components/admin_settings/inputs/teams_input';
 
+import StatusPage from './status_page';
 import styles, {selectStyles} from './styles';
+
+const googleMigrationParams = [
+    {key: 'mode', label: 'Migration', type: 'select', required: true, placeholder: 'Choose a migration', options: [{value: 'create-kth', label: 'Create KTH Google account'}, {value: 'create-external', label: 'Create external Google account'}, {value: 'bind', label: 'Bind existing Google account'}, {value: 'unmigrate', label: 'Undo migration'}]},
+    {key: 'kth_id', label: 'KTH ID', placeholder: 'KTH_ID', required: true, help: 'Without @kth.se.', showIf: (params) => params.mode === 'create-kth'},
+    {key: 'google_email', label: 'Google email', type: 'email', required: true, placeholder: 'name@fysiksektionen.se', showIf: (params) => ['create-external', 'bind'].includes(params.mode)},
+    {key: 'org_unit', label: 'Organizational unit', type: 'select', required: true, route: 'keycloak-org-units', placeholder: 'Choose an organizational unit', parseOptions: (data) => (data.org_units || []).map((unit) => ({value: unit.key, label: unit.label, category: unit.category})), filterChoices: (choices, params) => choices.filter((unit) => unit.category === (params.mode === 'create-kth' ? 'kth' : 'external')), showIf: (params) => ['create-kth', 'create-external'].includes(params.mode)},
+    {key: 'login', label: 'Login method after migration', type: 'select', options: [{value: '', label: 'Default for this migration'}, {value: 'google', label: 'Google'}, {value: 'saml', label: 'Keycloak (SAML)'}], help: 'By default, created KTH and bound accounts sign in with Google, and external accounts keep Keycloak.', showIf: (params) => ['create-kth', 'create-external', 'bind'].includes(params.mode)},
+];
+const keycloakMigrationParams = [
+    {key: 'mode', label: 'Migration', type: 'select', required: true, placeholder: 'Choose a migration', options: [{value: 'prep', label: 'Prepare Mattermost account from Google'}, {value: 'create', label: 'Create Keycloak account'}, {value: 'bind', label: 'Bind existing Keycloak account'}, {value: 'update', label: 'Synchronize migrated Keycloak account'}]},
+    {key: 'google_email', label: 'Google email', type: 'email', required: true, placeholder: 'name@fysiksektionen.se', showIf: (params) => params.mode === 'prep'},
+    {key: 'keycloak_email', label: 'Keycloak email', type: 'email', required: true, showIf: (params) => ['create', 'bind'].includes(params.mode)},
+];
+const keycloakDeleteParams = [
+    {key: 'mode', label: 'Find account by', type: 'select', default: 'mattermost', options: [{value: 'mattermost', label: 'Mattermost username'}, {value: 'email', label: 'Mattermost email attribute'}]},
+    {key: 'deactivate', label: 'Also deactivate the Mattermost account', type: 'checkbox'},
+];
+const groupAddParams = [
+    {key: 'target', label: 'Add members to', type: 'select', required: true, placeholder: 'Choose a destination', options: [{value: 'team', label: 'The team'}, {value: 'channel', label: 'A channel'}]},
+    {key: 'group', label: 'Google group', required: true, placeholder: 'GROUP_EMAIL', help: 'Group email or name. Members without a Mattermost account are listed as warnings.'},
+];
+const teamRemovalParams = [
+    {key: 'targets', label: 'Remove', required: true, wide: true, placeholder: '@all, @USERNAME @USERNAME, or GROUP_EMAIL', help: 'Everyone, listed users, or the members of a Google group.'},
+    {key: 'except', label: 'Except', wide: true, placeholder: 'g:GROUP, u:USERNAME, mm_createat_after:YYYY-MM-DD, g_creationtime_after:YYYY-MM-DD', help: 'Optional comma-separated exemptions.'},
+    {key: 'allow_missing', label: 'Allow missing groups', placeholder: 'GROUP, GROUP', help: 'Optional. Each must also be listed as g:GROUP under Except.'},
+    {key: 'at', label: 'Removal date', type: 'date', help: 'Leave empty to remove as soon as possible.'},
+    {key: 'dm', label: 'Message users one week before and after removal', type: 'checkbox'},
+    {key: 'contact', label: 'Contact in the message', placeholder: '@USERNAME or @USERGROUP', help: 'Defaults to you.', showIf: (params) => params.dm === 'true'},
+];
 
 const actions = [
     {id: 'categories', capability: 'categories', owner: defaultChannelsManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Sync categories', command: '/force_sync_categories', description: 'Move channels to their default categories, including those in Favorites.'},
@@ -21,9 +58,20 @@ const actions = [
     {id: 'mass_add', capability: 'mass_add', owner: generalManifest, access: 'team', family: 'default', fields: ['team', 'channel'], previewRoute: 'preview', applyRoute: 'execute', label: 'Add team members', command: '/mass_add', description: 'Add current team members to one channel.'},
     {id: 'town_square_switch', capability: 'town_square_switch', owner: generalManifest, access: 'system', family: 'default', fields: ['team', 'channel', 'name'], previewRoute: 'preview', applyRoute: 'execute', label: 'Switch Town Square', command: 'Dashboard only', description: 'Make another public channel the team’s Town Square, give the current Town Square a new URL name, and add current non-guest team members to the new one.'},
     {id: 'team_rename', capability: 'team_rename', owner: generalManifest, access: 'system', family: 'default', fields: ['team', 'name'], previewRoute: 'preview', applyRoute: 'execute', label: 'Change team URL', command: 'Dashboard only', description: 'Change the team’s URL name. The display name is unchanged and old links stop working.'},
+    {id: 'default_backfill', capability: 'default_backfill', owner: defaultChannelsManifest, access: 'team', family: 'default', fields: ['team'], previewRoute: 'preview', applyRoute: 'execute', label: 'Add members to defaults', command: 'Default channels', description: 'Add current team members to every default channel of the team they are missing from, including members who left.'},
+    {id: 'reaction_backfill', capability: 'reaction_backfill', owner: generalManifest, access: 'system', family: 'default', fields: [], params: [{key: 'rule', label: 'Reaction channel entry', type: 'select', required: true, wide: true, choices: (options) => options.reaction_rules || []}], previewRoute: 'preview', applyRoute: 'execute', label: 'Backfill reaction channels', command: 'Reaction channels', description: 'Add users who already reacted with a configured emoji to the entry’s channels. Users outside the channel’s team are listed but not added.'},
     {id: 'post_search', capability: 'post_search', owner: generalManifest, access: 'system', family: 'default', fields: ['search'], previewRoute: 'post-search', applyRoute: null, label: 'Search posts', command: 'Regular expression', description: 'Find the 100 newest posts matching a regular expression in selected channels, or in every public channel of selected teams. Channel membership is not required.'},
     {id: 'keycloak_new_user', capability: 'keycloak_new_user', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['account'], previewRoute: 'preview', applyRoute: 'execute', label: 'Create Keycloak account', command: '/keycloak new-user', description: 'Create a non-international account with a temporary password.'},
     {id: 'keycloak_inspect', capability: 'keycloak_inspect', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], previewRoute: 'keycloak-account', applyRoute: null, label: 'Inspect Keycloak account', command: '/keycloak get', description: 'View a user’s Mattermost authentication and linked Keycloak profile.'},
+    {id: 'keycloak_reset_password', capability: 'keycloak_reset_password', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], previewRoute: 'preview', applyRoute: 'execute', applyLabel: 'Reset password', label: 'Reset Keycloak password', command: '/keycloak reset-password', description: 'Set a new generated temporary password. It is shown once after applying.'},
+    {id: 'keycloak_ban', capability: 'keycloak_ban', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], params: [{key: 'reason', label: 'Reason', type: 'textarea', required: true, maxLength: 500, wide: true, help: 'Recorded in the moderation log.'}], previewRoute: 'preview', applyRoute: 'execute', applyLabel: 'Ban account', label: 'Ban Keycloak account', command: '/keycloak ban', description: 'Block Keycloak sign-in, deactivate the Mattermost account, and record the decision in the moderation log.'},
+    {id: 'keycloak_unban', capability: 'keycloak_unban', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], previewRoute: 'preview', applyRoute: 'execute', applyLabel: 'Unban account', label: 'Unban Keycloak account', command: '/keycloak unban', description: 'Allow Keycloak sign-in again and record the decision in the moderation log. The Mattermost account stays deactivated until reactivated separately.'},
+    {id: 'keycloak_set_login_method', capability: 'keycloak_set_login_method', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], params: [{key: 'method', label: 'Login method', type: 'select', required: true, options: [{value: 'google', label: 'Google'}, {value: 'saml', label: 'Keycloak (SAML)'}], placeholder: 'Choose a login method'}], previewRoute: 'preview', applyRoute: 'execute', applyLabel: 'Change login method', label: 'Change login method', command: '/keycloak set-login-method', description: 'Switch a migrated user between Google and Keycloak sign-in.'},
+    {id: 'keycloak_migrate_google', capability: 'keycloak_migrate_google', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], params: googleMigrationParams, previewRoute: 'preview', applyRoute: 'execute', applyLabel: 'Migrate account', label: 'Migrate to Google', command: '/keycloak migrate-to-google', description: 'Create or bind a Google Workspace account for a user, or undo a migration. Generated passwords are shown once after applying.'},
+    {id: 'keycloak_migrate_keycloak', capability: 'keycloak_migrate_keycloak', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username'], fieldIf: {username: (params) => Boolean(params.mode) && params.mode !== 'prep'}, params: keycloakMigrationParams, previewRoute: 'preview', applyRoute: 'execute', applyLabel: 'Apply migration', label: 'Migrate to Keycloak', command: '/keycloak migrate-to-keycloak', description: 'Prepare a Mattermost account from Google, or create, bind, or synchronize a Keycloak account and switch Mattermost login to SAML. Generated passwords are shown once after applying.'},
+    {id: 'keycloak_delete', capability: 'keycloak_delete', owner: keycloakManifest, access: 'system', family: 'keycloak', fields: ['username', 'email'], fieldIf: {username: (params) => (params.mode || 'mattermost') === 'mattermost', email: (params) => params.mode === 'email'}, params: keycloakDeleteParams, previewRoute: 'preview', applyRoute: 'execute', applyLabel: 'Delete account', label: 'Delete Keycloak account', command: '/keycloak delete-user', description: 'Permanently delete a Keycloak account. This cannot be undone.'},
+    {id: 'google_group_add', capability: 'google_group_add', owner: googleGroupsManifest, access: 'system', family: 'default', fields: ['team', 'channel'], fieldIf: {channel: (params) => params.target === 'channel'}, channelFilter: (entry) => entry.can_add, params: groupAddParams, previewRoute: 'preview', applyRoute: 'execute', label: 'Add group members', command: '/google group (team) add', description: 'One-off addition of a Google group’s current members to a team or channel. Nothing is kept in sync afterwards.'},
+    {id: 'google_team_removal', capability: 'google_team_removal', owner: googleGroupsManifest, access: 'system', family: 'default', fields: ['team'], params: teamRemovalParams, previewRoute: 'preview', applyRoute: 'execute', applyLabel: 'Schedule removal', label: 'Remove from team', command: '/google group team remove', description: 'Schedule removal of users from a team, with exemptions. The removal worker runs it on the chosen date and re-checks exemptions.'},
     {id: 'digest_test', capability: 'digest_test', owner: digestManifest, access: 'system', family: 'digest', fields: [], previewRoute: 'digest-preview', applyRoute: 'digest-publish', label: 'Test digest', command: 'Dagblad', description: 'Generate a test digest without advancing scheduled coverage. Generation can take a few minutes and uses Mistral tokens, so it has a nonzero cost.'},
     {id: 'digest_clear_coverage', capability: 'digest_clear_coverage', owner: digestManifest, access: 'system', family: 'digest', fields: [], previewRoute: null, applyRoute: 'digest-clear-state', label: 'Clear digest coverage', command: 'Dagblad', description: 'Reset daily and weekly coverage for all teams using their configured initial look-back periods. Pending digest work is never cleared.'},
 ];
@@ -31,8 +79,80 @@ const actionCategories = [
     {owner: generalManifest, label: 'General'},
     {owner: defaultChannelsManifest, label: 'Default channels'},
     {owner: keycloakManifest, label: 'Keycloak'},
+    {owner: googleGroupsManifest, label: 'Google Groups'},
     {owner: digestManifest, label: 'Dagblad'},
 ];
+const statusManifests = [botSettingsManifest, defaultChannelsManifest, digestManifest, fohserietManifest, generalManifest, googleGroupsManifest, keycloakManifest, moderationManifest, notificationsManifest, statisticsManifest, translatorManifest];
+const emptyInput = {action: '', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: '', name: '', params: {}};
+const statusFragment = 'status';
+
+// URL fragments link to pages: #status or an action ID in kebab case, such as #keycloak-reset-password.
+function actionFragment(actionID) {
+    return `#${actionID ? actionID.replace(/_/g, '-') : statusFragment}`;
+}
+
+function fragmentAction() {
+    let value = window.location.hash.slice(1);
+    try {
+        value = decodeURIComponent(value);
+    } catch {
+        return '';
+    }
+    value = value.toLowerCase().replace(/-/g, '_');
+    return value === statusFragment ? '' : value;
+}
+
+function showFragment(actionID, replace = false) {
+    const hash = actionFragment(actionID);
+    if (window.location.hash !== hash) {
+        const url = `${window.location.pathname}${window.location.search}${hash}`;
+        window.history[replace ? 'replaceState' : 'pushState'](window.history.state, '', url);
+    }
+}
+
+// Params and conditional fields are shown only when showIf(params) holds; hidden values are not sent.
+function isShown(entry, params) {
+    return !entry.showIf || entry.showIf(params);
+}
+
+function hasField(action, field, params) {
+    if (!action?.fields.includes(field)) {
+        return false;
+    }
+    const condition = action.fieldIf?.[field];
+    return !condition || condition(params);
+}
+
+function paramChoices(entry, choices, params) {
+    return Array.isArray(choices) && entry.filterChoices ? entry.filterChoices(choices, params) : choices;
+}
+
+function requestBody(action, input) {
+    const {params, ...body} = input;
+    if (!action.fields.includes('name')) {
+        // Owners built before the name field reject unknown fields.
+        delete body.name;
+    }
+    if (!action.fields.includes('account')) {
+        // Values typed for another action or mode stay in state but must not reach owners that validate them.
+        [['username', 'username'], ['email', 'email'], ['channel', 'channel_id']].forEach(([field, key]) => {
+            if (!hasField(action, field, params)) {
+                body[key] = '';
+            }
+        });
+    }
+    const sent = {};
+    (action.params || []).filter((entry) => isShown(entry, params)).forEach((entry) => {
+        const value = params[entry.key] ?? entry.default ?? '';
+        if (value !== '') {
+            sent[entry.key] = value;
+        }
+    });
+    if (action.params) {
+        body.params = sent;
+    }
+    return body;
+}
 const pageSize = 25;
 
 async function loadActionCategory(client, category) {
@@ -56,13 +176,101 @@ async function loadActionCategory(client, category) {
     }
 }
 
+function ParamField({entry, value, choices, onChange}) {
+    const id = `admin-param-${entry.key}`;
+    if (entry.type === 'checkbox') {
+        return (
+            <label className='admin-check'>
+                <input
+                    id={id}
+                    type='checkbox'
+                    checked={value === 'true'}
+                    onChange={(event) => onChange(event.target.checked ? 'true' : '')}
+                />
+                <span>
+                    {entry.label}
+                    {entry.help && <small className='admin-field-help'>{entry.help}</small>}
+                </span>
+            </label>
+        );
+    }
+    let control;
+    if (entry.type === 'select') {
+        const list = Array.isArray(choices) ? choices : entry.options || [];
+        let placeholder = entry.placeholder || 'Choose…';
+        if (entry.route && !choices) {
+            placeholder = 'Loading…';
+        } else if (choices?.error) {
+            placeholder = choices.error;
+        }
+        control = (
+            <select
+                id={id}
+                required={entry.required}
+                value={value}
+                onChange={(event) => onChange(event.target.value)}
+            >
+                {(!entry.options || entry.placeholder) && <option value=''>{placeholder}</option>}
+                {list.map((option) => (
+                    <option
+                        key={option.value}
+                        value={option.value}
+                    >{option.label}</option>
+                ))}
+            </select>
+        );
+    } else if (entry.type === 'textarea') {
+        control = (
+            <textarea
+                id={id}
+                required={entry.required}
+                maxLength={entry.maxLength || 1000}
+                rows={3}
+                value={value}
+                onChange={(event) => onChange(event.target.value)}
+            />
+        );
+    } else {
+        control = (
+            <input
+                id={id}
+                type={entry.type || 'text'}
+                required={entry.required}
+                autoComplete='off'
+                spellCheck={false}
+                placeholder={entry.placeholder}
+                value={value}
+                onChange={(event) => onChange(event.target.value)}
+            />
+        );
+    }
+    return (
+        <label
+            htmlFor={id}
+            className={entry.wide ? 'admin-wide' : ''}
+        >{entry.label}
+            {control}
+            {entry.help && <small className='admin-muted'>{entry.help}</small>}
+        </label>
+    );
+}
+
+ParamField.propTypes = {
+    entry: PropTypes.object.isRequired,
+    value: PropTypes.string.isRequired,
+    choices: PropTypes.oneOfType([PropTypes.array, PropTypes.object]),
+    onChange: PropTypes.func.isRequired,
+};
+
 export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const client = useMemo(() => {
         const instance = Client4;
         instance.setUrl(siteURL.replace(/\/$/, ''));
         return instance;
     }, [siteURL]);
-    const [input, setInput] = useState({action: '', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: '', name: ''});
+    const [input, setInput] = useState(() => ({...emptyInput, action: fragmentAction()}));
+    const [expanded, setExpanded] = useState({});
+    const [paramOptions, setParamOptions] = useState({});
     const [visibleCategories, setVisibleCategories] = useState(null);
     const action = visibleCategories?.flatMap((category) => category.actions).find((entry) => entry.id === input.action);
     const owner = action?.owner;
@@ -103,12 +311,20 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
             const categories = await Promise.all(actionCategories.map((category) => loadActionCategory(client, category)));
             if (active) {
                 const visible = categories.filter(Boolean);
-                const availableIDs = visible.flatMap((category) => category.actions).map((entry) => entry.id);
+                const visibleActions = visible.flatMap((category) => category.actions);
+                const availableIDs = visibleActions.map((entry) => entry.id);
+                const linked = fragmentAction();
+                const linkedAction = visibleActions.find((entry) => entry.id === linked);
+                if (linkedAction) {
+                    setExpanded((value) => ({...value, [linkedAction.owner.id]: true}));
+                } else if (linked) {
+                    showFragment('', true);
+                }
                 setInput((value) => {
-                    if (availableIDs.includes(value.action)) {
+                    if (!value.action || availableIDs.includes(value.action)) {
                         return value;
                     }
-                    return {...value, action: availableIDs[0] || '', channel_id: ''};
+                    return {...value, action: '', channel_id: ''};
                 });
                 setVisibleCategories(visible);
             }
@@ -180,6 +396,27 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     }, [client, currentUserID, systemAdmin, action, owner, baseURL, input.team_id, digestAction, refresh]);
 
     useEffect(() => {
+        let active = true;
+        const sources = (action?.params || []).filter((entry) => entry.route);
+        setParamOptions({});
+        const loadChoices = async (entry) => {
+            let values;
+            try {
+                values = entry.parseOptions(await client.doFetch(`${baseURL}/${entry.route}`, {method: 'get'}));
+            } catch (err) {
+                values = {error: err.message || 'Could not load choices.'};
+            }
+            if (active) {
+                setParamOptions((value) => ({...value, [entry.key]: values}));
+            }
+        };
+        sources.forEach(loadChoices);
+        return () => {
+            active = false;
+        };
+    }, [client, action, baseURL, refresh]);
+
+    useEffect(() => {
         const timer = preview || digestPreview ? setInterval(() => setNow(Date.now()), 1000) : null;
         return () => {
             if (timer) {
@@ -194,6 +431,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         }
     }, [preview, result]);
 
+    const changeParam = (key, value) => changeInput({params: {...input.params, [key]: value}});
     const changeInput = (values) => {
         generation.current += 1;
         setInput((value) => ({...value, ...values}));
@@ -208,6 +446,33 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setSearch('');
         setPage(0);
     };
+    const selectAction = (actionID) => {
+        showFragment(actionID);
+        changeInput({action: actionID, channel_id: '', params: {}});
+    };
+    useEffect(() => {
+        const followFragment = () => {
+            const linked = fragmentAction();
+            if (!visibleCategories || linked === input.action) {
+                return;
+            }
+            const target = visibleCategories.flatMap((category) => category.actions).find((entry) => entry.id === linked);
+            if (busy || (linked && !target)) {
+                showFragment(input.action, true);
+                return;
+            }
+            if (target) {
+                setExpanded((value) => ({...value, [target.owner.id]: true}));
+            }
+            changeInput({action: linked, channel_id: '', params: {}});
+        };
+        window.addEventListener('hashchange', followFragment);
+        window.addEventListener('popstate', followFragment);
+        return () => {
+            window.removeEventListener('hashchange', followFragment);
+            window.removeEventListener('popstate', followFragment);
+        };
+    });
     const requestPreview = async (event) => {
         event.preventDefault();
         if (digestClear) {
@@ -240,10 +505,8 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                 body = {username: input.username};
             } else if (postSearch) {
                 body = {pattern: searchPattern, team_ids: searchTeams.map((entry) => entry.id), channel_ids: searchChannels.map((entry) => entry.id)};
-            } else if (!action.fields.includes('name')) {
-                // Owners built before the name field reject unknown fields.
-                const {name, ...rest} = input; // eslint-disable-line no-unused-vars
-                body = rest;
+            } else {
+                body = requestBody(action, input);
             }
             const data = await client.doFetch(`${baseURL}/${action.previewRoute}`, {method: 'post', body: JSON.stringify(body)});
             if (version === generation.current) {
@@ -360,12 +623,17 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const inspect = input.action === 'keycloak_inspect';
     const team = options.teams.find((entry) => entry.id === input.team_id);
     const permitted = action?.access === 'system' ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
-    const needsUser = action?.fields.includes('username');
-    const needsChannel = action?.fields.includes('channel');
+    const needsUser = hasField(action, 'username', input.params);
+    const needsEmail = !account && hasField(action, 'email', input.params);
+    const needsTeam = hasField(action, 'team', input.params);
+    const needsChannel = hasField(action, 'channel', input.params);
     const needsName = action?.fields.includes('name');
     const postSearch = input.action === 'post_search';
     const townSquare = options.channels.find((entry) => entry.built_in);
     const channels = options.channels.filter((entry) => {
+        if (action?.channelFilter) {
+            return action.channelFilter(entry, input.params);
+        }
         if (input.action === 'categories') {
             return Boolean(entry.category);
         }
@@ -424,34 +692,72 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                 </header>
                 {!currentUserID && <p role='alert'>{'Sign in to use the admin dashboard.'}</p>}
                 {currentUserID && !systemAdmin && <p role='alert'>{'Only system admins can access the admin dashboard.'}</p>}
-                {currentUserID && systemAdmin && !action && (
-                    <p role='status'>{visibleCategories ? 'No administrative actions are available.' : 'Loading administrative actions…'}</p>
+                {currentUserID && systemAdmin && !visibleCategories && (
+                    <p role='status'>{'Loading administrative actions…'}</p>
                 )}
-                {currentUserID && systemAdmin && action && (
+                {currentUserID && systemAdmin && visibleCategories && (
                     <div className='admin-layout'>
                         <nav aria-label='Administrative actions'>
-                            {visibleCategories.map((category) => (
-                                <section
-                                    key={category.owner.id}
-                                    aria-label={category.label}
-                                >
-                                    <h2>{category.label}</h2>
-                                    {category.actions.map((entry) => (
-                                        <button
-                                            key={entry.id}
-                                            type='button'
-                                            aria-pressed={input.action === entry.id}
-                                            disabled={Boolean(busy)}
-                                            onClick={() => changeInput({action: entry.id, channel_id: ''})}
+                            <button
+                                type='button'
+                                className='admin-nav-status'
+                                aria-pressed={!action}
+                                disabled={Boolean(busy)}
+                                onClick={() => selectAction('')}
+                            >
+                                <span>{'Status'}</span>
+                                <small>{'Plugin overview'}</small>
+                            </button>
+                            {visibleCategories.map((category) => {
+                                const open = Boolean(expanded[category.owner.id]);
+                                const listID = `admin-category-${category.owner.id.replace(/[^a-z0-9-]/gi, '-')}`;
+                                return (
+                                    <section
+                                        key={category.owner.id}
+                                        aria-label={category.label}
+                                    >
+                                        <h2>
+                                            <button
+                                                type='button'
+                                                className='admin-category'
+                                                aria-expanded={open}
+                                                aria-controls={listID}
+                                                onClick={() => setExpanded((value) => ({...value, [category.owner.id]: !open}))}
+                                            >
+                                                <span aria-hidden='true'>{open ? '▾' : '▸'}</span>
+                                                {` ${category.label}`}
+                                            </button>
+                                        </h2>
+                                        <div
+                                            id={listID}
+                                            hidden={!open}
                                         >
-                                            <span>{entry.label}</span>
-                                            <small>{entry.command}</small>
-                                        </button>
-                                    ))}
-                                </section>
-                            ))}
+                                            {category.actions.map((entry) => (
+                                                <button
+                                                    key={entry.id}
+                                                    type='button'
+                                                    aria-pressed={input.action === entry.id}
+                                                    disabled={Boolean(busy)}
+                                                    onClick={() => selectAction(entry.id)}
+                                                >
+                                                    <span>{entry.label}</span>
+                                                    <small>{entry.command}</small>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </section>
+                                );
+                            })}
                         </nav>
-                        <div className='admin-workspace'>
+                        {!action && (
+                            <div className='admin-workspace'>
+                                <StatusPage
+                                    client={client}
+                                    manifests={statusManifests}
+                                />
+                            </div>
+                        )}
+                        {action && (<div className='admin-workspace'>
                             <form
                                 className='admin-panel'
                                 onSubmit={requestPreview}
@@ -460,7 +766,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                 <p className='admin-muted'>{action.description}</p>
                                 <fieldset disabled={Boolean(busy) || loading || !available}>
                                     <div className='admin-fields'>
-                                        {!account && !needsUser && !digestAction && !postSearch && (
+                                        {needsTeam && (
                                             <label htmlFor='admin-team'>{'Team'}
                                                 <select
                                                     id='admin-team'
@@ -601,6 +907,27 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                                 />
                                             </label>
                                         )}
+                                        {needsEmail && (
+                                            <label htmlFor='admin-email'>{'Email'}
+                                                <input
+                                                    id='admin-email'
+                                                    type='email'
+                                                    required={true}
+                                                    autoComplete='off'
+                                                    value={input.email}
+                                                    onChange={(event) => changeInput({email: event.target.value})}
+                                                />
+                                            </label>
+                                        )}
+                                        {(action.params || []).filter((entry) => isShown(entry, input.params)).map((entry) => (
+                                            <ParamField
+                                                key={entry.key}
+                                                entry={entry}
+                                                value={input.params[entry.key] ?? entry.default ?? ''}
+                                                choices={paramChoices(entry, entry.route ? paramOptions[entry.key] : entry.choices?.(options), input.params)}
+                                                onChange={(value) => changeParam(entry.key, value)}
+                                            />
+                                        ))}
                                     </div>
                                     {postSearch && (
                                         <div className='admin-fields'>
@@ -715,6 +1042,28 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                     >{resultTitle}</h2>
                                     <p role='status'>{result.message}</p>
                                     {!result.digest && <p className='admin-muted'>{`${result.completed} completed · ${result.queued} queued · ${result.failed} failed`}</p>}
+                                    {Array.isArray(result.secrets) && result.secrets.length > 0 && (
+                                        <div className='admin-notice'>
+                                            <p>{'Shown only once. Copy it now and share it securely; it is not stored or logged.'}</p>
+                                            <dl>
+                                                {result.secrets.map((secret) => (
+                                                    <div
+                                                        key={secret.label}
+                                                        className='admin-secret'
+                                                    >
+                                                        <dt>{secret.label}</dt>
+                                                        <dd>
+                                                            <code>{secret.value}</code>
+                                                            <button
+                                                                type='button'
+                                                                onClick={() => navigator.clipboard?.writeText(secret.value)}
+                                                            >{'Copy'}</button>
+                                                        </dd>
+                                                    </div>
+                                                ))}
+                                            </dl>
+                                        </div>
+                                    )}
                                 </section>
                             )}
                             {accountDetails && (
@@ -907,7 +1256,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                                         type='button'
                                                         disabled={!confirmed || Boolean(expired) || Boolean(busy) || (account && !password.trim())}
                                                         onClick={execute}
-                                                    >{account ? 'Create account' : 'Apply reviewed changes'}</button>
+                                                    >{action.applyLabel || (account ? 'Create account' : 'Apply reviewed changes')}</button>
                                                 </div>
                                             </div>
                                         </React.Fragment>
@@ -915,7 +1264,7 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                                 </section>
                             )}
                             {!preview && !result && !accountDetails && !searchResults && !digestPreview && !busy && <p className='admin-empty'>{emptyMessage}</p>}
-                        </div>
+                        </div>)}
                     </div>
                 )}
             </div>

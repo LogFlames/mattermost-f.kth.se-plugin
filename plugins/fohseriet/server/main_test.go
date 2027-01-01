@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -26,7 +28,10 @@ type testAPI struct {
 	statuses     []string
 	reports      []*model.Post
 	logs         []string
+	admin        bool
 }
+
+func (a *testAPI) HasPermissionTo(string, *model.Permission) bool { return a.admin }
 
 func (a *testAPI) LoadPluginConfiguration(dest any) error {
 	*dest.(*configuration) = a.config
@@ -349,5 +354,33 @@ func TestStatusWorkerRefreshesAndStops(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("status refresh did not run")
 		}
+	}
+}
+
+func TestDashboardStatusIsAdminOnlyAndReportsInvalidConfiguration(t *testing.T) {
+	p, api := newTestPlugin()
+	api.config = configuration{EmojiEnabled: true, EmojiRules: []emojiRule{{Replacement: ":eyes:"}}}
+	if err := p.OnConfigurationChange(); err == nil {
+		t.Fatal("invalid rules were accepted")
+	}
+	request := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+		req.Header.Set("Mattermost-User-Id", "user")
+		p.ServeHTTP(nil, recorder, req)
+		return recorder
+	}
+	if code := request().Code; code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d", code)
+	}
+	api.admin = true
+	var body struct {
+		Items []struct{ Label, Value, Level string } `json:"items"`
+	}
+	if err := json.NewDecoder(request().Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) == 0 || body.Items[0].Label != "Configuration" || body.Items[0].Level != "error" {
+		t.Fatalf("status = %+v", body.Items)
 	}
 }

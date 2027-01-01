@@ -32,6 +32,13 @@ A status update that fails or does not return `online` is reported.
 in the server log. Audit delivery failures are reported to the error channel;
 error delivery failures are logged.
 
+## Dashboard status
+
+`GET /admin/status` (system admins) reports configuration validity, both
+feature switches, the emoji rule count and scope, the Föhsare count (warning
+when status refresh is on without users) and the reporting channels. The
+plugin keeps no durable work, so there are no queue counts.
+
 ## Code layout
 
 All server code is in `server/main.go`; shared emoji-name parsing is in

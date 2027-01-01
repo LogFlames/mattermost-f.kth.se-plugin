@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
@@ -55,6 +56,9 @@ type Plugin struct {
 	configuration     *configuration
 	pluginBot         model.Bot
 	reporter          reporting.Reporter
+	configState       dashboard.ConfigState
+	// adminActionLock serializes dashboard account actions on this node.
+	adminActionLock sync.Mutex
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -78,10 +82,10 @@ func (p *Plugin) setConfiguration(config *configuration) {
 func (p *Plugin) OnConfigurationChange() error {
 	config := &configuration{}
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
-		return fmt.Errorf("load Keycloak configuration: %w", err)
+		return p.configState.Record(fmt.Errorf("load Keycloak configuration: %w", err))
 	}
 	p.setConfiguration(config.Clone())
-	return p.syncForceSyncInternationalsCommand()
+	return p.configState.Record(p.syncForceSyncInternationalsCommand())
 }
 
 func (p *Plugin) OnActivate() error {

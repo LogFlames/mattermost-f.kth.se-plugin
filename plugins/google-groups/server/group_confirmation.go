@@ -185,17 +185,27 @@ func (p *Plugin) serveGoogleGroupConfirmation(w http.ResponseWriter, r *http.Req
 	_ = json.NewEncoder(w).Encode(map[string]string{"text": message})
 }
 
-func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (string, error) {
+// lockGoogleGroupOperations serializes confirmed operations with the sync
+// workers, waiting at most two minutes.
+func (p *Plugin) lockGoogleGroupOperations(ctx context.Context) (func(), error) {
 	lock, err := cluster.NewMutex(p.API, "google_groups_sync")
 	if err != nil {
-		return "", fmt.Errorf("could not lock Google Group operations: %w", err)
+		return nil, fmt.Errorf("could not lock Google Group operations: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if err := lock.LockWithContext(ctx); err != nil {
-		return "", fmt.Errorf("Google Group operations are busy; retry the command: %w", err)
+		return nil, fmt.Errorf("Google Group operations are busy; retry the command: %w", err)
 	}
-	defer lock.Unlock()
+	return lock.Unlock, nil
+}
+
+func (p *Plugin) applyGoogleGroupConfirmation(plan googleGroupConfirmation) (string, error) {
+	unlock, err := p.lockGoogleGroupOperations(context.Background())
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 
 	if !p.googleGroupActionEnabled(plan.Action) {
 		return "", fmt.Errorf("this Google Groups feature is disabled")

@@ -64,11 +64,20 @@ channel, full diagnostics in the server log. Audit entries describe the bot's
 role transition; member updates may still be pending or fail. Audit delivery
 failures are reported separately to the error channel.
 
+## Dashboard status
+
+`GET /admin/status` (system admins) reports configuration validity, each
+feature switch, and per selector the channels where it is channel admin, the
+channels its bot belongs to, and member updates still pending after failures
+(warning), plus channels queued in memory for the next pass. It reads the
+selector index and at most 200 channel states (`channelselector.Status`).
+
 ## Code layout
 
 - `server/main.go`: configuration, bots, hooks, HTTP routing for the console
   channel lists.
 - `server/channel_policies.go`: per-feature member update policies.
 - `server/new_user_notifications.go`: new-user defaults.
+- `server/admin_status.go`: the admin dashboard status report.
 - `internal/channelselector/`: shared state, worker, WebSocket, and console
   listing.

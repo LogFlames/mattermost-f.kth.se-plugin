@@ -9,6 +9,7 @@ Administrator-facing behavior and configuration are in the
   endpoint (`/mistral/models`).
 - `server/translator.go`: channel configuration validation, automatic and
   reaction translation, delivery, notices, audit and error reporting.
+- `server/admin_status.go`: the admin dashboard status report.
 - `webapp/src/components/translator_channels.jsx`: the **Monitored channels**
   table, built with the shared matrix setting factory. Its validation mirrors
   `validateTranslatorConfiguration` on the server.
@@ -63,3 +64,11 @@ check fails, the auto-add is still attempted without muting. A mute update
 failure is reported without undoing the add or interrupting translation.
 Translation failures also notify the requesting user without quoting the post.
 Audits record only post and channel IDs.
+
+## Dashboard status
+
+`server/admin_status.go` serves `GET /admin/status` (system admins):
+configuration validity, the feature switch, whether the Mistral API key and
+model are set (warning while enabled), configured and excluded channel counts,
+and the reporting channels. Translations run in hooks without durable queues,
+so there is no pending work to count.

@@ -11,6 +11,7 @@ jest.mock('mattermost-redux/client', () => ({
         getUrl: jest.fn(),
         doFetch: jest.fn(),
         getTeams: jest.fn(),
+        getPluginStatuses: jest.fn(),
     },
 }));
 
@@ -30,9 +31,10 @@ let preview;
 let applyResult;
 
 const ownerActions = {
-    general: ['mass_add', 'post_search', 'town_square_switch', 'team_rename'],
-    'default-channels': ['categories', 'default_set', 'default_unset'],
-    keycloak: ['international_onboarding', 'keycloak_new_user', 'keycloak_inspect'],
+    general: ['mass_add', 'post_search', 'town_square_switch', 'team_rename', 'reaction_backfill'],
+    'default-channels': ['categories', 'default_set', 'default_unset', 'default_backfill'],
+    keycloak: ['international_onboarding', 'keycloak_new_user', 'keycloak_inspect', 'keycloak_reset_password', 'keycloak_ban', 'keycloak_delete', 'keycloak_migrate_keycloak'],
+    'google-groups': ['google_group_add', 'google_team_removal'],
     digest: ['digest_test', 'digest_clear_coverage'],
 };
 
@@ -79,8 +81,14 @@ beforeEach(async () => {
             const owner = url.match(/\.([^./]+)\/admin\/capabilities$/)[1];
             return {version: 1, actions: ownerActions[owner]};
         }
+        if (url.endsWith('/admin/status')) {
+            if (url.includes('.digest/')) {
+                return {version: 1, items: [{label: 'Configuration', value: 'Invalid settings', level: 'error', detail: 'Set a Mistral API key.'}]};
+            }
+            throw Object.assign(new Error('Not found'), {status_code: 404});
+        }
         if (url.includes('/options')) {
-            return {system_admin: true, teams: [{id: 'team', name: 'Fysiksektionen', can_manage: true}], channels: [{id: 'news', name: 'News', category: 'Reception', can_add: true, is_default: false}]};
+            return {system_admin: true, reaction_rules: [{value: 'all', label: 'All entries'}, {value: '1', label: 'Post abc · :wave: → Welcome'}], teams: [{id: 'team', name: 'Fysiksektionen', can_manage: true}], channels: [{id: 'news', name: 'News', category: 'Reception', can_add: true, is_default: false}]};
         }
         if (url.endsWith('/preview')) {
             return preview;
@@ -90,6 +98,12 @@ beforeEach(async () => {
     Client4.setUrl.mockReset();
     Client4.getUrl.mockReturnValue('');
     Client4.doFetch.mockImplementation(request);
+    Client4.getPluginStatuses.mockResolvedValue([
+        {plugin_id: 'se.fysiksektionen.mattermost.digest', state: 2, version: '1.2.3'},
+        {plugin_id: 'se.fysiksektionen.mattermost.general', state: 2, version: '1.0.0'},
+        {plugin_id: 'se.fysiksektionen.mattermost.translator', state: 1, version: '1.0.0'},
+    ]);
+    window.history.replaceState(null, '', '/plug/admin');
     await openDashboard();
 });
 
@@ -213,14 +227,34 @@ it('disables the selected form when its owner returns invalid options', async ()
     expect(request.mock.calls.some(([url]) => url.includes('/plugins/se.fysiksektionen.mattermost.keycloak/admin/capabilities'))).toBe(true);
 });
 
-it('groups actions by plugin and selects General by default', () => {
+it('lands on the status page with every action category collapsed', () => {
     const categories = Array.from(container.querySelectorAll('nav section'), (section) => section.getAttribute('aria-label'));
-    expect(categories).toEqual(['General', 'Default channels', 'Keycloak', 'Dagblad']);
-    expect(button('Add team members', 'nav [aria-label="General"]').getAttribute('aria-pressed')).toBe('true');
-    expect(button('Sync categories', 'nav [aria-label="Default channels"]')).toBeDefined();
-    expect(button('Inspect Keycloak account', 'nav [aria-label="Keycloak"]')).toBeDefined();
-    expect(button('Test digest', 'nav [aria-label="Dagblad"]')).toBeDefined();
-    expect(container.querySelector('form h2').textContent).toBe('Add team members');
+    expect(categories).toEqual(['General', 'Default channels', 'Keycloak', 'Google Groups', 'Dagblad']);
+    expect(button('Status', 'nav').getAttribute('aria-pressed')).toBe('true');
+    expect(Array.from(container.querySelectorAll('nav [aria-expanded]'), (entry) => entry.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'false', 'false', 'false']);
+    expect(container.querySelector('nav [aria-label="General"] [hidden]')).not.toBe(null);
+    expect(container.querySelector('form')).toBe(null);
+    expect(request.mock.calls.some(([url]) => url.includes('/options'))).toBe(false);
+
+    act(() => container.querySelector('nav [aria-label="Keycloak"] [aria-expanded]').click());
+    expect(container.querySelector('nav [aria-label="Keycloak"] [aria-expanded]').getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('nav [aria-label="Keycloak"] [hidden]')).toBe(null);
+    expect(container.querySelector('nav [aria-label="General"] [hidden]')).not.toBe(null);
+});
+
+it('shows plugin states and owner status reports on the status page', () => {
+    const card = (name) => container.querySelector(`[aria-label="Plugin status"] article[aria-label="${name}"]`);
+    expect(card('F Dagblad').textContent).toContain('Running · v1.2.3');
+    expect(card('F Dagblad').textContent).toContain('Invalid settings');
+    expect(card('F Dagblad').textContent).toContain('Set a Mistral API key.');
+    expect(card('F Dagblad').querySelector('.admin-level').textContent).toBe('Error');
+    expect(card('F General').textContent).toContain('does not report status');
+    expect(card('F Translator').textContent).toContain('Not running');
+    expect(card('F Föhseriet').textContent).toContain('Not installed');
+    expect(request.mock.calls.filter(([url]) => url.endsWith('/admin/status')).map(([url]) => url).sort()).toEqual([
+        '/plugins/se.fysiksektionen.mattermost.digest/admin/status',
+        '/plugins/se.fysiksektionen.mattermost.general/admin/status',
+    ]);
 });
 
 it('shows only actions advertised by their owning plugins and skips empty categories', async () => {
@@ -239,12 +273,16 @@ it('shows only actions advertised by their owning plugins and skips empty catego
         if (url.endsWith('/capabilities')) {
             return {version: 1, actions: []};
         }
+        if (url.endsWith('/status')) {
+            throw Object.assign(new Error('Not found'), {status_code: 404});
+        }
         return {system_admin: true, teams: [], channels: []};
     });
     await openDashboard();
     const categories = Array.from(container.querySelectorAll('nav section'), (section) => section.getAttribute('aria-label'));
     expect(categories).toEqual(['Default channels']);
-    expect(container.querySelectorAll('nav button')).toHaveLength(1);
+    expect(container.querySelectorAll('nav section > div button')).toHaveLength(1);
+    await act(async () => button('Sync categories', 'nav').click());
     expect(button('Sync categories', 'nav').getAttribute('aria-pressed')).toBe('true');
     expect(container.querySelector('form h2').textContent).toBe('Sync categories');
     expect(request.mock.calls.filter(([url]) => url.includes('/options')).map(([url]) => url)).toEqual([
@@ -252,14 +290,90 @@ it('shows only actions advertised by their owning plugins and skips empty catego
     ]);
 });
 
-it('shows no action navigation or form when no actions are available', async () => {
+it('shows only the status page when no actions are available', async () => {
     act(() => unmount(container));
     request.mockClear();
     request.mockRejectedValue(Object.assign(new Error('Feature disabled'), {status_code: 503}));
     await openDashboard();
-    expect(container.querySelector('nav, form')).toBe(null);
-    expect(container.querySelector('[role=status]').textContent).toContain('No administrative actions');
-    expect(request.mock.calls.every(([url]) => url.endsWith('/capabilities'))).toBe(true);
+    expect(container.querySelector('nav section, form')).toBe(null);
+    expect(button('Status', 'nav').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[aria-label="Plugin status"]')).not.toBe(null);
+    expect(request.mock.calls.every(([url]) => url.endsWith('/capabilities') || url.endsWith('/status'))).toBe(true);
+});
+
+it('sends action parameters and shows returned secrets once without a password prompt', async () => {
+    await act(async () => button('Ban Keycloak account').click());
+    change('#admin-username', 'spammer');
+    change('#admin-param-reason', 'Spam');
+    preview.changes = [{kind: 'ban', username: 'spammer', before: 'Active', after: 'Banned'}];
+    await generate();
+    const body = JSON.parse(request.mock.calls.find(([url]) => url.endsWith('/preview'))[1].body);
+    expect(body).toMatchObject({action: 'keycloak_ban', username: 'spammer', params: {reason: 'Spam'}});
+    expect(request.mock.calls.find(([url]) => url.endsWith('/preview'))[0]).toContain('.keycloak/admin/preview');
+
+    await act(async () => button('Reset Keycloak password').click());
+    change('#admin-username', 'student');
+    await generate();
+    const reset = JSON.parse(request.mock.calls.filter(([url]) => url.endsWith('/preview')).pop()[1].body);
+    expect(reset.params).toBeUndefined();
+    expect(reset.name).toBeUndefined();
+    expect(container.querySelector('input[type=password]')).toBe(null);
+    applyResult = {completed: 1, queued: 0, failed: 0, message: 'Password reset.', secrets: [{label: 'Temporary password for @student', value: 'Secret-123'}]};
+    act(() => container.querySelector('[aria-label="Change preview"] input[type=checkbox]').click());
+    await act(async () => button('Reset password').click());
+    expect(container.querySelector('.admin-secret').textContent).toContain('Secret-123');
+    expect(container.textContent).toContain('Shown only once');
+});
+
+it('does not send fields hidden for the selected Keycloak deletion mode', async () => {
+    await act(async () => button('Delete Keycloak account').click());
+    change('#admin-username', 'student');
+    change('#admin-param-mode', 'email');
+    expect(container.querySelector('#admin-username')).toBe(null);
+    change('#admin-email', 'student@example.org');
+    await generate();
+    const body = JSON.parse(request.mock.calls.find(([url]) => url.endsWith('/preview'))[1].body);
+    expect(body).toMatchObject({action: 'keycloak_delete', username: '', email: 'student@example.org', params: {mode: 'email'}});
+});
+
+it('sends only the fields for the selected Keycloak migration mode', async () => {
+    await act(async () => button('Migrate to Keycloak').click());
+    change('#admin-param-mode', 'create');
+    change('#admin-username', 'student');
+    change('#admin-param-keycloak_email', 'student@example.org');
+    await generate();
+
+    change('#admin-param-mode', 'prep');
+    expect(container.querySelector('#admin-username, #admin-param-keycloak_email')).toBe(null);
+    change('#admin-param-google_email', 'student@fysiksektionen.se');
+    await generate();
+
+    change('#admin-param-mode', 'update');
+    expect(container.querySelector('#admin-param-google_email, #admin-param-keycloak_email')).toBe(null);
+    await generate();
+
+    const calls = request.mock.calls.filter(([url]) => url.endsWith('.keycloak/admin/preview'));
+    expect(calls.map(([, options]) => JSON.parse(options.body))).toMatchObject([
+        {action: 'keycloak_migrate_keycloak', username: 'student', params: {mode: 'create', keycloak_email: 'student@example.org'}},
+        {action: 'keycloak_migrate_keycloak', username: '', params: {mode: 'prep', google_email: 'student@fysiksektionen.se'}},
+        {action: 'keycloak_migrate_keycloak', username: 'student', params: {mode: 'update'}},
+    ]);
+    expect(calls.map(([, options]) => Object.keys(JSON.parse(options.body).params).sort())).toEqual([
+        ['keycloak_email', 'mode'],
+        ['google_email', 'mode'],
+        ['mode'],
+    ]);
+});
+
+it('offers reaction entries from the owner options without a team selector', async () => {
+    await act(async () => button('Backfill reaction channels').click());
+    expect(container.querySelector('#admin-team')).toBe(null);
+    const choices = Array.from(container.querySelectorAll('#admin-param-rule option'), (entry) => entry.value);
+    expect(choices).toEqual(['', 'all', '1']);
+    change('#admin-param-rule', 'all');
+    await generate();
+    const body = JSON.parse(request.mock.calls.find(([url]) => url.endsWith('/preview'))[1].body);
+    expect(body).toMatchObject({action: 'reaction_backfill', params: {rule: 'all'}});
 });
 
 it('re-runs international onboarding for one user through the Keycloak plugin', async () => {

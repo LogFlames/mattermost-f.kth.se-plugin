@@ -272,3 +272,92 @@ func TestAdminCategoryPreviewKeepsReviewedScope(t *testing.T) {
 		})
 	}
 }
+
+func TestAdminDefaultBackfillQueuesReviewedMembers(t *testing.T) {
+	p, api := newAdminTestPlugin(t)
+	api.channels["elsewhere"] = model.Channel{Id: "elsewhere", TeamId: "other-team", Type: model.ChannelTypeOpen}
+	api.channels["archived"] = model.Channel{Id: "archived", TeamId: "team", Type: model.ChannelTypeOpen, DeleteAt: 1}
+	api.settings["defaultchannels_custom"] = []string{"channel", "elsewhere", "archived", "missing"}
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	input := adminInput{Action: defaultBackfillAction, TeamID: "team"}
+	preview := adminPreviewHTTP(t, p, input)
+	var got []string
+	for _, change := range preview.Changes {
+		got = append(got, change.ChannelID+":"+change.UserID)
+	}
+	if !slices.Equal(got, []string{"channel:admin", "channel:new"}) || len(preview.Warnings) == 0 || len(api.added) != 0 {
+		t.Fatalf("wrong backfill preview: %v %+v added=%v", got, preview, api.added)
+	}
+	api.users = append(api.users, &model.User{Id: "late", Username: "late"})
+	w := adminHTTP(t, p, "admin", "execute", map[string]string{"preview_id": preview.ID})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("changed state applied: %d %s", w.Code, w.Body)
+	}
+	api.users = api.users[:len(api.users)-1]
+	preview = adminPreviewHTTP(t, p, input)
+	w = adminHTTP(t, p, "admin", "execute", map[string]string{"preview_id": preview.ID})
+	var result map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &result)
+	if w.Code != http.StatusOK || result["queued"] != float64(2) || len(api.added) != 0 {
+		t.Fatalf("backfill not queued: %d %s", w.Code, w.Body)
+	}
+	p.runDefaultChannelJobs(context.Background())
+	if !slices.Equal(api.added, []string{"channel:admin", "channel:new"}) {
+		t.Fatalf("worker did not add reviewed members: %v", api.added)
+	}
+}
+
+func TestAdminDefaultBackfillAuthorizationAndAvailability(t *testing.T) {
+	p, api := newAdminTestPlugin(t)
+	api.adminTeam = "another-team"
+	if w := adminHTTP(t, p, "admin", "preview", adminInput{Action: defaultBackfillAction, TeamID: "team"}); w.Code != http.StatusForbidden || len(api.kv) != 0 {
+		t.Fatalf("non team admin previewed backfill: %d %s", w.Code, w.Body)
+	}
+	api.adminTeam = "team"
+	if w := adminHTTP(t, p, "admin", "preview", adminInput{Action: defaultBackfillAction, TeamID: "team"}); w.Code != http.StatusBadRequest {
+		t.Fatalf("team without default channels accepted: %d %s", w.Code, w.Body)
+	}
+	api.settings["defaultchannels_onoffbool"] = false
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	if w := adminHTTP(t, p, "admin", "preview", adminInput{Action: defaultBackfillAction, TeamID: "team"}); w.Code != http.StatusServiceUnavailable || len(api.kv) != 0 {
+		t.Fatalf("disabled backfill previewed: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAdminDashboardStatus(t *testing.T) {
+	p, api := newAdminTestPlugin(t)
+	api.settings["defaultchannels_custom"] = []string{"channel", "missing"}
+	api.settings["defaultchannels_onoffbool"] = false
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	api.kv[defaultChannelJobPrefix+"job"] = []byte("{}")
+	r := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+	r.Header.Set("Mattermost-User-Id", "admin")
+	w := httptest.NewRecorder()
+	p.ServeHTTP(nil, w, r)
+	var status struct {
+		Items []struct{ Label, Value, Level string }
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("status failed: %d %s", w.Code, w.Body)
+	}
+	values := map[string]string{}
+	for _, item := range status.Items {
+		values[item.Label] = item.Value + "/" + item.Level
+	}
+	for label, want := range map[string]string{
+		"Configuration":                    "Valid/ok",
+		"Default channels":                 "Off/off",
+		"Teams with default channels":      "1/warning",
+		"Queued default channel additions": "1 paused/warning",
+	} {
+		if values[label] != want {
+			t.Fatalf("%s = %q, want %q (%v)", label, values[label], want, values)
+		}
+	}
+}

@@ -16,6 +16,7 @@ Administrator-facing behavior and configuration are in the
 - `server/mention_review.go`: the ephemeral review and its action endpoint
   (`/mentions/review`).
 - `server/mention_unfollow.go`: the durable automatic-unfollow worker.
+- `server/admin_status.go`: the admin dashboard status report.
 - `webapp/src/components`: the **Limits** System Console control.
 
 ## Bots
@@ -110,3 +111,12 @@ still notify or re-follow users.
 The worker uses the unfollow bot through the REST API with a short-lived
 in-memory session that is revoked after use; tokens are never stored in plugin
 state. The REST client requires an HTTPS SiteURL, or HTTP on loopback.
+
+## Dashboard status
+
+`server/admin_status.go` serves `GET /admin/status` (system admins):
+configuration validity, the feature switches (including whether automatic
+unfollow is active), whether the thread-locked and unfollow bots are set up
+while needed, the queued unfollow job count (warning when jobs are retrying;
+at most 100 jobs are decoded), and the reporting channels. Mention reviews
+expire after five minutes and are not counted.

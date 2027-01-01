@@ -1059,7 +1059,7 @@ func TestKeycloakBooleanAttributes(t *testing.T) {
 	}
 }
 
-func TestGoogleMigrationKeycloakConflictsAllowBindTarget(t *testing.T) {
+func TestKeycloakMigrationConflictsAllowBindTarget(t *testing.T) {
 	p, _ := newAdminTestPlugin(t)
 	p.setConfiguration(&configuration{KeycloakEnabled: true, MigrationEnabled: true, KeycloakClientID: "test", KeycloakClientSecret: "test"})
 
@@ -1081,10 +1081,10 @@ func TestGoogleMigrationKeycloakConflictsAllowBindTarget(t *testing.T) {
 	keycloakURL = server.URL
 	t.Cleanup(func() { keycloakURL = oldURL })
 
-	if err := p.checkGoogleMigrationKeycloakConflicts("google123", "alice@example.org", "bind-target"); err != nil {
+	if err := p.checkKeycloakMigrationConflicts("google123", "alice@example.org", "bind-target"); err != nil {
 		t.Fatalf("bind target was reported as a conflict: %v", err)
 	}
-	if err := p.checkGoogleMigrationKeycloakConflicts("google123", "alice@example.org"); err == nil {
+	if err := p.checkKeycloakMigrationConflicts("google123", "alice@example.org"); err == nil {
 		t.Fatal("another Keycloak account with the Google ID was not reported as a conflict")
 	}
 }

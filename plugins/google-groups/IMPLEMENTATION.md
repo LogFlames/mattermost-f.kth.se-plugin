@@ -131,6 +131,29 @@ post so the original command stays visible.
   system admin or the team is no longer active. Completion is audited at the
   syncs level (`large` for `@all`) and summarized to the creator by DM.
 
+## Admin dashboard
+
+`server/admin_dashboard.go` serves `/admin/*` through `internal/dashboard`.
+Both actions require `ChannelSyncEnabled`. Execution holds the process-local
+`adminActionLock` and the `google_groups_sync` cluster mutex, so Build and
+Apply run together under the same lock as confirmations and workers. Build
+passes its state (the prepared removal job, team, channel, audit level) to
+Apply in the same request.
+
+- `google_team_removal` reuses `parseTeamRemovalSelector`,
+  `teamRemovalAccessMessage`, `prepareTeamRemoval`, and `saveNewTeamRemoval`
+  with the command, and `scheduledmembership.NewOptions` validates the
+  options with the same rules as `ParseOptions`. Jobs have no channel ID. The
+  preview lists the users the worker would remove now; apply only saves the
+  job (`queued`).
+- `google_group_add` reads the group with derived members using the
+  command's acting account and checks permissions and size thresholds like
+  the command. It classifies members with `googleGroupAddCandidate` and adds
+  them with `addGoogleGroupChannelMember` or `addGoogleGroupTeamMember`; syncs
+  use the same helpers.
+- The status reads only configuration and KV state: sync records, scheduled
+  removal jobs, and the usergroup report alert.
+
 ## Reporting
 
 `server/reporting.go` wraps `internal/reporting`: error posts contain safe
@@ -153,5 +176,6 @@ groups, one group above the team admin threshold makes the action "large".
 - `server/google_groups_http.go`: separate System Console reads for configured
   syncs and scheduled team removals, plus stop, cancel, and usergroup **Sync
   now** actions.
+- `server/admin_dashboard.go`: admin dashboard actions and status.
 - `server/groupapi`: Directory and Cloud Identity snapshot readers.
 - `webapp/src/components`: custom System Console settings.

@@ -14,9 +14,24 @@ applied, audited, and reported by the plugin that owns it.
 3. Open **Admin dashboard** from this plugin's System Console page.
 
 Only users with the **Manage system** permission (system admins) can use the
-dashboard. Actions are grouped by plugin, starting with General when it has
-available actions. Disabled actions and actions from stopped, missing, or
-incompatible plugins are hidden, along with any empty categories.
+dashboard. It opens on the **Status** page. Actions are grouped by plugin in
+collapsible categories, which start collapsed. Disabled actions and actions
+from stopped, missing, or incompatible plugins are hidden, along with any
+empty categories.
+
+The address bar tracks the open page, so you can bookmark or share a link to
+it: add `#status` or an action's name in lowercase with hyphens, for example
+`/plug/se.fysiksektionen.mattermost.admin-dashboard/admin#keycloak-reset-password`.
+Links to unavailable actions open the Status page.
+
+## Status
+
+A read-only overview of every F plugin: whether it is installed and running,
+its version, whether its saved settings are valid, its feature switches,
+whether credentials and reporting channels are configured, and pending or
+scheduled work such as queued jobs, digest runs, and team removals. Problems
+that need attention are marked **Warning** or **Error**. Credentials and
+message contents are never shown.
 
 ## Actions
 
@@ -28,9 +43,19 @@ incompatible plugins are hidden, along with any empty categories.
 | Switch Town Square | General: **Enable Town Square switch** | — |
 | Change team URL | General: **Enable team URL rename** | — |
 | Search posts | General: **Enable regex post search** | — |
+| Backfill reaction channels | General: **Enable reaction channel joins** | — |
+| Add members to defaults | Default channels: **Enable default channels** | — |
+| Add group members | Google Groups: **Enable team and channel group operations** | `/google group add`, `/google group team add` |
+| Remove from team | Google Groups: **Enable team and channel group operations** | `/google group team remove` |
 | Re-run international onboarding | Keycloak: **Enable international student onboarding** | `/force_sync_internationals @user` |
 | Create Keycloak account | Keycloak: **Enable Keycloak management** | `/keycloak new-user` (domestic only) |
 | Inspect Keycloak account | Keycloak: **Enable Keycloak management** | `/keycloak get` |
+| Reset Keycloak password | Keycloak: **Enable Keycloak management** | `/keycloak reset-password` |
+| Ban / Unban Keycloak account | Keycloak: **Enable Keycloak management** | `/keycloak ban\|unban` |
+| Change login method | Keycloak: **Enable Keycloak management** | `/keycloak set-login-method` |
+| Delete Keycloak account | Keycloak: **Enable Keycloak management** | `/keycloak delete-user` |
+| Migrate to Google | Keycloak: **Enable account migration** | `/keycloak migrate-to-google` |
+| Migrate to Keycloak | Keycloak: **Enable account migration** | `/keycloak migrate-to-keycloak` |
 | Test digest / Clear digest coverage | Dagblad: **Enable digests** | — |
 
 ## Using an action
@@ -57,7 +82,13 @@ Notes:
   configured channel. It uses Mistral tokens, can take a few minutes, and does
   not advance scheduled coverage. **Clear digest coverage** asks for explicit
   confirmation.
-- Other administration, such as Keycloak bans and migrations, Google Groups,
-  and `/member` commands, remains in the owner plugins' commands and settings.
+- **Reset Keycloak password** and both migration actions' create modes show
+  the generated password once after applying. It is not stored, audited, or
+  logged; copy it before leaving the page.
+- **Remove from team** saves a removal job, which the Google Groups removal
+  worker runs on the chosen date (or as soon as possible) and re-evaluates.
+  View or cancel it in the Google Groups settings.
+- Other administration, such as Google Group syncs and `/member` commands,
+  remains in the owner plugins' commands and settings.
 
 Implementation notes: [IMPLEMENTATION.md](IMPLEMENTATION.md).

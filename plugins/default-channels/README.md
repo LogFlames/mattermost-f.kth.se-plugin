@@ -55,7 +55,9 @@ Team administrators can run `/force_sync_categories` in a team to apply
 existing defaults to members of its active public and private channels and
 clean up applicable empty categories. The
 [Admin dashboard](../admin-dashboard/README.md) also offers preview and
-synchronization actions. Completion counts can undercount changes after a
+synchronization actions, an action that queues every active team member
+missing from the team's default channels (this re-adds members who left), and
+a status page with the settings, feature switches and queued work. Completion counts can undercount changes after a
 crash; a partial result means some jobs were dropped and should be re-run.
 Category jobs retry failures up to 20 attempts, then report the incomplete
 work. After failed channel-leave cleanup, affected users may need to remove

@@ -343,3 +343,37 @@ func TestAdminTestDigestRejectsExpiredOrDisabledPreview(t *testing.T) {
 		})
 	}
 }
+
+func TestDashboardStatusIsAdminOnlyAndReportsBlockedRun(t *testing.T) {
+	p, base, state := testDigestPlugin(t)
+	api := &digestAdminTestAPI{digestTestAPI: base}
+	p.API = api
+	state.Pending.Slot = time.Now().Add(-2 * time.Hour).UnixMilli()
+	data, _ := json.Marshal(state)
+	api.kv["digest_state_daily"] = data
+	p.configState.Record(fmt.Errorf("invalid weekly digest day"))
+	request := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+		req.Header.Set("Mattermost-User-Id", "user")
+		p.ServeHTTP(nil, recorder, req)
+		return recorder
+	}
+	if code := request().Code; code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d", code)
+	}
+	api.admin = true
+	var body struct {
+		Items []struct{ Label, Value, Level string } `json:"items"`
+	}
+	if err := json.NewDecoder(request().Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	levels := map[string]string{}
+	for _, item := range body.Items {
+		levels[item.Label] = item.Level
+	}
+	if levels["Pending daily run"] != "warning" || levels["Pending weekly run"] != "ok" || levels["Configuration"] != "error" {
+		t.Fatalf("status = %+v", body.Items)
+	}
+}

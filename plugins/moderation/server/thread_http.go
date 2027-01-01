@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/httputil"
 	"net/http"
 	"slices"
@@ -16,6 +17,9 @@ import (
 var threadPluginAllowlist = []string{}
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	if dashboard.ServeStatus(w, r, p.API, p.dashboardStatus) {
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	switch r.URL.Path {
 	case mentionReviewPath:

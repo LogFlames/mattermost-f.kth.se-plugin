@@ -20,16 +20,33 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		p.serveAdminKeycloakAccount(w, r)
 		return
 	}
+	if r.URL.Path == "/admin/keycloak-org-units" {
+		p.serveAdminKeycloakOrgUnits(w, r)
+		return
+	}
 	dashboard.Handler{
-		API: p.API, Actions: []string{internationalOnboardingAction, "keycloak_new_user", "keycloak_inspect"},
+		API: p.API, Actions: []string{
+			internationalOnboardingAction, "keycloak_new_user", "keycloak_inspect",
+			keycloakResetPasswordAction, keycloakBanAction, keycloakUnbanAction,
+			keycloakLoginMethodAction, keycloakMigrateGoogleAction, keycloakMigrateKeycloakAction, keycloakDeleteAction,
+		},
 		Options: p.adminOptions, Build: p.buildAdminPreview, Apply: p.applyAdminPreview,
-		Report:   func(message string) { p.reportError("Dashboard operation failed", "detail", message) },
-		Audit:    p.audit,
+		Report: func(message string) { p.reportError("Dashboard operation failed", "detail", message) },
+		Audit:  p.audit,
+		Status: p.dashboardStatus,
+		Lock: func(_ context.Context, input dashboard.Input) (func(), *model.AppError) {
+			if !isKeycloakAccountAction(input.Action) {
+				return nil, nil
+			}
+			p.adminActionLock.Lock()
+			return p.adminActionLock.Unlock, nil
+		},
 		Password: func(input dashboard.Input) bool { return input.Action == "keycloak_new_user" },
 		Available: func(action string) bool {
 			config := p.getConfiguration()
 			return (action == internationalOnboardingAction && config.InternationalStudents_OnOffBool) ||
-				((action == "keycloak_new_user" || action == "keycloak_inspect") && config.KeycloakEnabled)
+				((action == "keycloak_new_user" || action == "keycloak_inspect") && config.KeycloakEnabled) ||
+				p.keycloakAccountActionAvailable(action, config)
 		},
 	}.ServeHTTP(w, r)
 }
@@ -117,6 +134,9 @@ func (p *Plugin) adminOptions(_ context.Context, userID, teamID string) (map[str
 }
 
 func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input dashboard.Input) (*dashboard.Preview, *model.AppError) {
+	if isKeycloakAccountAction(input.Action) {
+		return p.buildKeycloakAccountPreview(input.Action, input)
+	}
 	preview := &dashboard.Preview{Changes: []dashboard.Change{}, Warnings: []string{}}
 	if input.Action == "keycloak_new_user" {
 		if !p.API.HasPermissionTo(userID, model.PermissionManageSystem) {
@@ -159,6 +179,9 @@ func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input das
 func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input dashboard.Input, password string, preview *dashboard.Preview) map[string]any {
 	if len(preview.Changes) == 0 {
 		return map[string]any{"completed": 0, "failed": 0, "queued": 0, "message": "Nothing to change."}
+	}
+	if isKeycloakAccountAction(input.Action) {
+		return p.applyKeycloakAccountAction(ctx, userID, input, preview)
 	}
 	if input.Action == "keycloak_new_user" {
 		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) {

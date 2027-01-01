@@ -118,6 +118,8 @@ type teamRemovalEstimate struct {
 	Remove  []string
 	Exempt  []string
 	Unknown []string
+	// RemoveUsers are the accounts listed in Remove.
+	RemoveUsers []*model.User
 	// Skipped lists selected users that are not removable team members.
 	Skipped []string
 	// MissingGroups are allowed exempt groups that do not exist yet.
@@ -145,28 +147,16 @@ func (p *Plugin) teamRemovalCreateCommand(args *model.CommandArgs, fields []stri
 			return response, nil
 		}
 	}
-	selector := scheduledmembership.SelectorAll
-	var usernames []string
-	switch {
-	case listsUsers:
-		selector = scheduledmembership.SelectorUsers
-		if usernames, err = scheduledmembership.ParseUsernames(strings.Join(fields[4:selectorEnd], " ")); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-	case fields[4] != scheduledmembership.SelectorAll:
-		selector, err = p.normalizeGoogleGroupEmail(fields[4])
-		if err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
+	selectorText := fields[4]
+	if listsUsers {
+		selectorText = strings.Join(fields[4:selectorEnd], " ")
 	}
-	config := p.getConfiguration()
-	if options.Date != "" && config.teamRemovalSettingsError != nil {
-		response.Text = "Scheduled team removal settings are invalid; fix them in the plugin settings: " + config.teamRemovalSettingsError.Error()
+	selector, usernames, err := p.parseTeamRemovalSelector(selectorText)
+	if err != nil {
+		response.Text = err.Error()
 		return response, nil
 	}
-	if message := p.googleGroupTeamPermissionMessage(args.UserId, args.TeamId, model.PermissionRemoveUserFromTeam, "remove"); message != "" {
+	if message := p.teamRemovalAccessMessage(args.UserId, args.TeamId, options); message != "" {
 		response.Text = message
 		return response, nil
 	}
@@ -186,48 +176,12 @@ func (p *Plugin) teamRemovalCreateCommand(args *model.CommandArgs, fields []stri
 	if appErr != nil {
 		return nil, appErr
 	}
-	job := scheduledmembership.Job{
-		ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam, TargetID: args.TeamId,
-		ChannelID: channel.Id, CreatedBy: args.UserId, CreatedAt: time.Now().UnixMilli(), Selector: selector,
-		Date: options.Date, DM: options.DM, State: scheduledmembership.StatePending,
-	}
-	removeAt, err := p.teamRemovalTime(job, location)
+	prepared, err := p.prepareTeamRemoval(args.UserId, team, channel.Id, selector, usernames, options, location)
 	if err != nil {
 		response.Text = err.Error()
 		return response, nil
 	}
-	if options.Date != "" && !removeAt.After(time.Now()) {
-		response.Text = fmt.Sprintf("The removal time %s has already passed; choose a later date.", teamRemovalTimeLabel(removeAt, location))
-		return response, nil
-	}
-	adminEmail := ""
-	if teamRemovalNeedsGoogle(selector, options.Except) {
-		if adminEmail, err = p.teamRemovalAdminEmail(); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-	}
-	if job.Exemptions, err = p.resolveTeamRemovalItems(options.Except, adminEmail); err != nil {
-		response.Text = err.Error()
-		return response, nil
-	}
-	if listsUsers {
-		if job.Targets, err = p.resolveTeamRemovalTargets(usernames); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-	}
-	if options.Contact != "" {
-		if job.ContactUserID, job.ContactGroupID, job.ContactLabel, err = p.resolveTeamRemovalContact(options.Contact); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-	}
-	estimate, err := p.teamRemovalEstimate(job, location, adminEmail)
-	if err != nil {
-		response.Text = fmt.Sprintf("Could not estimate who would be removed: %s", googleUserFacingError(err))
-		return response, nil
-	}
+	job, removeAt, estimate := prepared.Job, prepared.RemoveAt, prepared.Estimate
 	actingEmail, err := p.googleGroupActingEmail(args.UserId)
 	if err != nil {
 		response.Text = err.Error()
@@ -238,6 +192,78 @@ func (p *Plugin) teamRemovalCreateCommand(args *model.CommandArgs, fields []stri
 		GroupEmail: selector, ActingEmail: actingEmail, MemberCount: len(estimate.Remove), ScheduledJob: &job,
 	}
 	return p.openGoogleGroupConfirmationText(args, plan, teamRemovalIntroduction(job, team, removeAt, location, estimate))
+}
+
+// parseTeamRemovalSelector parses `@all`, `@user1,@user2`, or a group e-mail
+// address or name.
+func (p *Plugin) parseTeamRemovalSelector(text string) (string, []string, error) {
+	text = strings.TrimSpace(text)
+	switch {
+	case text == scheduledmembership.SelectorAll:
+		return scheduledmembership.SelectorAll, nil, nil
+	case strings.HasPrefix(text, "@"):
+		usernames, err := scheduledmembership.ParseUsernames(text)
+		return scheduledmembership.SelectorUsers, usernames, err
+	}
+	selector, err := p.normalizeGoogleGroupEmail(text)
+	return selector, nil, err
+}
+
+// teamRemovalAccessMessage returns a user-facing reason why the user cannot
+// create the removal, or an empty string.
+func (p *Plugin) teamRemovalAccessMessage(userID, teamID string, options scheduledmembership.Options) string {
+	if config := p.getConfiguration(); options.Date != "" && config.teamRemovalSettingsError != nil {
+		return "Scheduled team removal settings are invalid; fix them in the plugin settings: " + config.teamRemovalSettingsError.Error()
+	}
+	return p.googleGroupTeamPermissionMessage(userID, teamID, model.PermissionRemoveUserFromTeam, "remove")
+}
+
+type preparedTeamRemoval struct {
+	Job      scheduledmembership.Job
+	RemoveAt time.Time
+	Estimate teamRemovalEstimate
+}
+
+// prepareTeamRemoval resolves a new removal job and estimates its effect.
+// Returned errors are user-facing.
+func (p *Plugin) prepareTeamRemoval(userID string, team *model.Team, channelID, selector string, usernames []string, options scheduledmembership.Options, location *time.Location) (preparedTeamRemoval, error) {
+	var prepared preparedTeamRemoval
+	job := scheduledmembership.Job{
+		ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam, TargetID: team.Id,
+		ChannelID: channelID, CreatedBy: userID, CreatedAt: time.Now().UnixMilli(), Selector: selector,
+		Date: options.Date, DM: options.DM, State: scheduledmembership.StatePending,
+	}
+	removeAt, err := p.teamRemovalTime(job, location)
+	if err != nil {
+		return prepared, err
+	}
+	if options.Date != "" && !removeAt.After(time.Now()) {
+		return prepared, fmt.Errorf("The removal time %s has already passed; choose a later date.", teamRemovalTimeLabel(removeAt, location))
+	}
+	adminEmail := ""
+	if teamRemovalNeedsGoogle(selector, options.Except) {
+		if adminEmail, err = p.teamRemovalAdminEmail(); err != nil {
+			return prepared, err
+		}
+	}
+	if job.Exemptions, err = p.resolveTeamRemovalItems(options.Except, adminEmail); err != nil {
+		return prepared, err
+	}
+	if selector == scheduledmembership.SelectorUsers {
+		if job.Targets, err = p.resolveTeamRemovalTargets(usernames); err != nil {
+			return prepared, err
+		}
+	}
+	if options.Contact != "" {
+		if job.ContactUserID, job.ContactGroupID, job.ContactLabel, err = p.resolveTeamRemovalContact(options.Contact); err != nil {
+			return prepared, err
+		}
+	}
+	estimate, err := p.teamRemovalEstimate(job, location, adminEmail)
+	if err != nil {
+		return prepared, fmt.Errorf("Could not estimate who would be removed: %s", googleUserFacingError(err))
+	}
+	return preparedTeamRemoval{Job: job, RemoveAt: removeAt, Estimate: estimate}, nil
 }
 
 // teamRemovalEstimate applies the same decisions as the worker would if the
@@ -271,6 +297,7 @@ func (p *Plugin) teamRemovalEstimate(job scheduledmembership.Job, location *time
 		switch decision {
 		case teamRemovalApply:
 			estimate.Remove = append(estimate.Remove, name)
+			estimate.RemoveUsers = append(estimate.RemoveUsers, user)
 		case teamRemovalKeep:
 			estimate.Exempt = append(estimate.Exempt, name)
 		case teamRemovalUnknown:
@@ -303,6 +330,21 @@ func teamRemovalIntroduction(job scheduledmembership.Job, team *model.Team, remo
 	if team != nil {
 		teamName = team.DisplayName
 	}
+	when, dm := teamRemovalScheduleLabels(job, removeAt, location)
+	lines := []string{
+		fmt.Sprintf("Remove members from team **%s**?", strings.ReplaceAll(teamName, "*", "")),
+		"- Selection: " + teamRemovalSelectorLabel(job),
+		"- Exemptions: " + teamRemovalExemptionLabels(job.Exemptions),
+		"- Always kept: you, the contact user, bots, and deactivated accounts",
+		"- Removal: " + when,
+		"- Direct messages: " + dm,
+	}
+	return strings.Join(append(lines, teamRemovalEstimateLines(estimate)...), "\n")
+}
+
+// teamRemovalScheduleLabels describes when the removal runs and which direct
+// messages it sends.
+func teamRemovalScheduleLabels(job scheduledmembership.Job, removeAt time.Time, location *time.Location) (string, string) {
 	when := "immediately after confirmation"
 	if job.Date != "" {
 		when = teamRemovalTimeLabel(removeAt, location)
@@ -319,15 +361,7 @@ func teamRemovalIntroduction(job scheduledmembership.Job, team *model.Team, remo
 				teamRemovalTimeLabel(scheduledmembership.NoticeTime(removeAt, location), location), contact)
 		}
 	}
-	lines := []string{
-		fmt.Sprintf("Remove members from team **%s**?", strings.ReplaceAll(teamName, "*", "")),
-		"- Selection: " + teamRemovalSelectorLabel(job),
-		"- Exemptions: " + teamRemovalExemptionLabels(job.Exemptions),
-		"- Always kept: you, the contact user, bots, and deactivated accounts",
-		"- Removal: " + when,
-		"- Direct messages: " + dm,
-	}
-	return strings.Join(append(lines, teamRemovalEstimateLines(estimate)...), "\n")
+	return when, dm
 }
 
 func teamRemovalEstimateLines(estimate teamRemovalEstimate) []string {
@@ -665,6 +699,12 @@ func (p *Plugin) applyTeamRemovalConfirmation(plan googleGroupConfirmation) (str
 	if team == nil || team.DeleteAt != 0 {
 		return "", fmt.Errorf("the team is no longer active")
 	}
+	return p.saveNewTeamRemoval(job, team)
+}
+
+// saveNewTeamRemoval stores a confirmed removal job and wakes the worker. An
+// undated job is removed immediately by the worker.
+func (p *Plugin) saveNewTeamRemoval(job scheduledmembership.Job, team *model.Team) (string, error) {
 	location, err := time.LoadLocation(scheduledmembership.TimeZone)
 	if err != nil {
 		return "", err

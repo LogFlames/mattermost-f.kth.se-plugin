@@ -139,3 +139,11 @@ Mattermost server features/licensing and administrator permissions.
    that one bot cannot retrieve another bot's settings.
 
 Shared HTTP and membership code should not need consumer-specific changes.
+
+## Dashboard status
+
+`GET /admin/status` (system admins) reports the latest configuration load
+(recorded with `dashboard.ConfigState` alongside `configErr`, which still makes
+the settings endpoint unavailable), whether the website-publisher bot is set,
+the configured channel, committee and global user/group counts, and the error
+channel. The plugin has no durable work.

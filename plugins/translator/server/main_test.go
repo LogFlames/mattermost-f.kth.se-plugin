@@ -453,3 +453,34 @@ func TestReactionTranslationDoesNotOverwriteConcurrentEdit(t *testing.T) {
 		})
 	}
 }
+
+func TestDashboardStatusIsAdminOnlyAndReportsInvalidConfiguration(t *testing.T) {
+	api := &translatorTestAPI{config: configuration{
+		TranslatorBot_OnOffBool:          true,
+		TranslatorBot_Custom_ChannelList: []translatorChannel{{Name: "Default", ChannelIDs: []string{"channel"}, Delivery: "invalid"}},
+	}}
+	p := &Plugin{}
+	p.SetAPI(api)
+	if err := p.OnConfigurationChange(); err == nil {
+		t.Fatal("invalid configuration accepted")
+	}
+	request := func(user string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+		r.Header.Set("Mattermost-User-Id", user)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(nil, w, r)
+		return w
+	}
+	if code := request("member").Code; code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d", code)
+	}
+	var body struct {
+		Items []struct{ Label, Level string } `json:"items"`
+	}
+	if err := json.NewDecoder(request("system-admin").Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) == 0 || body.Items[0].Label != "Configuration" || body.Items[0].Level != "error" {
+		t.Fatalf("status = %+v", body.Items)
+	}
+}

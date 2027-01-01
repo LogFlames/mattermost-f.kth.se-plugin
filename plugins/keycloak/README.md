@@ -52,7 +52,12 @@ log channel** when one is selected; delivery failures are shown to the command
 issuer and logged.
 
 The [Admin dashboard](../admin-dashboard/README.md) can also create (domestic
-accounts only) and inspect Keycloak accounts when management is enabled.
+accounts only), inspect, reset passwords for, ban, unban, delete, and set the
+login method of Keycloak accounts when management is enabled, and run
+`migrate-to-google` or `migrate-to-keycloak` when account migration is enabled.
+Each action shows a preview first; generated passwords are shown once after applying. Its status
+page reports configuration, feature switches, and whether credentials and
+channels are configured.
 
 ## Account migration
 

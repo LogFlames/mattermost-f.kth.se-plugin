@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
 	"github.com/mattermost/mattermost/server/public/model"
@@ -42,6 +43,7 @@ type Plugin struct {
 	workers           *worker.Group
 	reporter          reporting.Reporter
 	categoryDirty     map[string]*categoryDirtyWork
+	configState       dashboard.ConfigState
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -63,6 +65,10 @@ func (p *Plugin) setConfiguration(config *configuration) {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	return p.configState.Record(p.loadConfiguration())
+}
+
+func (p *Plugin) loadConfiguration() error {
 	p.configurationLock.RLock()
 	previous := p.configuration
 	if p.settingsBaseline != nil {

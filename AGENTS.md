@@ -3,6 +3,11 @@
 - Plugins are independently deployable and own their configuration, state,
   bots, and feature operations. Keep the admin dashboard webapp-only; its
   feature owners authorize and execute actions.
+- Every server plugin serves the dashboard's read-only `/admin/status` through
+  `internal/dashboard` and records configuration loads with
+  `dashboard.ConfigState`. Keep status local, bounded, and free of credentials.
+  Return generated credentials from dashboard actions only under the `secrets`
+  result key, which the shared handler strips from audits and logs.
 - Share reusable worker mechanics and Mistral code, but keep schedules and
   feature-specific behavior independent. Reuse shared frontend libraries and
   factories rather than duplicating controls.

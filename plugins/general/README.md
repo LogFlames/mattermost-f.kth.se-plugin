@@ -35,6 +35,10 @@ channels. Repeat a post ID to map different emoji to different channels.
 
 Only new reactions are processed; removing a reaction does not remove
 membership. Mattermost's channel membership restrictions still apply.
+The [Admin dashboard](../admin-dashboard/README.md)'s **Add earlier
+reactors** action previews and adds users who reacted before an entry was
+configured, for one entry or all entries. Bots and deactivated users are
+skipped; users outside the channel's team are listed but not added.
 
 ### Team and member commands
 
@@ -68,6 +72,10 @@ These system-admin actions are only available from the
   another public channel the team's Town Square, and adds current non-guest
   team members to it. Old channel links stop working; nobody is removed.
 - **Change team URL** changes a team's URL name. Old team links stop working.
+
+The dashboard's status page shows whether the settings are valid, each
+feature switch, the reporting channels and the number of reaction channel
+entries.
 
 ### Team leave cleanup
 

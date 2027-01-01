@@ -71,6 +71,32 @@ func TestParseOptionsAllowMissing(t *testing.T) {
 	}
 }
 
+func TestNewOptions(t *testing.T) {
+	options, err := NewOptions("g:year-28, u:@Alice", "year-28", "2027-10-01", "true", "@helpdesk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Item{{Kind: KindGroup, Value: "year-28", AllowMissing: true}, {Kind: KindUser, Value: "Alice"}}
+	if options.Date != "2027-10-01" || !options.DM || options.Contact != "@helpdesk" || len(options.Except) != 2 ||
+		options.Except[0] != want[0] || options.Except[1] != want[1] {
+		t.Fatalf("options = %+v", options)
+	}
+	if options, err := NewOptions("", "", "", "", ""); err != nil || options.DM || options.Date != "" || len(options.Except) != 0 {
+		t.Fatalf("empty options = %+v, %v", options, err)
+	}
+	for _, args := range [][5]string{
+		{"", "", "", "false", "@helpdesk"},
+		{"", "year-28", "", "", ""},
+		{"", "", "2027-02-30", "", ""},
+		{"x:value", "", "", "", ""},
+		{"", "", "", "yes", ""},
+	} {
+		if _, err := NewOptions(args[0], args[1], args[2], args[3], args[4]); err == nil {
+			t.Errorf("NewOptions%q succeeded", args)
+		}
+	}
+}
+
 func TestParseUsernames(t *testing.T) {
 	names, err := ParseUsernames("@Alice, @bob  @alice,@carol.d @users")
 	if err != nil || strings.Join(names, " ") != "alice bob carol.d users" {

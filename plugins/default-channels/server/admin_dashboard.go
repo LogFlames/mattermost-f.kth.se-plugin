@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/kvutil"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/default-channels/server/sidebar"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
@@ -24,16 +26,17 @@ type adminPlan = dashboard.Plan
 
 func (p *Plugin) serveAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	h := dashboard.Handler{
-		API: p.API, Actions: []string{"categories", "default_set", "default_unset"},
+		API: p.API, Actions: []string{"categories", "default_set", "default_unset", defaultBackfillAction},
 		Options: p.adminOptions, Build: p.buildAdminPreview, Apply: p.applyAdminPreview,
 		Report: func(message string) { p.reportError("Dashboard operation failed", "detail", message) },
 		Audit:  p.audit,
+		Status: p.dashboardStatus,
 		Available: func(action string) bool {
 			config := p.getConfiguration()
 			switch action {
 			case "categories":
 				return config.CategoriesEnabled
-			case "default_set", "default_unset":
+			case "default_set", "default_unset", defaultBackfillAction:
 				return config.DefaultChannels_OnOffBool
 			default:
 				return false
@@ -120,7 +123,7 @@ func (p *Plugin) adminOptions(ctx context.Context, userID, teamID string) (map[s
 
 func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input adminInput) (*adminPreview, *model.AppError) {
 	preview := &adminPreview{Changes: []adminChange{}, Warnings: []string{}}
-	if !slices.Contains([]string{"categories", "default_set", "default_unset"}, input.Action) {
+	if !slices.Contains([]string{"categories", "default_set", "default_unset", defaultBackfillAction}, input.Action) {
 		return nil, dashboard.Error(http.StatusBadRequest, "Choose an implemented dashboard action.")
 	}
 	if input.TeamID == "" {
@@ -140,6 +143,9 @@ func (p *Plugin) buildAdminPreview(ctx context.Context, userID string, input adm
 	}
 	if input.Action == "categories" {
 		return p.adminCategoryPreview(ctx, userID, input, team.DisplayName)
+	}
+	if input.Action == defaultBackfillAction {
+		return p.buildDefaultBackfillPreview(ctx, team, &config)
 	}
 	channel, chErr := p.API.GetChannel(input.ChannelID)
 	if chErr != nil || channel == nil || !eligibleDefaultChannel(channel, input.TeamID) {
@@ -237,6 +243,9 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input adm
 	if len(preview.Changes) == 0 {
 		return map[string]any{"completed": 0, "failed": 0, "queued": 0, "message": "Nothing to change."}
 	}
+	if input.Action == defaultBackfillAction {
+		return p.applyDefaultBackfill(ctx, input, preview)
+	}
 	if input.Action == "default_set" || input.Action == "default_unset" {
 		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) {
 			return map[string]any{"completed": 0, "failed": len(preview.Changes), "queued": 0, "message": "Changes stopped because the dashboard or feature was disabled."}
@@ -280,4 +289,149 @@ func (p *Plugin) applyAdminPreview(ctx context.Context, userID string, input adm
 		message += " Some changes failed. Review a fresh preview before retrying."
 	}
 	return map[string]any{"completed": completed, "failed": failed, "queued": queued, "message": message}
+}
+
+const defaultBackfillAction = "default_backfill"
+
+// teamDefaultChannels returns the configured default channels that are active in the team.
+func (p *Plugin) teamDefaultChannels(config *configuration, teamID string) ([]*model.Channel, *model.AppError) {
+	var channels []*model.Channel
+	for _, id := range config.defaultChannelIDs() {
+		channel, err := p.API.GetChannel(id)
+		if err != nil && err.StatusCode != http.StatusNotFound {
+			return nil, dashboard.Error(http.StatusInternalServerError, "Could not load a configured default channel. Nothing was changed.")
+		}
+		if err == nil && channel != nil && eligibleDefaultChannel(channel, teamID) {
+			channels = append(channels, channel)
+		}
+	}
+	return channels, nil
+}
+
+func (p *Plugin) buildDefaultBackfillPreview(ctx context.Context, team *model.Team, config *configuration) (*adminPreview, *model.AppError) {
+	if !config.DefaultChannels_OnOffBool {
+		return nil, dashboard.Error(http.StatusBadRequest, "Enable Default Channels first.")
+	}
+	channels, err := p.teamDefaultChannels(config, team.Id)
+	if err != nil {
+		return nil, err
+	}
+	if len(channels) == 0 {
+		return nil, dashboard.Error(http.StatusBadRequest, "This team has no configured default channels.")
+	}
+	preview := &adminPreview{
+		Summary: "Add active members of " + team.DisplayName + " to its default channels.",
+		Changes: []adminChange{},
+		Warnings: []string{
+			"Members who previously left a default channel will be re-added.",
+			"Includes guests and bots. Additions run in the background; sidebar categories are unchanged.",
+		},
+	}
+	if err := dashboard.AddMissingMembers(ctx, p.API, preview, team.Id, channels, nil); err != nil {
+		return nil, err
+	}
+	dashboard.SortChanges(preview)
+	return preview, nil
+}
+
+// applyDefaultBackfill queues the reviewed member/channel pairs for the
+// default channel worker, which rechecks the settings and memberships.
+func (p *Plugin) applyDefaultBackfill(ctx context.Context, input adminInput, preview *adminPreview) map[string]any {
+	if len(preview.Changes) == 0 {
+		return map[string]any{"completed": 0, "failed": 0, "queued": 0, "message": "Nothing to change."}
+	}
+	pending := map[string][]string{}
+	var channelIDs []string
+	for _, change := range preview.Changes {
+		if pending[change.ChannelID] == nil {
+			channelIDs = append(channelIDs, change.ChannelID)
+		}
+		pending[change.ChannelID] = append(pending[change.ChannelID], change.UserID)
+	}
+	queued, failed := 0, 0
+	for _, channelID := range channelIDs {
+		users := pending[channelID]
+		if ctx.Err() != nil || !dashboard.AvailableDuringApply(ctx) || !p.getConfiguration().DefaultChannels_OnOffBool {
+			failed += len(users)
+			continue
+		}
+		job := &defaultChannelJob{TeamID: input.TeamID, ChannelID: channelID, Scanned: true, Pending: users}
+		if err := p.saveDefaultChannelJob(defaultChannelJobPrefix+model.NewId(), job); err != nil {
+			p.reportError("Could not queue dashboard default channel backfill", "team_id", input.TeamID, "channel_id", channelID, "error", err)
+			failed += len(users)
+		} else {
+			queued += len(users)
+		}
+	}
+	message := "Reviewed additions queued in the background."
+	if failed > 0 {
+		message += " Some additions were not queued. Review a fresh preview before retrying."
+	}
+	return map[string]any{"completed": 0, "failed": failed, "queued": queued, "message": message}
+}
+
+func queueStatus(label string, count int, enabled bool) dashboard.StatusItem {
+	switch {
+	case count == 0:
+		return dashboard.StatusItem{Label: label, Value: "None", Level: dashboard.LevelOK}
+	case !enabled:
+		return dashboard.StatusItem{Label: label, Value: fmt.Sprintf("%d paused", count), Level: dashboard.LevelWarning, Detail: "Queued work resumes when the feature is enabled."}
+	default:
+		return dashboard.StatusItem{Label: label, Value: fmt.Sprintf("%d queued", count), Level: dashboard.LevelInfo}
+	}
+}
+
+func (p *Plugin) dashboardStatus(context.Context) []dashboard.StatusItem {
+	config := p.getConfiguration()
+	items := []dashboard.StatusItem{
+		p.configState.StatusItem(),
+		dashboard.Channel("Error reporting channel", config.ErrorChannelID),
+		dashboard.Channel("Audit channel", config.AuditChannelID),
+		dashboard.Feature("Default categories", config.CategoriesEnabled),
+		dashboard.Feature("Team join categories", config.TeamJoinCategories_OnOffBool),
+		dashboard.Feature("Default channels", config.DefaultChannels_OnOffBool),
+	}
+	teams, unavailable, lookupFailed := map[string]bool{}, 0, false
+	for _, id := range config.defaultChannelIDs() {
+		channel, err := p.API.GetChannel(id)
+		switch {
+		case err != nil && err.StatusCode != http.StatusNotFound:
+			lookupFailed = true
+		case err != nil || channel == nil || channel.DeleteAt != 0:
+			unavailable++
+		default:
+			teams[channel.TeamId] = true
+		}
+	}
+	teamsItem := dashboard.StatusItem{Label: "Teams with default channels", Value: fmt.Sprint(len(teams)), Level: dashboard.LevelInfo}
+	switch {
+	case lookupFailed:
+		teamsItem.Level, teamsItem.Detail = dashboard.LevelWarning, "Some configured default channels could not be loaded."
+	case unavailable > 0:
+		teamsItem.Level, teamsItem.Detail = dashboard.LevelWarning, fmt.Sprintf("%d configured default channels are archived or missing.", unavailable)
+	}
+	items = append(items, teamsItem)
+	for _, queue := range []struct {
+		label, prefix string
+		enabled       bool
+	}{
+		{"Queued default channel additions", defaultChannelJobPrefix, config.DefaultChannels_OnOffBool},
+		{"Queued Town Square default removals", townSquarePrunePrefix, true},
+		{"Queued category synchronizations", categoryJobPrefix, config.CategoriesEnabled},
+	} {
+		keys, err := kvutil.ListKeys(p.API, queue.prefix, 100)
+		if err != nil {
+			items = append(items, dashboard.StatusItem{Label: queue.label, Value: "Unknown", Level: dashboard.LevelWarning, Detail: "Could not read the queue."})
+			continue
+		}
+		items = append(items, queueStatus(queue.label, len(keys), queue.enabled))
+	}
+	settingsItem := dashboard.StatusItem{Label: "Queued channel setting updates", Value: "Unknown", Level: dashboard.LevelWarning, Detail: "Could not read the queue."}
+	if data, err := p.API.KVGet(defaultChannelSettingsKey); err == nil {
+		var state defaultChannelSettingsState
+		if len(data) == 0 || json.Unmarshal(data, &state) == nil {
+			settingsItem = queueStatus(settingsItem.Label, len(state.Pending), config.DefaultChannels_OnOffBool)
+		}
+	}
+	return append(items, settingsItem)
 }

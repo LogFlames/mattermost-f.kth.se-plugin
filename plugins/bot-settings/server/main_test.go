@@ -199,3 +199,42 @@ func TestPluginRejectsNonBotAndAllowsUnsetBot(t *testing.T) {
 		t.Fatalf("unset bot status %d, logs %d", writer.Code, api.logs)
 	}
 }
+
+type statusTestAPI struct {
+	testAPI
+	admin bool
+}
+
+func (a *statusTestAPI) HasPermissionTo(string, *model.Permission) bool { return a.admin }
+
+func TestDashboardStatusIsAdminOnlyAndReportsInvalidConfiguration(t *testing.T) {
+	api := &statusTestAPI{testAPI: testAPI{config: configuration{ErrorChannelID: "not-an-id"}}}
+	p := &Plugin{}
+	p.SetAPI(api)
+	if err := p.OnConfigurationChange(); err == nil {
+		t.Fatal("invalid configuration accepted")
+	}
+	if _, configErr := p.snapshot(); configErr == nil {
+		t.Fatal("settings endpoint was not marked unavailable")
+	}
+	request := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/admin/status", nil)
+		r.Header.Set("Mattermost-User-Id", "user")
+		w := httptest.NewRecorder()
+		p.ServeHTTP(nil, w, r)
+		return w
+	}
+	if code := request().Code; code != 403 {
+		t.Fatalf("non-admin status = %d", code)
+	}
+	api.admin = true
+	var body struct {
+		Items []struct{ Label, Level string } `json:"items"`
+	}
+	if err := json.NewDecoder(request().Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) == 0 || body.Items[0].Label != "Configuration" || body.Items[0].Level != "error" {
+		t.Fatalf("status = %+v", body.Items)
+	}
+}

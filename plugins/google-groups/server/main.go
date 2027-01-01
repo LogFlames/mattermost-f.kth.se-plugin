@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/googlehttp"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mattermostutil"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
@@ -88,6 +89,10 @@ type Plugin struct {
 	pluginBot               model.Bot
 	workers                 *worker.Group
 	reporter                reporting.Reporter
+	// configState records the latest configuration load for the dashboard status page.
+	configState dashboard.ConfigState
+	// adminActionLock serializes dashboard actions on this node.
+	adminActionLock sync.Mutex
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -167,6 +172,10 @@ func (p *Plugin) wakeGoogleGroupSync() {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	return p.configState.Record(p.loadConfiguration())
+}
+
+func (p *Plugin) loadConfiguration() error {
 	config := &configuration{
 		GoogleGroupChannelTeamAdminThreshold: 30, GoogleGroupChannelSystemAdminThreshold: 100,
 		GoogleGroupsSyncMode: "hourly", GoogleGroupsSyncDelaySeconds: 10,
@@ -331,6 +340,10 @@ func (p *Plugin) ExecuteCommand(_ *plugin.Context, args *model.CommandArgs) (*mo
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if strings.HasPrefix(r.URL.Path, "/admin/") {
+		p.serveAdminDashboard(w, r)
+		return
+	}
 	config := p.getConfiguration()
 	if (r.URL.Path == "/google-groups/usergroup-syncs/run" && !config.UsergroupSyncEnabled) ||
 		((r.URL.Path == "/google-groups/syncs/stop" || r.URL.Path == "/google-groups/removals/cancel") && !config.ChannelSyncEnabled) {

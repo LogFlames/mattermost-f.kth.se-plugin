@@ -124,6 +124,24 @@ Google alone decides whether you may read or change the group, using your own
 account (never the administrator or fallback account), so group owners and
 managers can use this without admin rights.
 
+### Admin dashboard
+
+With **team and channel operations** enabled, system admins can also use two
+actions from the [Admin dashboard](../admin-dashboard/README.md); both show a
+preview before anything changes:
+
+- **Remove team members** creates the same immediate or dated removal as
+  `/google group team remove`, with the same target and option syntax. It does
+  not need to be run from a channel; manage the created removal with the
+  slash command.
+- **Add Google Group members** adds a group's members to a team or a channel
+  once, like `/google group team add` and `/google group add`, with the same
+  account matching and size limits. Channel membership is not required.
+
+The dashboard status page shows whether the settings are valid, each feature
+switch, whether Google credentials and reporting channels are configured, the
+number of configured syncs, and pending scheduled team removals.
+
 ## Permissions
 
 | Action | Who can run it |

@@ -358,3 +358,43 @@ func TestStatsPostgres(t *testing.T) {
 		t.Fatalf("large cohort was silently truncated: %v", err)
 	}
 }
+
+type statsStatusTestAPI struct {
+	statsTestAPI
+	admin bool
+}
+
+func (a *statsStatusTestAPI) HasPermissionTo(string, *model.Permission) bool { return a.admin }
+
+func (a *statsStatusTestAPI) LoadPluginConfiguration(any) error {
+	return errors.New("invalid settings")
+}
+
+func TestDashboardStatusIsAdminOnlyAndReportsInvalidConfiguration(t *testing.T) {
+	api := &statsStatusTestAPI{}
+	p := &Plugin{}
+	p.SetAPI(api)
+	if err := p.OnConfigurationChange(); err == nil {
+		t.Fatal("configuration load error was not returned")
+	}
+	request := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+		req.Header.Set("Mattermost-User-Id", "user")
+		p.ServeHTTP(nil, recorder, req)
+		return recorder
+	}
+	if code := request().Code; code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d", code)
+	}
+	api.admin = true
+	var body struct {
+		Items []struct{ Label, Level string } `json:"items"`
+	}
+	if err := json.NewDecoder(request().Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) == 0 || body.Items[0].Label != "Configuration" || body.Items[0].Level != "error" {
+		t.Fatalf("status = %+v", body.Items)
+	}
+}

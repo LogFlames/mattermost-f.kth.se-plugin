@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/onboarding"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/mattermost/mattermost/server/public/model"
@@ -46,6 +47,7 @@ type Plugin struct {
 	pluginBot               model.Bot
 	emojiRegexes            []*regexp.Regexp
 	reporter                reporting.Reporter
+	configState             dashboard.ConfigState
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -58,6 +60,10 @@ func (p *Plugin) getConfiguration() *configuration {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	return p.configState.Record(p.loadConfiguration())
+}
+
+func (p *Plugin) loadConfiguration() error {
 	p.configurationUpdateLock.Lock()
 	defer p.configurationUpdateLock.Unlock()
 	config := &configuration{}

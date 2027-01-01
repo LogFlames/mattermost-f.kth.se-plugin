@@ -310,155 +310,36 @@ func (p *Plugin) setLoginMethod(actor string, fields []string) (*model.CommandRe
 		response.Text = err.Error()
 		return response, nil
 	}
-	switch user.AuthService {
-	case model.ServiceOpenid, model.UserAuthServiceSaml:
-	default:
-		response.Text = "Mattermost user is not authenticated with Google/OpenID or Keycloak/SAML."
-		return response, nil
-	}
-	if user.AuthData == nil || *user.AuthData == "" {
-		response.Text = "Mattermost user has no authentication data."
-		return response, nil
-	}
-	authData := *user.AuthData
-	keycloakUser, err := p.getKeycloakUserByMattermostID(authData)
+	plan, err := p.planKeycloakLoginMethod(user, target)
 	if err != nil {
-		response.Text = fmt.Sprintf("Could not find the Keycloak account for @%s: %v", user.Username, err)
+		response.Text = err.Error()
 		return response, nil
 	}
-	if keycloakMigrationAttribute(keycloakUser, "mattermostID") != authData {
-		response.Text = "Keycloak mattermostID does not match the Mattermost authentication data."
-		return response, nil
+	result := p.applyKeycloakLoginMethod(actor, plan)
+	if result.Audit != "" {
+		p.audit(result.Audit)
 	}
-	configuration := p.getConfiguration()
-	googleUser, err := p.getGoogleUser(keycloakMigrationGoogleServiceAccountKey, configuration.KeycloakMigrationGoogleAdminEmail, authData)
-	if err != nil {
-		response.Text = fmt.Sprintf("Could not find the Google account for @%s: %v", user.Username, err)
-		return response, nil
-	}
-	if googleUser.ID != authData {
-		response.Text = "Google account ID does not match the Mattermost authentication data."
-		return response, nil
-	}
-	allowKeycloak := target == model.UserAuthServiceSaml
-	previousService := user.AuthService
-	previousPermission, hadPermission := keycloakUser.Attributes["allowMattermostLogin"]
-	if allowKeycloak {
-		if err = p.updateKeycloakMattermostLogin(keycloakUser, true); err != nil {
-			response.Text = fmt.Sprintf("Could not enable Keycloak Mattermost login; Mattermost authentication was not changed: %v", err)
-			return response, nil
-		}
-	}
-	if user.AuthService != target {
-		if err = p.updateMattermostIdentity(user, target, authData); err != nil {
-			if allowKeycloak {
-				if rollbackErr := p.writeKeycloakMattermostLogin(keycloakUser, previousPermission, hadPermission); rollbackErr != nil {
-					response.Text = fmt.Sprintf("Keycloak Mattermost login was enabled, but %v; restoring the previous Keycloak permission failed: %v", err, rollbackErr)
-				} else {
-					response.Text = fmt.Sprintf("Could not change Mattermost authentication: %v. The previous Keycloak login permission was restored.", err)
-				}
-			} else {
-				response.Text = fmt.Sprintf("Mattermost authentication was not changed; Keycloak Mattermost login was not changed: %v", err)
-			}
-			return response, nil
-		}
-	}
-	if !allowKeycloak {
-		if err = p.updateKeycloakMattermostLogin(keycloakUser, false); err != nil {
-			if previousService != target {
-				if rollbackErr := p.updateMattermostIdentity(user, previousService, authData); rollbackErr != nil {
-					response.Text = fmt.Sprintf("Mattermost authentication was set to Google/OpenID, but Keycloak login permission could not be disabled: %v. Restoring the previous Mattermost authentication failed: %v", err, rollbackErr)
-				} else {
-					response.Text = fmt.Sprintf("Could not disable Keycloak Mattermost login: %v. The previous Mattermost authentication was restored.", err)
-				}
-			} else {
-				response.Text = fmt.Sprintf("Mattermost authentication is set to Google/OpenID, but Keycloak Mattermost login permission could not be disabled: %v", err)
-			}
-			return response, nil
-		}
-	}
-	if allowKeycloak {
-		response.Text = fmt.Sprintf("Set @%s to Keycloak/SAML authentication and enabled Keycloak Mattermost login.", user.Username)
-	} else {
-		response.Text = fmt.Sprintf("Set @%s to Google/OpenID authentication and disabled Keycloak Mattermost login.", user.Username)
-	}
-	p.audit(fmt.Sprintf("User `%s` set user `%s` login method to `%s`.", actor, user.Id, target))
+	response.Text = result.Text
 	return response, nil
 }
 
 func (p *Plugin) deleteKeycloakAccount(actor string, fields []string) (*model.CommandResponse, *model.AppError) {
 	response := &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral}
-	if (len(fields) != 4 && len(fields) != 5) || (len(fields) == 5 && fields[4] != "--also-deactivate") {
+	if (len(fields) != 4 && len(fields) != 5) || (len(fields) == 5 && fields[4] != "--also-deactivate") ||
+		(fields[2] != "by-email" && fields[2] != "by-authdata") {
 		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["delete-user"], "delete-user")
 		return response, nil
 	}
-	deactivate := len(fields) == 5
-	var user *model.User
-	var attribute, value, label string
-	switch fields[2] {
-	case "by-email":
-		if err := validateKeycloakEmail(fields[3]); err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-		attribute, value, label = "mattermostEmail", fields[3], fields[3]
-		if deactivate {
-			var appErr *model.AppError
-			user, appErr = p.API.GetUserByEmail(value)
-			if appErr != nil {
-				response.Text = fmt.Sprintf("Could not find Mattermost user by email %q; no account was deleted: %s", value, appErr.Error())
-				return response, nil
-			}
-			if user == nil || user.Id == "" {
-				response.Text = fmt.Sprintf("Mattermost user for email %q was not found; no account was deleted.", value)
-				return response, nil
-			}
-		}
-	case "by-authdata":
-		var err error
-		user, err = p.migrationMattermostUser(fields[3])
-		if err != nil {
-			response.Text = err.Error()
-			return response, nil
-		}
-		if user.AuthData == nil || *user.AuthData == "" {
-			response.Text = "Mattermost user has no authentication data; cannot find the Keycloak account."
-			return response, nil
-		}
-		attribute, value, label = "mattermostID", *user.AuthData, "@"+user.Username
-	default:
-		response.Text = keycloakUsageWithDescriptions(keycloakMigrateUsage["delete-user"], "delete-user")
-		return response, nil
-	}
-	keycloakUser, err := p.getKeycloakUserByQueryWithUniqueness("q", attribute+":"+value, false, true)
+	plan, err := p.planKeycloakDeletion(fields[2], fields[3], len(fields) == 5)
 	if err != nil {
-		response.Text = fmt.Sprintf("Could not find a unique Keycloak account for %s: %v", label, err)
+		response.Text = err.Error()
 		return response, nil
 	}
-	if keycloakUser.ID == "" || keycloakMigrationAttribute(keycloakUser, attribute) != value {
-		response.Text = fmt.Sprintf("Keycloak account ID or %s is missing or does not match; no account was deleted.", attribute)
-		return response, nil
+	result := p.applyKeycloakDeletion(actor, plan)
+	if result.Audit != "" {
+		p.audit(result.Audit)
 	}
-	if err = p.deleteKeycloakUser(keycloakUser.ID); err != nil {
-		response.Text = fmt.Sprintf("Could not confirm deletion of the Keycloak account for %s: %v. Mattermost deactivation was not attempted.", label, err)
-		return response, nil
-	}
-	if deactivate {
-		if appErr := p.API.UpdateUserActive(user.Id, false); appErr != nil {
-			p.audit(fmt.Sprintf("User `%s` deleted Keycloak account `%s`, but Mattermost deactivation failed.", actor, keycloakUser.ID))
-			response.Text = fmt.Sprintf("Deleted the Keycloak account for @%s, but Mattermost deactivation failed or was incomplete: %s. Deactivate the Mattermost user separately.", user.Username, appErr.Error())
-			return response, nil
-		}
-		response.Text = fmt.Sprintf("Deleted the Keycloak account and deactivated the Mattermost account for @%s.", user.Username)
-	} else {
-		response.Text = fmt.Sprintf("Deleted the Keycloak account for %s. The Mattermost account was not deactivated.", label)
-		if user == nil {
-			response.Text += " A user relying on Keycloak/SAML can no longer log in through Keycloak."
-		} else if user.AuthService == model.UserAuthServiceSaml {
-			response.Text += " The user can no longer log in through Keycloak/SAML."
-		}
-	}
-	p.audit(fmt.Sprintf("User `%s` deleted Keycloak account `%s`; Mattermost deactivation requested=%t.", actor, keycloakUser.ID, deactivate))
+	response.Text = result.Text
 	return response, nil
 }
 
@@ -502,38 +383,16 @@ func (p *Plugin) setKeycloakAccountBan(args *model.CommandArgs, fields []string)
 		response.Text = err.Error()
 		return response, nil
 	}
-	if user.AuthData == nil || *user.AuthData == "" {
-		response.Text = "Mattermost user has no authentication data; cannot find the Keycloak account."
-		return response, nil
-	}
-
-	keycloakUser, err := p.getKeycloakUserByMattermostID(*user.AuthData)
+	keycloakUser, err := p.keycloakLinkedAccount(user)
 	if err != nil {
-		response.Text = fmt.Sprintf("Could not find the Keycloak account for Mattermost user %s: %v", user.Username, err)
-		return response, nil
-	}
-	reason := strings.Join(fields[3:], " ")
-	if err = p.updateKeycloakAccountBan(keycloakUser, ban, reason); err != nil {
 		response.Text = err.Error()
 		return response, nil
 	}
-
-	deactivationFailed := false
-	if ban {
-		if appErr := p.API.UpdateUserActive(user.Id, false); appErr != nil {
-			deactivationFailed = true
-			response.Text = fmt.Sprintf("The Keycloak account for @%s was banned, but Mattermost deactivation failed or was incomplete: %s. Retry the ban command.", user.Username, appErr.Error())
-		} else {
-			response.Text = fmt.Sprintf("Banned the Keycloak account and deactivated the Mattermost account for @%s.", user.Username)
-		}
-	} else {
-		response.Text = fmt.Sprintf("Unbanned the Keycloak account for @%s. Their Mattermost account was not reactivated.", user.Username)
+	result := p.applyKeycloakBan(args.UserId, user, keycloakUser, ban, strings.Join(fields[3:], " "))
+	if result.Audit != "" {
+		p.audit(result.Audit)
 	}
-	if err := p.logKeycloakModerationDecision(args.UserId, user.Username, ban, reason); err != nil {
-		p.reportError("Could not post Keycloak moderation log", "user_id", args.UserId, "error", err)
-		response.Text += "\n\nCould not post the moderation log. Check the server logs for details."
-	}
-	p.audit(fmt.Sprintf("Keycloak moderation by user `%s` for user `%s`: ban=%t, Mattermost deactivation failed=%t.", args.UserId, user.Id, ban, deactivationFailed))
+	response.Text = result.Text
 	return response, nil
 }
 
@@ -568,30 +427,13 @@ func (p *Plugin) resetKeycloakUserPassword(args *model.CommandArgs, reference st
 		response.Text = err.Error()
 		return response, nil
 	}
-	if user.AuthData == nil || *user.AuthData == "" {
-		response.Text = "Mattermost user has no authentication data; cannot find the Keycloak account."
-		return response, nil
-	}
-
-	keycloakUser, err := p.getKeycloakUserByMattermostID(*user.AuthData)
+	keycloakUser, err := p.keycloakPasswordResetAccount(user)
 	if err != nil {
-		keycloakUser, err = p.findKeycloakUserByQuery("q", "mattermostUsername:"+user.Username, false)
+		response.Text = err.Error()
+		return response, nil
 	}
+	password, err := p.resetKeycloakAccountPassword(keycloakUser)
 	if err != nil {
-		response.Text = fmt.Sprintf("Could not find the Keycloak account for Mattermost user %s: %v", user.Username, err)
-		return response, nil
-	}
-	if keycloakUser == nil {
-		response.Text = fmt.Sprintf("Could not find the Keycloak account for Mattermost user %s.", user.Username)
-		return response, nil
-	}
-
-	password, err := randomPassword(16)
-	if err != nil {
-		response.Text = "Could not generate a temporary password."
-		return response, nil
-	}
-	if err = p.resetKeycloakPassword(keycloakUser, password); err != nil {
 		response.Text = err.Error()
 		return response, nil
 	}
@@ -822,10 +664,10 @@ func (p *Plugin) getKeycloakUserByQueryWithUniqueness(parameter, value string, e
 		return nil, fmt.Errorf("decode Keycloak user response: %w", err)
 	}
 	if len(users) == 0 {
-		return nil, fmt.Errorf("Keycloak account matching %s %q was not found", parameter, value)
+		return nil, keycloakPreconditionf("Keycloak account matching %s %q was not found", parameter, value)
 	}
 	if requireUnique && len(users) != 1 {
-		return nil, fmt.Errorf("multiple Keycloak accounts match %s %q", parameter, value)
+		return nil, keycloakPreconditionf("multiple Keycloak accounts match %s %q", parameter, value)
 	}
 	return &users[0], nil
 }
@@ -836,6 +678,11 @@ func googleUsername(primaryEmail string) string {
 }
 
 func (p *Plugin) updateKeycloakMigrationProfile(user *keycloakUserRepresentation, migrated bool, fromID, mattermostID, mattermostEmail string, allowProfileUpdates, allowMattermostLogin bool, firstName, lastName, email string, usernameMigration ...string) error {
+	setKeycloakMigrationProfile(user, migrated, fromID, mattermostID, mattermostEmail, allowProfileUpdates, allowMattermostLogin, firstName, lastName, email, usernameMigration...)
+	return p.writeKeycloakMigrationProfile(user)
+}
+
+func setKeycloakMigrationProfile(user *keycloakUserRepresentation, migrated bool, fromID, mattermostID, mattermostEmail string, allowProfileUpdates, allowMattermostLogin bool, firstName, lastName, email string, usernameMigration ...string) {
 	if user.Attributes == nil {
 		user.Attributes = map[string][]string{}
 	}
@@ -874,7 +721,6 @@ func (p *Plugin) updateKeycloakMigrationProfile(user *keycloakUserRepresentation
 	if email != "" {
 		user.Email = email
 	}
-	return p.writeKeycloakMigrationProfile(user)
 }
 
 func (p *Plugin) writeKeycloakMigrationProfile(user *keycloakUserRepresentation) error {

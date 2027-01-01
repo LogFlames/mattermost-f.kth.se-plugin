@@ -37,6 +37,89 @@ func (p *Plugin) requireGoogleSyncChannelMember(channelID, userID string) error 
 	return nil
 }
 
+// googleGroupAddStatus classifies a Google Group member for a one-off or
+// synced addition to a team (empty channel ID) or channel.
+type googleGroupAddStatus int
+
+const (
+	// googleGroupAddIgnored: not a user, the fallback account, deactivated, or
+	// a bot when the target is a team.
+	googleGroupAddIgnored googleGroupAddStatus = iota
+	googleGroupAddNoAccount
+	googleGroupAddNotTeamMember
+	googleGroupAddAlreadyMember
+	googleGroupAddMissing
+)
+
+// googleGroupAddCandidate applies the account-resolution rules shared by
+// syncs, the one-off add commands, and the admin dashboard.
+func (p *Plugin) googleGroupAddCandidate(member groupapi.Member, teamID, channelID string) (*model.User, googleGroupAddStatus, error) {
+	if member.Email == "" || !strings.EqualFold(member.Type, "USER") || p.isGoogleFallbackEmail(member.Email) {
+		return nil, googleGroupAddIgnored, nil
+	}
+	user, appErr := p.googleGroupMattermostUser(member.Email)
+	if appErr != nil {
+		if appErr.StatusCode == http.StatusNotFound {
+			return nil, googleGroupAddNoAccount, nil
+		}
+		return nil, googleGroupAddIgnored, fmt.Errorf("find Mattermost user %q: %s", member.Email, appErr.Error())
+	}
+	if user == nil {
+		return nil, googleGroupAddNoAccount, nil
+	}
+	if user.DeleteAt != 0 || (channelID == "" && user.IsBot) {
+		return user, googleGroupAddIgnored, nil
+	}
+	teamMember, appErr := p.API.GetTeamMember(teamID, user.Id)
+	if appErr != nil && appErr.StatusCode != http.StatusNotFound {
+		return user, googleGroupAddIgnored, fmt.Errorf("check team membership for %q: %s", member.Email, appErr.Error())
+	}
+	inTeam := appErr == nil && teamMember != nil && teamMember.DeleteAt == 0
+	if channelID == "" {
+		if inTeam {
+			return user, googleGroupAddAlreadyMember, nil
+		}
+		return user, googleGroupAddMissing, nil
+	}
+	if !inTeam {
+		return user, googleGroupAddNotTeamMember, nil
+	}
+	channelMember, appErr := p.API.GetChannelMember(channelID, user.Id)
+	if appErr == nil && channelMember != nil {
+		return user, googleGroupAddAlreadyMember, nil
+	}
+	if appErr != nil && appErr.StatusCode != http.StatusNotFound {
+		return user, googleGroupAddIgnored, fmt.Errorf("check channel membership for %q: %s", member.Email, appErr.Error())
+	}
+	return user, googleGroupAddMissing, nil
+}
+
+// addGoogleGroupChannelMember adds a user and reports whether this call added
+// them; a concurrent addition is not an error.
+func (p *Plugin) addGoogleGroupChannelMember(channelID, userID, label string) (bool, error) {
+	if _, appErr := p.API.AddChannelMember(channelID, userID); appErr != nil {
+		memberNow, checkErr := p.API.GetChannelMember(channelID, userID)
+		if checkErr == nil && memberNow != nil {
+			return false, nil
+		}
+		return false, fmt.Errorf("add %q to channel: %s", label, appErr.Error())
+	}
+	return true, nil
+}
+
+// addGoogleGroupTeamMember adds a user and reports whether this call added
+// them; a concurrent addition is not an error.
+func (p *Plugin) addGoogleGroupTeamMember(teamID, userID, label string) (bool, error) {
+	if _, appErr := p.API.CreateTeamMember(teamID, userID); appErr != nil {
+		memberNow, checkErr := p.API.GetTeamMember(teamID, userID)
+		if checkErr == nil && memberNow != nil && memberNow.DeleteAt == 0 {
+			return false, nil
+		}
+		return false, fmt.Errorf("add %q to team: %s", label, appErr.Error())
+	}
+	return true, nil
+}
+
 func (p *Plugin) syncGoogleGroupMembers(snapshot *groupapi.Snapshot, job googleGroupSync, notify bool) (int, error) {
 	added := 0
 	var firstErr error
@@ -47,37 +130,12 @@ func (p *Plugin) syncGoogleGroupMembers(snapshot *groupapi.Snapshot, job googleG
 		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
 			return added, mattermostutil.FirstError(firstErr, fmt.Errorf("Google Group sync expired"))
 		}
-		if member.Email == "" || !strings.EqualFold(member.Type, "USER") || p.isGoogleFallbackEmail(member.Email) {
+		user, status, err := p.googleGroupAddCandidate(member, job.TeamID, job.ChannelID)
+		if err != nil {
+			firstErr = mattermostutil.FirstError(firstErr, err)
 			continue
 		}
-		user, appErr := p.googleGroupMattermostUser(member.Email)
-		if appErr != nil {
-			if appErr.StatusCode == http.StatusNotFound {
-				continue
-			}
-			firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("find Mattermost user %q: %s", member.Email, appErr.Error()))
-			continue
-		}
-		if user == nil || user.DeleteAt != 0 {
-			continue
-		}
-		teamMember, appErr := p.API.GetTeamMember(job.TeamID, user.Id)
-		if appErr != nil {
-			if appErr.StatusCode == http.StatusNotFound {
-				continue
-			}
-			firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("check team membership for %q: %s", member.Email, appErr.Error()))
-			continue
-		}
-		if teamMember == nil || teamMember.DeleteAt != 0 {
-			continue
-		}
-		channelMember, appErr := p.API.GetChannelMember(job.ChannelID, user.Id)
-		if appErr == nil && channelMember != nil {
-			continue
-		}
-		if appErr != nil && appErr.StatusCode != http.StatusNotFound {
-			firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("check channel membership for %q: %s", member.Email, appErr.Error()))
+		if status != googleGroupAddMissing {
 			continue
 		}
 		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
@@ -86,12 +144,11 @@ func (p *Plugin) syncGoogleGroupMembers(snapshot *groupapi.Snapshot, job googleG
 		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return added, mattermostutil.FirstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
-		if _, appErr := p.API.AddChannelMember(job.ChannelID, user.Id); appErr != nil {
-			memberNow, checkErr := p.API.GetChannelMember(job.ChannelID, user.Id)
-			if checkErr == nil && memberNow != nil {
-				continue
-			}
-			firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("add %q to channel: %s", member.Email, appErr.Error()))
+		ok, err := p.addGoogleGroupChannelMember(job.ChannelID, user.Id, member.Email)
+		if err != nil {
+			firstErr = mattermostutil.FirstError(firstErr, err)
+		}
+		if !ok {
 			continue
 		}
 		added++
@@ -118,25 +175,12 @@ func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *groupapi.Snapshot, jo
 		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
 			return added, mattermostutil.FirstError(firstErr, fmt.Errorf("Google Group sync expired"))
 		}
-		if member.Email == "" || !strings.EqualFold(member.Type, "USER") || p.isGoogleFallbackEmail(member.Email) {
+		user, status, err := p.googleGroupAddCandidate(member, job.TeamID, "")
+		if err != nil {
+			firstErr = mattermostutil.FirstError(firstErr, err)
 			continue
 		}
-		user, appErr := p.googleGroupMattermostUser(member.Email)
-		if appErr != nil {
-			if appErr.StatusCode != http.StatusNotFound {
-				firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("find Mattermost user %q: %s", member.Email, appErr.Error()))
-			}
-			continue
-		}
-		if user == nil || user.DeleteAt != 0 || user.IsBot {
-			continue
-		}
-		teamMember, appErr := p.API.GetTeamMember(job.TeamID, user.Id)
-		if appErr == nil && teamMember != nil && teamMember.DeleteAt == 0 {
-			continue
-		}
-		if appErr != nil && appErr.StatusCode != http.StatusNotFound {
-			firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("check team membership for %q: %s", member.Email, appErr.Error()))
+		if status != googleGroupAddMissing {
 			continue
 		}
 		if job.DeadlineAt != 0 && time.Now().UnixMilli() >= job.DeadlineAt {
@@ -145,12 +189,11 @@ func (p *Plugin) syncGoogleGroupTeamMembersUntil(snapshot *groupapi.Snapshot, jo
 		if config := p.getConfiguration(); !config.ChannelSyncEnabled {
 			return added, mattermostutil.FirstError(firstErr, fmt.Errorf("Google team and channel operations are disabled"))
 		}
-		if _, appErr := p.API.CreateTeamMember(job.TeamID, user.Id); appErr != nil {
-			memberNow, checkErr := p.API.GetTeamMember(job.TeamID, user.Id)
-			if checkErr == nil && memberNow != nil && memberNow.DeleteAt == 0 {
-				continue
-			}
-			firstErr = mattermostutil.FirstError(firstErr, fmt.Errorf("add %q to team: %s", member.Email, appErr.Error()))
+		ok, err := p.addGoogleGroupTeamMember(job.TeamID, user.Id, member.Email)
+		if err != nil {
+			firstErr = mattermostutil.FirstError(firstErr, err)
+		}
+		if !ok {
 			continue
 		}
 		added++

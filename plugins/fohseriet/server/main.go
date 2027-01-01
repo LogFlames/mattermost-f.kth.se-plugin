@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/emoji"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/worker"
@@ -44,9 +46,15 @@ type Plugin struct {
 	workers  *worker.Group
 	wake     chan struct{}
 	reporter reporting.Reporter
+	// configState records the latest configuration load for the dashboard status page.
+	configState dashboard.ConfigState
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	return p.configState.Record(p.loadConfiguration())
+}
+
+func (p *Plugin) loadConfiguration() error {
 	var config configuration
 	if err := p.API.LoadPluginConfiguration(&config); err != nil {
 		return fmt.Errorf("load Föhseriet configuration: %w", err)
@@ -284,6 +292,41 @@ func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reactio
 		return
 	}
 	p.audit(config, botID, "Unauthorized emoji reaction removed.", reaction.UserId, post.ChannelId, reaction.PostId)
+}
+
+func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	if dashboard.ServeStatus(w, r, p.API, p.dashboardStatus) {
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (p *Plugin) dashboardStatus(context.Context) []dashboard.StatusItem {
+	config, _ := p.snapshot()
+	scope := "All teams"
+	if !config.AllTeams {
+		scope = fmt.Sprintf("%d team(s)", len(config.Teams))
+	}
+	if config.IncludeDirectMessages {
+		scope += " and direct messages"
+	}
+	rules := dashboard.StatusItem{Label: "Emoji rules", Value: fmt.Sprintf("%d", len(config.EmojiRules)), Level: dashboard.LevelInfo, Detail: scope}
+	if config.EmojiEnabled && len(config.EmojiRules) == 0 {
+		rules.Level = dashboard.LevelWarning
+	}
+	fohsare := dashboard.StatusItem{Label: "Föhsare", Value: fmt.Sprintf("%d", len(config.Fohsare)), Level: dashboard.LevelInfo}
+	if config.StatusEnabled && len(config.Fohsare) == 0 {
+		fohsare.Level = dashboard.LevelWarning
+	}
+	return []dashboard.StatusItem{
+		p.configState.StatusItem(),
+		dashboard.Feature("Emoji protection", config.EmojiEnabled),
+		rules,
+		dashboard.Feature("Online status", config.StatusEnabled),
+		fohsare,
+		dashboard.Channel("Error channel", config.ErrorChannelID),
+		dashboard.Channel("Audit channel", config.AuditChannelID),
+	}
 }
 
 func main() {

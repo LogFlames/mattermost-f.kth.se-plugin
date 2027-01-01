@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/botsettings"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/bot-settings/server/websitepublisher"
 	"github.com/mattermost/mattermost/server/public/model"
@@ -38,7 +39,9 @@ type Plugin struct {
 	mu        sync.RWMutex
 	config    configuration
 	configErr error
-	reporter  reporting.Reporter
+	// configState mirrors configErr for the dashboard status page.
+	configState dashboard.ConfigState
+	reporter    reporting.Reporter
 }
 
 func (p *Plugin) snapshot() (configuration, error) {
@@ -47,7 +50,11 @@ func (p *Plugin) snapshot() (configuration, error) {
 	return p.config, p.configErr
 }
 
-func (p *Plugin) OnConfigurationChange() (result error) {
+func (p *Plugin) OnConfigurationChange() error {
+	return p.configState.Record(p.loadConfiguration())
+}
+
+func (p *Plugin) loadConfiguration() (result error) {
 	p.updateMu.Lock()
 	defer p.updateMu.Unlock()
 	defer func() {
@@ -90,6 +97,9 @@ func (p *Plugin) OnActivate() error {
 }
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	if dashboard.ServeStatus(w, r, p.API, p.dashboardStatus) {
+		return
+	}
 	handler := botsettings.Handler{
 		API: p.API,
 		Routes: map[string]func() botsettings.Endpoint{
@@ -115,6 +125,26 @@ func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Req
 		},
 	}
 	handler.ServeHTTP(w, r)
+}
+
+func (p *Plugin) dashboardStatus(context.Context) []dashboard.StatusItem {
+	config, _ := p.snapshot()
+	bot := dashboard.StatusItem{Label: "Website-publisher bot", Value: "Not configured", Level: dashboard.LevelInfo}
+	if config.WebsitePublisherBotID != "" {
+		bot.Value, bot.Level = "Configured", dashboard.LevelOK
+	}
+	count := func(label string, n int) dashboard.StatusItem {
+		return dashboard.StatusItem{Label: label, Value: fmt.Sprintf("%d", n), Level: dashboard.LevelInfo}
+	}
+	return []dashboard.StatusItem{
+		p.configState.StatusItem(),
+		bot,
+		count("Website-publisher channels", len(config.WebsitePublisherChannels)),
+		count("Website-publisher committees", len(config.WebsitePublisherCommittees)),
+		count("Global publisher users", len(config.WebsitePublisherGlobalUsers)),
+		count("Global publisher groups", len(config.WebsitePublisherGlobalGroups)),
+		dashboard.Channel("Error channel", config.ErrorChannelID),
+	}
 }
 
 func main() {

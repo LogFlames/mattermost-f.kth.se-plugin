@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/bot"
+	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/dashboard"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/mistral"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/internal/reporting"
 	"github.com/LogFlames/mattermost-f.kth.se-plugin/plugins/translator/assets"
@@ -35,6 +36,7 @@ type Plugin struct {
 	modelAPIKey       string
 	translatorBot     model.Bot
 	reporter          reporting.Reporter
+	configState       dashboard.ConfigState
 }
 
 func (p *Plugin) getConfiguration() *configuration {
@@ -47,6 +49,10 @@ func (p *Plugin) getConfiguration() *configuration {
 }
 
 func (p *Plugin) OnConfigurationChange() error {
+	return p.configState.Record(p.loadConfiguration())
+}
+
+func (p *Plugin) loadConfiguration() error {
 	config := &configuration{}
 	if err := p.API.LoadPluginConfiguration(config); err != nil {
 		return fmt.Errorf("load translator configuration: %w", err)
@@ -103,6 +109,9 @@ func (p *Plugin) ReactionHasBeenAdded(_ *plugin.Context, reaction *model.Reactio
 }
 
 func (p *Plugin) ServeHTTP(_ *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	if dashboard.ServeStatus(w, r, p.API, p.dashboardStatus) {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Path != "/mistral/models" {

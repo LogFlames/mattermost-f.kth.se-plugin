@@ -19,6 +19,7 @@ Administrator-facing behavior and configuration are in the
 - `server/admin_dashboard.go`: the admin dashboard endpoints (test digest,
   coverage reset). The dashboard webapp only calls these; authorization
   (`manage_system`) and execution stay in this plugin.
+- `server/admin_status.go`: the admin dashboard status report.
 
 ## Scheduling and coverage
 
@@ -118,3 +119,12 @@ twice. They are revalidated against current sources and configuration before
 publishing. Coverage reset holds the digest worker's cluster mutex and refuses
 to run while either cadence has a pending run; it never clears pending or
 partially published work.
+
+### Status page
+
+`server/admin_status.go` serves `GET /admin/status` (system admins, also while
+the feature is off) from configuration and the two `digest_state_*` keys only:
+configuration validity, the feature switch, whether the Mistral API key and
+model are set, per cadence the destination count, next slot and the pending
+run (warning when older than the grace period, or when a reserved generation
+slot passed without producing a run), and the reporting channels.

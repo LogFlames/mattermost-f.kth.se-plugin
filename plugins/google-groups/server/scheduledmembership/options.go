@@ -87,25 +87,15 @@ func ParseOptions(input string) (Options, error) {
 			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
 				return options, fmt.Errorf("`except` must be a list such as `[g:group,u:username]`")
 			}
-			list := strings.TrimSpace(value[1 : len(value)-1])
-			if list == "" {
-				continue
-			}
-			items, err := ParseItems(strings.Split(list, ","))
-			if err != nil {
+			if options.Except, err = parseExcept(value[1 : len(value)-1]); err != nil {
 				return options, err
 			}
-			options.Except = AppendUnique(nil, items...)
 		case "allow_missing":
 			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
 				return options, fmt.Errorf("`allow_missing` must be a list such as `[group1,group2]`")
 			}
-			for _, name := range strings.Split(strings.TrimSpace(value[1:len(value)-1]), ",") {
-				name = strings.TrimSpace(name)
-				if name == "" || strings.IndexFunc(name, invalidNameRune) >= 0 || strings.Contains(name, ":") {
-					return options, fmt.Errorf("`allow_missing` must list group names such as `[group1,group2]`")
-				}
-				allowMissing = append(allowMissing, name)
+			if allowMissing, err = parseAllowMissing(value[1 : len(value)-1]); err != nil {
+				return options, err
 			}
 		case "at":
 			if err := ValidateDate(value); err != nil {
@@ -113,24 +103,102 @@ func ParseOptions(input string) (Options, error) {
 			}
 			options.Date = value
 		case "dm":
-			switch value {
-			case "true":
-				options.DM = true
-			case "false":
-				options.DM = false
-			default:
-				return options, fmt.Errorf("`dm` must be true or false")
+			if options.DM, err = parseDM(value); err != nil {
+				return options, err
 			}
 		case "contact":
-			name := strings.TrimPrefix(value, "@")
-			if !strings.HasPrefix(value, "@") || name == "" || strings.IndexFunc(name, invalidNameRune) >= 0 {
-				return options, fmt.Errorf("`contact` must be a Mattermost @user or @usergroup")
+			if err := validateContact(value); err != nil {
+				return options, err
 			}
 			options.Contact = value
 		default:
 			return options, fmt.Errorf("unknown option %q; use except, allow_missing, at, dm, or contact", key)
 		}
 	}
+	return options, finishOptions(&options, allowMissing)
+}
+
+// NewOptions validates options given as separate values, with the same rules
+// as ParseOptions. except and allowMissing are comma-separated lists without
+// brackets; empty values are omitted options.
+func NewOptions(except, allowMissing, date, dm, contact string) (Options, error) {
+	var options Options
+	var names []string
+	var err error
+	if strings.TrimSpace(except) != "" {
+		if options.Except, err = parseExcept(except); err != nil {
+			return options, err
+		}
+	}
+	if strings.TrimSpace(allowMissing) != "" {
+		if names, err = parseAllowMissing(allowMissing); err != nil {
+			return options, err
+		}
+	}
+	if date = strings.TrimSpace(date); date != "" {
+		if err := ValidateDate(date); err != nil {
+			return options, fmt.Errorf("`at`: %w", err)
+		}
+		options.Date = date
+	}
+	if dm = strings.TrimSpace(dm); dm != "" {
+		if options.DM, err = parseDM(dm); err != nil {
+			return options, err
+		}
+	}
+	if contact = strings.TrimSpace(contact); contact != "" {
+		if err := validateContact(contact); err != nil {
+			return options, err
+		}
+		options.Contact = contact
+	}
+	return options, finishOptions(&options, names)
+}
+
+func parseExcept(list string) ([]Item, error) {
+	list = strings.TrimSpace(list)
+	if list == "" {
+		return nil, nil
+	}
+	items, err := ParseItems(strings.Split(list, ","))
+	if err != nil {
+		return nil, err
+	}
+	return AppendUnique(nil, items...), nil
+}
+
+func parseAllowMissing(list string) ([]string, error) {
+	var names []string
+	for _, name := range strings.Split(strings.TrimSpace(list), ",") {
+		name = strings.TrimSpace(name)
+		if name == "" || strings.IndexFunc(name, invalidNameRune) >= 0 || strings.Contains(name, ":") {
+			return nil, fmt.Errorf("`allow_missing` must list group names such as `[group1,group2]`")
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+func parseDM(value string) (bool, error) {
+	switch value {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("`dm` must be true or false")
+}
+
+func validateContact(value string) error {
+	name := strings.TrimPrefix(value, "@")
+	if !strings.HasPrefix(value, "@") || name == "" || strings.IndexFunc(name, invalidNameRune) >= 0 {
+		return fmt.Errorf("`contact` must be a Mattermost @user or @usergroup")
+	}
+	return nil
+}
+
+// finishOptions marks allowed missing groups and checks option combinations.
+func finishOptions(options *Options, allowMissing []string) error {
 	for _, name := range allowMissing {
 		found := false
 		for index, item := range options.Except {
@@ -140,13 +208,13 @@ func ParseOptions(input string) (Options, error) {
 			}
 		}
 		if !found {
-			return options, fmt.Errorf("`allow_missing` group %q must also be listed as `g:%s` in `except`", name, name)
+			return fmt.Errorf("`allow_missing` group %q must also be listed as `g:%s` in `except`", name, name)
 		}
 	}
 	if options.Contact != "" && !options.DM {
-		return options, fmt.Errorf("`contact` requires `dm:true`")
+		return fmt.Errorf("`contact` requires `dm:true`")
 	}
-	return options, nil
+	return nil
 }
 
 func splitTopLevel(input string) ([]string, error) {

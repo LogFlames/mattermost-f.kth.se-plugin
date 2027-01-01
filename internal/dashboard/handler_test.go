@@ -127,3 +127,61 @@ func TestDashboardAvailabilityDuringApply(t *testing.T) {
 		t.Fatalf("execute: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestDashboardSecretsAreNotAudited(t *testing.T) {
+	api := &dashboardTestAPI{admin: true, kv: map[string][]byte{}}
+	audited := ""
+	h := Handler{
+		API: api,
+		Build: func(context.Context, string, Input) (*Preview, *model.AppError) {
+			return &Preview{Changes: []Change{{Kind: "change"}}}, nil
+		},
+		Apply: func(context.Context, string, Input, string, *Preview) map[string]any {
+			return map[string]any{"completed": 1, SecretsResultKey: []Secret{{Label: "Password", Value: "hunter2-secret"}}}
+		},
+		Audit: func(message string) { audited += message },
+	}
+	call := func(path string, value any) *httptest.ResponseRecorder {
+		data, _ := json.Marshal(value)
+		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(data))
+		r.Header.Set("Mattermost-User-Id", "admin")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	var preview Preview
+	if err := json.Unmarshal(call("/admin/preview", Input{Action: "test", Params: map[string]string{"reason": "spam"}}).Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	w := call("/admin/execute", map[string]string{"preview_id": preview.ID})
+	if w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte("hunter2-secret")) {
+		t.Fatalf("requester did not receive the secret: %d %s", w.Code, w.Body)
+	}
+	if audited == "" || bytes.Contains([]byte(audited), []byte("hunter2-secret")) {
+		t.Fatalf("secret audited or audit missing: %q", audited)
+	}
+}
+
+func TestDashboardStatus(t *testing.T) {
+	var state ConfigState
+	_ = state.Record(nil)
+	h := Handler{API: &dashboardTestAPI{admin: true}, Status: func(context.Context) []StatusItem {
+		return []StatusItem{state.StatusItem()}
+	}}
+	r := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+	r.Header.Set("Mattermost-User-Id", "admin")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var body struct {
+		Version int          `json:"version"`
+		Items   []StatusItem `json:"items"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Version != Version || len(body.Items) != 1 || body.Items[0].Level != LevelOK {
+		t.Fatalf("status: %d %s", w.Code, w.Body)
+	}
+	api := &dashboardTestAPI{admin: false}
+	w = httptest.NewRecorder()
+	if !ServeStatus(w, r, api, func(context.Context) []StatusItem { return nil }) || w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin status: %d", w.Code)
+	}
+}

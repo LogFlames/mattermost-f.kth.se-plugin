@@ -35,6 +35,7 @@ var (
 	googleOrgUnitFPattern          = regexp.MustCompile(`(?i)^/?Teknologer[^/]*/Teknologer i F-(?:[øo0])(?:[^/]*)$`)
 	googleOrgUnitXXPattern         = regexp.MustCompile(`(?i)^/?Teknologer[^/]*/Teknologer i F-([0-9]+)(?:[^/]*)$`)
 	googleOrgUnitNumericKeyPattern = regexp.MustCompile(`(?i)^f([0-9]+)$`)
+	keycloakAuthDataPattern        = regexp.MustCompile(`^keycloak[0-9]+$`)
 )
 
 const (
@@ -245,6 +246,30 @@ func resolveGoogleOrgUnitKey(units []string, category, requested string) (string
 	return match, nil
 }
 
+// googleOrgUnitOption is an org-unit key with the unit it resolves to, if any.
+type googleOrgUnitOption struct {
+	Key      string `json:"key"`
+	Unit     string `json:"label"`
+	Category string `json:"category"`
+}
+
+// googleOrgUnitOptions lists the available org-unit keys; category is "kth"
+// for create-kth keys and "external" for create-external keys.
+func googleOrgUnitOptions(units []string) []googleOrgUnitOption {
+	options := []googleOrgUnitOption{}
+	for _, key := range googleOrgUnitKeys(units) {
+		option := googleOrgUnitOption{Key: key, Category: "kth"}
+		if key == "alumner" || key == "external" || key == "utility" {
+			option.Category = "external"
+		}
+		if unit, err := resolveGoogleOrgUnitKey(units, option.Category, key); err == nil {
+			option.Unit = unit
+		}
+		options = append(options, option)
+	}
+	return options
+}
+
 func unitLeaf(unit string) string {
 	unit = strings.Trim(unit, "/")
 	if index := strings.LastIndex(unit, "/"); index >= 0 {
@@ -344,7 +369,7 @@ func (p *Plugin) activeMigrationMattermostUser(reference string) (*model.User, e
 		return nil, err
 	}
 	if user.DeleteAt != 0 {
-		return nil, fmt.Errorf("deactivated Mattermost accounts cannot be migrated or unmigrated")
+		return nil, keycloakPrecondition("deactivated Mattermost accounts cannot be migrated or unmigrated")
 	}
 	return user, nil
 }
