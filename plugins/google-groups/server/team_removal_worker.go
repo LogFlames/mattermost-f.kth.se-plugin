@@ -65,7 +65,13 @@ func (p *Plugin) runTeamRemovals(ctx context.Context, location *time.Location, r
 		if err != nil {
 			if reported[job.ID] != err.Error() {
 				reported[job.ID] = err.Error()
-				p.reportError("Scheduled team removal paused; it will be retried", "job_id", job.ID, "team_id", job.TargetID, "error", err)
+				var missing *missingExemptGroupError
+				if errors.As(err, &missing) {
+					p.reportError("Scheduled team removal is waiting for a missing exempt Google Group: nobody is removed until it exists. Creating the group resumes the removal automatically (checked every 5 minutes); the removal expires 24 hours after its scheduled time",
+						"job_id", job.ID, "team_id", job.TargetID, "group", missing.group)
+				} else {
+					p.reportError("Scheduled team removal paused; it will be retried", "job_id", job.ID, "team_id", job.TargetID, "error", err)
+				}
 			}
 			delay = min(delay, teamRemovalRetryDelay)
 			continue
@@ -121,9 +127,22 @@ func (p *Plugin) advanceTeamRemovalBatch(ctx context.Context, id string, locatio
 		return time.Time{}, false, fmt.Errorf("invalid scheduled removal settings: %w", err)
 	}
 	step, at := scheduledmembership.Next(job.State, job.DM, applyAt, time.Now(), location)
+	// Admins are told one week before the warning time (with or without DMs)
+	// which allowed exempt groups still do not exist.
+	checkMissing := step != scheduledmembership.StepExpire && step != scheduledmembership.StepApply && teamRemovalNeedsMissingCheck(job)
+	if checkMissing {
+		if checkAt := scheduledmembership.MissingGroupCheckTime(applyAt, location); time.Now().Before(checkAt) {
+			checkMissing = false
+			if step == scheduledmembership.StepWait && checkAt.Before(at) {
+				at = checkAt
+			}
+		}
+	}
 	switch step {
 	case scheduledmembership.StepWait:
-		return at, false, nil
+		if !checkMissing {
+			return at, false, nil
+		}
 	case scheduledmembership.StepExpire:
 		return time.Time{}, false, p.finishTeamRemoval(job, "expired because it could not run within 24 hours of the scheduled time", true)
 	}
@@ -135,6 +154,37 @@ func (p *Plugin) advanceTeamRemovalBatch(ctx context.Context, id string, locatio
 		if adminEmail, err = p.teamRemovalAdminEmail(); err != nil {
 			return time.Time{}, false, err
 		}
+	}
+	if checkMissing {
+		if err := p.reportMissingExemptGroups(&job, applyAt, location, adminEmail); err != nil {
+			return time.Time{}, false, err
+		}
+		if step == scheduledmembership.StepWait {
+			return at, false, nil
+		}
+	}
+	// Exemptions are read before a phase starts so that a missing exempt group
+	// leaves the job unstarted.
+	// Postponed warnings wait for the retry time even if the group now exists.
+	if retryAt := time.UnixMilli(job.WarningRetryAt); job.WarningRetryAt != 0 && step == scheduledmembership.StepNotify && time.Now().Before(retryAt) {
+		return retryAt, false, nil
+	}
+	// A missing exempt group blocks warnings as well as removal, so that
+	// nobody is warned who may turn out to be exempt.
+	rules, _, err := p.teamRemovalRules(job, location, adminEmail, false)
+	var missingGroup *missingExemptGroupError
+	if errors.As(err, &missingGroup) && step == scheduledmembership.StepNotify {
+		return p.postponeTeamRemovalWarnings(job, missingGroup.group, applyAt, location)
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if job.MissingGroupsReported {
+		job.MissingGroupsReported = false
+		if err := p.saveScheduledMembershipJob(job); err != nil {
+			return time.Time{}, false, err
+		}
+		p.auditAt(teamRemovalAuditLevel(job), fmt.Sprintf("All exempt Google Groups of scheduled team removal `%s` (team `%s`) now exist; the scheduled warnings and removal proceed as planned.", job.ID, job.TargetID))
 	}
 	if step == scheduledmembership.StepNotify && job.State == scheduledmembership.StatePending {
 		if err := p.startTeamRemovalPhase(&job, scheduledmembership.StateNotifying, adminEmail); err != nil {
@@ -148,10 +198,6 @@ func (p *Plugin) advanceTeamRemovalBatch(ctx context.Context, id string, locatio
 		if err := p.startTeamRemovalPhase(&job, scheduledmembership.StateApplying, adminEmail); err != nil {
 			return time.Time{}, false, err
 		}
-	}
-	rules, err := p.teamRemovalRules(job, location, adminEmail)
-	if err != nil {
-		return time.Time{}, false, err
 	}
 	messages, err := p.teamRemovalMessages(job, applyAt, location)
 	if err != nil {
@@ -180,6 +226,67 @@ func (p *Plugin) advanceTeamRemovalBatch(ctx context.Context, id string, locatio
 		return time.Time{}, false, err
 	}
 	return time.Now(), true, nil
+}
+
+// postponeTeamRemovalWarnings retries warnings once, at the configured time on
+// the next day, and fails the whole removal if the group is still missing then.
+// The caller waits for the retry time, even if the group has appeared.
+func (p *Plugin) postponeTeamRemovalWarnings(job scheduledmembership.Job, group string, applyAt time.Time, location *time.Location) (time.Time, bool, error) {
+	if job.WarningRetryAt == 0 {
+		nextDay := time.Now().In(location).AddDate(0, 0, 1).Format("2006-01-02")
+		retryAt, err := scheduledmembership.ScheduledTime(nextDay, teamRemovalClock(p.getConfiguration()), location)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		job.WarningRetryAt = retryAt.UnixMilli()
+		job.MissingGroupsReported = true
+		if err := p.saveScheduledMembershipJob(job); err != nil {
+			return time.Time{}, false, err
+		}
+		p.reportError("Warnings of a scheduled team removal are postponed because an exempt Google Group does not exist. They are retried once at "+
+			teamRemovalTimeLabel(retryAt, location)+" and are not sent earlier, even if the group is created before then. If the group is still missing at that time, the whole removal is cancelled and nobody is warned or removed",
+			"job_id", job.ID, "team_id", job.TargetID, "group", group)
+		return retryAt, false, nil
+	}
+	p.reportError("A scheduled team removal was cancelled because an exempt Google Group still does not exist at the warning retry. Nobody was warned or removed; schedule the removal again once the group exists",
+		"job_id", job.ID, "team_id", job.TargetID, "group", group)
+	return time.Time{}, false, p.finishTeamRemoval(job, fmt.Sprintf("failed because exempt Google Group `%s` still did not exist when warnings were retried", group), false)
+}
+
+func teamRemovalNeedsMissingCheck(job scheduledmembership.Job) bool {
+	if job.Date == "" || job.MissingGroupsChecked || job.State != scheduledmembership.StatePending {
+		return false
+	}
+	for _, item := range job.Exemptions {
+		if item.Kind == scheduledmembership.KindGroup && item.AllowMissing {
+			return true
+		}
+	}
+	return false
+}
+
+// reportMissingExemptGroups posts a one-time report to the error channel
+// without affecting the job.
+func (p *Plugin) reportMissingExemptGroups(job *scheduledmembership.Job, applyAt time.Time, location *time.Location, adminEmail string) error {
+	_, missing, err := p.teamRemovalRules(*job, location, adminEmail, true)
+	if err != nil {
+		return err
+	}
+	for _, group := range missing {
+		var message string
+		if job.DM {
+			message = "An exempt Google Group of a scheduled team removal does not exist yet. Create it before the warnings are due (" +
+				teamRemovalTimeLabel(scheduledmembership.NoticeTime(applyAt, location), location) +
+				"). If it is still missing then, the warnings are postponed once to the next day at the configured removal time, and if it is still missing then the whole removal is cancelled. Once it exists, everything proceeds automatically"
+		} else {
+			message = "An exempt Google Group of a scheduled team removal does not exist yet. Create it before the removal (" +
+				teamRemovalTimeLabel(applyAt, location) + "): nobody is removed while it is missing, and the removal expires 24 hours after its scheduled time. Once it exists, the removal proceeds automatically"
+		}
+		p.reportError(message, "job_id", job.ID, "team_id", job.TargetID, "group", group)
+		job.MissingGroupsReported = true
+	}
+	job.MissingGroupsChecked = true
+	return p.saveScheduledMembershipJob(*job)
 }
 
 func (p *Plugin) teamRemovalCancelReason(job scheduledmembership.Job) string {

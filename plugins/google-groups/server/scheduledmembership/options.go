@@ -29,6 +29,9 @@ type Item struct {
 	Kind  string `json:"kind"`
 	Value string `json:"value"`
 	Label string `json:"label,omitempty"`
+	// AllowMissing lets a group exemption refer to a Google Group that does
+	// not exist yet; the job then waits for the group instead of failing.
+	AllowMissing bool `json:"allow_missing,omitempty"`
 }
 
 func (i Item) String() string {
@@ -37,6 +40,11 @@ func (i Item) String() string {
 		value = i.Label
 	}
 	return i.Kind + ":" + value
+}
+
+func groupLocalPart(value string) string {
+	local, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(value)), "@")
+	return local
 }
 
 type Options struct {
@@ -63,6 +71,7 @@ func ParseOptions(input string) (Options, error) {
 		return options, err
 	}
 	seen := make(map[string]bool, len(entries))
+	var allowMissing []string
 	for _, entry := range entries {
 		key, value, ok := strings.Cut(entry, ":")
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
@@ -87,6 +96,17 @@ func ParseOptions(input string) (Options, error) {
 				return options, err
 			}
 			options.Except = AppendUnique(nil, items...)
+		case "allow_missing":
+			if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+				return options, fmt.Errorf("`allow_missing` must be a list such as `[group1,group2]`")
+			}
+			for _, name := range strings.Split(strings.TrimSpace(value[1:len(value)-1]), ",") {
+				name = strings.TrimSpace(name)
+				if name == "" || strings.IndexFunc(name, invalidNameRune) >= 0 || strings.Contains(name, ":") {
+					return options, fmt.Errorf("`allow_missing` must list group names such as `[group1,group2]`")
+				}
+				allowMissing = append(allowMissing, name)
+			}
 		case "at":
 			if err := ValidateDate(value); err != nil {
 				return options, fmt.Errorf("`at`: %w", err)
@@ -108,7 +128,19 @@ func ParseOptions(input string) (Options, error) {
 			}
 			options.Contact = value
 		default:
-			return options, fmt.Errorf("unknown option %q; use except, at, dm, or contact", key)
+			return options, fmt.Errorf("unknown option %q; use except, allow_missing, at, dm, or contact", key)
+		}
+	}
+	for _, name := range allowMissing {
+		found := false
+		for index, item := range options.Except {
+			if item.Kind == KindGroup && groupLocalPart(item.Value) == groupLocalPart(name) {
+				options.Except[index].AllowMissing = true
+				found = true
+			}
+		}
+		if !found {
+			return options, fmt.Errorf("`allow_missing` group %q must also be listed as `g:%s` in `except`", name, name)
 		}
 	}
 	if options.Contact != "" && !options.DM {

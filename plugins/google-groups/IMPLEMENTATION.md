@@ -96,6 +96,21 @@ post so the original command stays visible.
   `Targets`, so renames do not change the selection. `include` only changes
   `pending` jobs, re-checked under the lock when confirmed, because each phase
   snapshots its candidates; users added later would miss the warning.
+- `allow_missing` marks `g:` exemptions (`Item.AllowMissing`) that may be absent
+  when scheduling; only a Google 404 is tolerated, and the preview treats them
+  as empty. The worker reads exemptions before starting a phase and fails
+  closed: while a group is missing no warnings or removals happen and the job
+  stays unstarted, so it expires 24 hours after its time if the group never
+  appears. Two weeks before removal (one week before the warning time, also without
+  `dm:true`) the worker reports still-missing allowed groups once to the error
+  channel (`MissingGroupsChecked`), without affecting the job. At warning time a
+  missing group blocks the warnings too, so nobody is warned who may turn out
+  to be exempt: the warnings are postponed once to the next day at the configured removal time (`WarningRetryAt`; they are not sent earlier even if the group appears,
+  with an error report), and if the group is still missing then the whole
+  removal fails and the creator is told. These reports state the retry or
+  cancellation time and are posted with the job ID; when the group appears
+  (`MissingGroupsReported`) an audit post confirms that the schedule resumes.
+  A group missing at removal time is reported once as waiting. Exemptions added later with `exclude` do not support the flag.
 - Users who left the team are skipped, not failures, including when a removal
   fails because the user left after the membership check.
 - `Next` decides the step: once the removal time is reached, unsent warnings

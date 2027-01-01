@@ -655,3 +655,155 @@ func TestTeamRemovalIncludeAddsListedUsers(t *testing.T) {
 		t.Fatalf("include on @all removal: %+v", response)
 	}
 }
+
+func TestTeamRemovalWaitsForAllowedMissingGroup(t *testing.T) {
+	p, api := newTeamRemovalTestPlugin(t)
+	groupExists := false
+	p.configuration.GoogleGroupsSyncServiceAccountKey = setupGoogleTestTransport(t, func(request *http.Request) (int, string) {
+		switch {
+		case request.URL.Host == "oauth2.googleapis.com":
+			return http.StatusOK, `{"access_token":"token","expires_in":3600}`
+		case request.URL.Path == "/admin/directory/v1/groups/future@example.org":
+			if !groupExists {
+				return http.StatusNotFound, `{}`
+			}
+			return http.StatusOK, `{"id":"future-id","email":"future@example.org"}`
+		case request.URL.Path == "/admin/directory/v1/groups/future-id/members":
+			return http.StatusOK, `{"members":[{"email":"official@example.org","type":"USER"}]}`
+		default:
+			t.Errorf("unexpected Google request: %s", request.URL)
+			return http.StatusNotFound, `{}`
+		}
+	})
+	command := func(text string) {
+		api.dialog.TriggerId = ""
+		args := &model.CommandArgs{Command: text, UserId: "admin", TeamId: "team", ChannelId: "channel", TriggerId: "trigger"}
+		if response, appErr := p.googleGroupTeamCommand(args); appErr != nil || (response != nil && response.Text != "" && api.dialog.TriggerId == "") {
+			t.Fatalf("%s: response=%+v err=%v", text, response, appErr)
+		}
+	}
+	args := &model.CommandArgs{Command: "/google group team remove @all {except:[g:future]}", UserId: "admin", TeamId: "team", ChannelId: "channel", TriggerId: "trigger"}
+	if response, _ := p.googleGroupTeamCommand(args); api.dialog.TriggerId != "" || response == nil || !strings.Contains(response.Text, "future@example.org") {
+		t.Fatalf("missing group without allow_missing must be rejected: %+v", response)
+	}
+	command("/google group team remove @all {except:[g:future],allow_missing:[future]}")
+	var plan googleGroupConfirmation
+	if err := json.Unmarshal(api.kv[googleGroupConfirmationPrefix+api.dialog.Dialog.State], &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.ScheduledJob == nil || len(plan.ScheduledJob.Exemptions) != 1 || !plan.ScheduledJob.Exemptions[0].AllowMissing {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if _, err := p.applyGoogleGroupConfirmation(plan); err != nil {
+		t.Fatal(err)
+	}
+	p.runTeamRemovals(t.Context(), stockholmLocation(t), map[string]string{})
+	stored, err := p.loadScheduledMembershipJob(plan.ScheduledJob.ID)
+	if len(api.teamRemoved) != 0 || err != nil || stored.State != scheduledmembership.StatePending {
+		t.Fatalf("missing group: removed=%v job=%+v err=%v", api.teamRemoved, stored, err)
+	}
+	groupExists = true
+	p.runTeamRemovals(t.Context(), stockholmLocation(t), map[string]string{})
+	if slices.Contains(api.teamRemoved, "official") || len(api.teamRemoved) == 0 {
+		t.Fatalf("removed = %v, want others than the exempt member", api.teamRemoved)
+	}
+}
+
+func TestTeamRemovalReportsMissingExemptGroupBeforeWarningsAndBlocksThem(t *testing.T) {
+	p, api := newTeamRemovalTestPlugin(t)
+	p.configuration.ErrorChannelID = "errors"
+	p.configuration.GoogleGroupsSyncServiceAccountKey = setupGoogleTestTransport(t, func(request *http.Request) (int, string) {
+		if request.URL.Host == "oauth2.googleapis.com" {
+			return http.StatusOK, `{"access_token":"token","expires_in":3600}`
+		}
+		return http.StatusNotFound, `{}`
+	})
+	location := stockholmLocation(t)
+	date := time.Now().In(location).AddDate(0, 0, 3).Format("2006-01-02")
+	job := scheduledmembership.Job{
+		ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam, TargetID: "team",
+		ChannelID: "channel", CreatedBy: "admin", CreatedAt: time.Now().UnixMilli(), Selector: scheduledmembership.SelectorAll,
+		Date: date, DM: true, State: scheduledmembership.StatePending,
+		Exemptions: []scheduledmembership.Item{{Kind: scheduledmembership.KindGroup, Value: "future@example.org", AllowMissing: true}},
+	}
+	if err := p.saveScheduledMembershipJob(job); err != nil {
+		t.Fatal(err)
+	}
+	groupExists := false
+	p.configuration.GoogleGroupsSyncServiceAccountKey = setupGoogleTestTransport(t, func(request *http.Request) (int, string) {
+		switch {
+		case request.URL.Host == "oauth2.googleapis.com":
+			return http.StatusOK, `{"access_token":"token","expires_in":3600}`
+		case !groupExists:
+			return http.StatusNotFound, `{}`
+		case request.URL.Path == "/admin/directory/v1/groups/future@example.org":
+			return http.StatusOK, `{"id":"future-id","email":"future@example.org"}`
+		default:
+			return http.StatusOK, `{"members":[]}`
+		}
+	})
+	p.runTeamRemovals(t.Context(), location, map[string]string{})
+	reports := 0
+	for _, post := range api.posts {
+		if post.ChannelId == "errors" && strings.Contains(post.Message, "future@example.org") {
+			reports++
+		}
+	}
+	stored, err := p.loadScheduledMembershipJob(job.ID)
+	if err != nil || reports != 2 || !stored.MissingGroupsChecked || stored.WarningRetryAt == 0 || stored.State != scheduledmembership.StatePending || len(api.dmRecipients("You will be removed")) != 0 {
+		t.Fatalf("reports=%d job=%+v err=%v; want early report, postponed warnings, and no DMs", reports, stored, err)
+	}
+	groupExists = true
+	p.runTeamRemovals(t.Context(), location, map[string]string{})
+	if len(api.dmRecipients("You will be removed")) != 0 {
+		t.Fatal("warnings must wait for the retry time even though the group exists")
+	}
+	stored.WarningRetryAt = time.Now().Add(-time.Minute).UnixMilli()
+	if err := p.saveScheduledMembershipJob(stored); err != nil {
+		t.Fatal(err)
+	}
+	p.runTeamRemovals(t.Context(), location, map[string]string{})
+	if len(api.dmRecipients("You will be removed")) == 0 {
+		t.Fatal("warnings must go out once the group exists")
+	}
+	if stored, err := p.loadScheduledMembershipJob(job.ID); err != nil || stored.MissingGroupsReported {
+		t.Fatalf("recovery should clear the missing-group report flag: %+v, %v", stored, err)
+	}
+}
+
+func TestTeamRemovalFailsWhenMissingGroupPersistsAtWarningRetry(t *testing.T) {
+	p, api := newTeamRemovalTestPlugin(t)
+	p.configuration.GoogleGroupsSyncServiceAccountKey = setupGoogleTestTransport(t, func(request *http.Request) (int, string) {
+		if request.URL.Host == "oauth2.googleapis.com" {
+			return http.StatusOK, `{"access_token":"token","expires_in":3600}`
+		}
+		return http.StatusNotFound, `{}`
+	})
+	location := stockholmLocation(t)
+	job := scheduledmembership.Job{
+		ID: model.NewId(), Action: scheduledmembership.ActionRemove, TargetType: scheduledmembership.TargetTeam, TargetID: "team",
+		ChannelID: "channel", CreatedBy: "admin", CreatedAt: time.Now().UnixMilli(), Selector: scheduledmembership.SelectorAll,
+		Date: time.Now().In(location).AddDate(0, 0, 3).Format("2006-01-02"), DM: true, State: scheduledmembership.StatePending,
+		MissingGroupsChecked: true,
+		Exemptions:           []scheduledmembership.Item{{Kind: scheduledmembership.KindGroup, Value: "future@example.org", AllowMissing: true}},
+	}
+	if err := p.saveScheduledMembershipJob(job); err != nil {
+		t.Fatal(err)
+	}
+	p.runTeamRemovals(t.Context(), location, map[string]string{})
+	stored, err := p.loadScheduledMembershipJob(job.ID)
+	if err != nil || stored.WarningRetryAt == 0 {
+		t.Fatalf("first failure should postpone warnings: %+v, %v", stored, err)
+	}
+	stored.WarningRetryAt = time.Now().Add(-time.Minute).UnixMilli()
+	if err := p.saveScheduledMembershipJob(stored); err != nil {
+		t.Fatal(err)
+	}
+	p.runTeamRemovals(t.Context(), location, map[string]string{})
+	if _, err := p.loadScheduledMembershipJob(job.ID); err == nil {
+		t.Fatal("the removal should fail entirely after the retry")
+	}
+	if len(api.teamRemoved) != 0 || len(api.dmRecipients("You will be removed")) != 0 || len(api.dmRecipients("failed")) != 1 {
+		t.Fatalf("removed=%v; nobody may be warned or removed, and the creator is told", api.teamRemoved)
+	}
+}

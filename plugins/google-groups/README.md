@@ -50,6 +50,7 @@ are skipped. Run `/google group team remove --admin` for the full help.
 | Option | Effect |
 |---|---|
 | `except:[g:<group>,u:<username>,mm_createat_after:YYYY-MM-DD,g_creationtime_after:YYYY-MM-DD]` | Keep Google Group members (including nested), a user, or accounts created in Mattermost or Google on or after the date. |
+| `allow_missing:[<group>,...]` | Lets the listed `g:` exemption groups not exist yet. Two weeks before removal, missing groups are reported to the error channel. If one is still missing when warnings are due, they are postponed once to the next day at the configured removal time (even if the group is created sooner); if it is still missing then, the whole removal fails. Other groups must exist. |
 | `at:YYYY-MM-DD` | Remove at **Scheduled team removal time** (Stockholm) on that date. |
 | `dm:true` | DM users one week before removal (immediately if sooner) and after removal. |
 | `contact:@user` or `contact:@usergroup` | Who the DMs refer to; defaults to the creator. Requires `dm:true`. |

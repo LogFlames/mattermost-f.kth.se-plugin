@@ -51,6 +51,7 @@ func teamRemovalAdminUsage() string {
 		"",
 		"Options (comma-separated inside braces, all optional):",
 		"- `except:[ITEM,...]` keeps matching users. Items: `g:GROUP` (Google Group members, including nested groups), `u:USERNAME`, `mm_createat_after:YYYY-MM-DD` (Mattermost accounts created on or after the date), `g_creationtime_after:YYYY-MM-DD` (Google accounts created on or after the date).",
+		"- `allow_missing:[GROUP,...]` lets the listed `g:` exemption groups not exist yet. If one is still missing when warnings are due, they are postponed once to the next day at the configured removal time (even if the group is created sooner) and the whole removal fails if it is still missing then. Other groups must exist when you run the command.",
 		"- `at:YYYY-MM-DD` removes at the configured time (Stockholm time) on that date instead of now.",
 		"- `dm:true` sends a direct message one week before removal (immediately if sooner) and another after removal.",
 		"- `contact:@USERNAME` or `contact:@USER_GROUP` is who the messages direct users to. Requires `dm:true`; defaults to you.",
@@ -119,6 +120,8 @@ type teamRemovalEstimate struct {
 	Unknown []string
 	// Skipped lists selected users that are not removable team members.
 	Skipped []string
+	// MissingGroups are allowed exempt groups that do not exist yet.
+	MissingGroups []string
 }
 
 func (p *Plugin) teamRemovalCreateCommand(args *model.CommandArgs, fields []string) (*model.CommandResponse, *model.AppError) {
@@ -241,10 +244,11 @@ func (p *Plugin) teamRemovalCreateCommand(args *model.CommandArgs, fields []stri
 // removal ran now, including Google account creation times.
 func (p *Plugin) teamRemovalEstimate(job scheduledmembership.Job, location *time.Location, adminEmail string) (teamRemovalEstimate, error) {
 	var estimate teamRemovalEstimate
-	rules, err := p.teamRemovalRules(job, location, adminEmail)
+	rules, missing, err := p.teamRemovalRules(job, location, adminEmail, true)
 	if err != nil {
 		return estimate, err
 	}
+	estimate.MissingGroups = missing
 	candidates, err := p.teamRemovalCandidates(job, adminEmail)
 	if err != nil {
 		return estimate, err
@@ -339,6 +343,9 @@ func teamRemovalEstimateLines(estimate teamRemovalEstimate) []string {
 	}
 	if len(estimate.Skipped) > 0 {
 		lines = append(lines, "", fmt.Sprintf("**%d** listed users are skipped because they are not team members, are bots or deactivated, or are you:", len(estimate.Skipped)), teamRemovalPreviewList(estimate.Skipped))
+	}
+	if len(estimate.MissingGroups) > 0 {
+		lines = append(lines, "", "These exempt Google Groups do not exist yet and protect nobody in this estimate: "+teamRemovalPreviewList(estimate.MissingGroups)+". The removal waits until they exist and expires if they do not exist by the removal time.")
 	}
 	return append(lines, "", "Membership and exemptions are re-evaluated when the removal runs.")
 }

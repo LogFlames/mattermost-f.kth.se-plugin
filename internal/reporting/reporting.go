@@ -57,7 +57,7 @@ func (r *Reporter) Error(api plugin.API, botID, channelID, operation string, fie
 			continue
 		}
 		switch name {
-		case "user_id", "team_id", "channel_id", "post_id", "root_id", "usergroup", "group", "email":
+		case "user_id", "team_id", "channel_id", "post_id", "root_id", "job_id", "usergroup", "group", "email":
 			if value, ok := fields[i+1].(string); ok && safeIdentifier(value) {
 				details = append(details, fmt.Sprintf("%s: `%s`", name, value))
 			}

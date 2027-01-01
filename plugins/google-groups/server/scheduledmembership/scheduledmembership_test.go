@@ -55,6 +55,22 @@ func TestParseOptions(t *testing.T) {
 	}
 }
 
+func TestParseOptionsAllowMissing(t *testing.T) {
+	options, err := ParseOptions("{allow_missing:[year-28@example.org],except:[g:year-28,g:board]}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Item{{Kind: KindGroup, Value: "year-28", AllowMissing: true}, {Kind: KindGroup, Value: "board"}}
+	if len(options.Except) != 2 || options.Except[0] != want[0] || options.Except[1] != want[1] {
+		t.Fatalf("exemptions = %+v, want %+v", options.Except, want)
+	}
+	for _, input := range []string{"{allow_missing:[year-28]}", "{allow_missing:[board],except:[u:board]}", "{allow_missing:board,except:[g:board]}"} {
+		if _, err := ParseOptions(input); err == nil {
+			t.Errorf("ParseOptions(%q) succeeded", input)
+		}
+	}
+}
+
 func TestParseUsernames(t *testing.T) {
 	names, err := ParseUsernames("@Alice, @bob  @alice,@carol.d @users")
 	if err != nil || strings.Join(names, " ") != "alice bob carol.d users" {

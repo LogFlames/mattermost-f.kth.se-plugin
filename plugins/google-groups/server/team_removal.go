@@ -184,9 +184,29 @@ func (p *Plugin) googleGroupUserEmails(groupEmail, adminEmail string) (map[strin
 	return emails, nil
 }
 
+// missingExemptGroupError reports an allowed exempt group that does not exist.
+type missingExemptGroupError struct {
+	group string
+	err   error
+}
+
+func (e *missingExemptGroupError) Error() string {
+	return fmt.Sprintf("exempt Google Group %q does not exist yet: %v", e.group, e.err)
+}
+
+func (e *missingExemptGroupError) Unwrap() error { return e.err }
+
+func googleGroupMissing(err error) bool {
+	var apiErr *googlehttp.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
+}
+
 // teamRemovalRules loads exemptions. Group reads use the delegated
-// administrator; a failed read is returned so that nobody is removed.
-func (p *Plugin) teamRemovalRules(job scheduledmembership.Job, location *time.Location, adminEmail string) (scheduledmembership.Rules, error) {
+// administrator; a failed read is returned so that nobody is removed. With
+// preview, allowed missing groups are skipped and returned instead, because the
+// worker must wait for them.
+func (p *Plugin) teamRemovalRules(job scheduledmembership.Job, location *time.Location, adminEmail string, preview bool) (scheduledmembership.Rules, []string, error) {
+	var missing []string
 	rules := scheduledmembership.Rules{
 		UserIDs:           map[string]bool{job.CreatedBy: true},
 		GroupMemberEmails: map[string]bool{},
@@ -200,21 +220,28 @@ func (p *Plugin) teamRemovalRules(job scheduledmembership.Job, location *time.Lo
 			rules.UserIDs[item.Value] = true
 		case scheduledmembership.KindGroup:
 			emails, err := p.googleGroupUserEmails(item.Value, adminEmail)
+			if preview && item.AllowMissing && googleGroupMissing(err) {
+				missing = append(missing, item.Value)
+				continue
+			}
+			if item.AllowMissing && googleGroupMissing(err) {
+				return rules, missing, &missingExemptGroupError{group: item.Value, err: err}
+			}
 			if err != nil {
-				return rules, fmt.Errorf("read exempt Google Group %q: %w", item.Value, err)
+				return rules, missing, fmt.Errorf("read exempt Google Group %q: %w", item.Value, err)
 			}
 			for email := range emails {
 				rules.GroupMemberEmails[email] = true
 			}
 		case scheduledmembership.KindMattermostCreatedAt, scheduledmembership.KindGoogleCreationTime:
 			if err := rules.AddDate(item.Kind, item.Value, location); err != nil {
-				return rules, err
+				return rules, missing, err
 			}
 		default:
-			return rules, fmt.Errorf("unknown exemption %q", item.Kind)
+			return rules, missing, fmt.Errorf("unknown exemption %q", item.Kind)
 		}
 	}
-	return rules, nil
+	return rules, missing, nil
 }
 
 // googleAccountCreationTime returns false if the account does not exist.
@@ -442,7 +469,7 @@ func (p *Plugin) resolveTeamRemovalItems(items []scheduledmembership.Item, admin
 			if err != nil {
 				return nil, err
 			}
-			if _, err := p.googleGroupUserEmails(groupEmail, adminEmail); err != nil {
+			if _, err := p.googleGroupUserEmails(groupEmail, adminEmail); err != nil && !(item.AllowMissing && googleGroupMissing(err)) {
 				return nil, fmt.Errorf("could not read Google Group %q: %s", groupEmail, googleUserFacingError(err))
 			}
 			item.Value = groupEmail
@@ -521,7 +548,11 @@ func teamRemovalExemptionLabels(items []scheduledmembership.Item) string {
 	}
 	labels := make([]string, 0, len(items))
 	for _, item := range items {
-		labels = append(labels, "`"+strings.ReplaceAll(item.String(), "`", "'")+"`")
+		label := "`" + strings.ReplaceAll(item.String(), "`", "'") + "`"
+		if item.AllowMissing {
+			label += " (may not exist yet)"
+		}
+		labels = append(labels, label)
 	}
 	return strings.Join(labels, ", ")
 }
