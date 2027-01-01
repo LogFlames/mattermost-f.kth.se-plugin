@@ -11,8 +11,10 @@ shared `internal/dashboard` handler, which checks `PermissionManageSystem`, buil
 deterministic preview, stores it briefly, rebuilds it on execute and compares
 fingerprints, then audits and reports the result. The dashboard imports owner
 manifests to address their plugin IDs and checks each owner's advertised
-capabilities, so mismatched versions show as incompatible. No bot or
-credentials are owned by this dashboard.
+capabilities before showing any of its actions. Only nonempty owner categories
+are rendered, and the first action in General is selected by default (or the
+first available action if General is empty). No bot or credentials are owned
+by this dashboard.
 
 Currently available actions are category sync, per-user international-student
 onboarding re-runs, setting and unsetting default channels, adding team

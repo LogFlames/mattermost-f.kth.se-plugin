@@ -10,7 +10,9 @@ export default `
 .fkth-admin .admin-muted, .fkth-admin small {color: rgba(var(--center-channel-color-rgb, 40,52,73), .7);}
 .fkth-admin .admin-badge {font-size: 12px; padding: 5px 10px; border: 1px solid rgba(var(--center-channel-color-rgb, 40,52,73), .18); border-radius: 20px; white-space: nowrap;}
 .fkth-admin .admin-layout {display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 28px; align-items: start;}
-.fkth-admin nav {display: grid; gap: 6px;}
+.fkth-admin nav {display: grid; gap: 16px;}
+.fkth-admin nav section {display: grid; gap: 6px;}
+.fkth-admin nav h2 {padding: 0 12px; font-size: 13px;}
 .fkth-admin button, .fkth-admin input, .fkth-admin select {font: inherit;}
 .fkth-admin button {border: 1px solid rgba(var(--center-channel-color-rgb, 40,52,73), .22); border-radius: 4px; background: var(--center-channel-bg, #fff); color: inherit; padding: 8px 14px; min-height: 40px; cursor: pointer;}
 .fkth-admin nav button {text-align: left; border-color: transparent; padding: 12px;}

@@ -27,8 +27,34 @@ const actions = [
     {id: 'digest_test', capability: 'digest_test', owner: digestManifest, access: 'system', family: 'digest', fields: [], previewRoute: 'digest-preview', applyRoute: 'digest-publish', label: 'Test digest', command: 'Dagblad', description: 'Generate a test digest without advancing scheduled coverage. Generation can take a few minutes and uses Mistral tokens, so it has a nonzero cost.'},
     {id: 'digest_clear_coverage', capability: 'digest_clear_coverage', owner: digestManifest, access: 'system', family: 'digest', fields: [], previewRoute: null, applyRoute: 'digest-clear-state', label: 'Clear digest coverage', command: 'Dagblad', description: 'Reset daily and weekly coverage for all teams using their configured initial look-back periods. Pending digest work is never cleared.'},
 ];
-const actionOwners = [...new Map(actions.map((entry) => [entry.owner.id, entry.owner])).values()];
+const actionCategories = [
+    {owner: generalManifest, label: 'General'},
+    {owner: defaultChannelsManifest, label: 'Default channels'},
+    {owner: keycloakManifest, label: 'Keycloak'},
+    {owner: digestManifest, label: 'Dagblad'},
+];
 const pageSize = 25;
+
+async function loadActionCategory(client, category) {
+    const {owner} = category;
+    try {
+        const capabilities = await client.doFetch(`${client.getUrl()}/plugins/${owner.id}/admin/capabilities`, {method: 'get'});
+        if (capabilities?.version !== 1) {
+            return null;
+        }
+        if (!Array.isArray(capabilities.actions)) {
+            throw new Error('Invalid dashboard capabilities.');
+        }
+        const advertised = actions.filter((entry) => entry.owner.id === owner.id && capabilities.actions.includes(entry.capability));
+        return advertised.length ? {...category, actions: advertised} : null;
+    } catch (err) {
+        if (![404, 503].includes(err?.status_code)) {
+            // eslint-disable-next-line no-console
+            console.warn(`Could not load dashboard capabilities for ${owner.name}.`, err);
+        }
+        return null;
+    }
+}
 
 export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const client = useMemo(() => {
@@ -36,19 +62,18 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         instance.setUrl(siteURL.replace(/\/$/, ''));
         return instance;
     }, [siteURL]);
-    const [input, setInput] = useState({action: 'categories', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: '', name: ''});
-    const action = actions.find((entry) => entry.id === input.action);
-    const owner = action.owner;
+    const [input, setInput] = useState({action: '', team_id: '', channel_id: '', email: '', username: '', first_name: '', last_name: '', name: ''});
+    const [visibleCategories, setVisibleCategories] = useState(null);
+    const action = visibleCategories?.flatMap((category) => category.actions).find((entry) => entry.id === input.action);
+    const owner = action?.owner;
     const internationalOnboarding = input.action === 'international_onboarding';
-    const digest = action.family === 'digest' && input.action === 'digest_test';
+    const digest = input.action === 'digest_test';
     const digestClear = input.action === 'digest_clear_coverage';
-    const digestAction = action.family === 'digest';
-    const baseURL = `${client.getUrl()}/plugins/${owner.id}/admin`;
+    const digestAction = action?.family === 'digest';
+    const baseURL = owner ? `${client.getUrl()}/plugins/${owner.id}/admin` : '';
     const [options, setOptions] = useState({teams: [], channels: [], system_admin: false});
     const [loading, setLoading] = useState(true);
     const [available, setAvailable] = useState(false);
-    const [supportedActions, setSupportedActions] = useState([]);
-    const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
     const [preview, setPreview] = useState(null);
@@ -73,34 +98,28 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
 
     useEffect(() => {
         let active = true;
-        if (!currentUserID || !systemAdmin) {
-            setSupportedActions([]);
-            setCapabilitiesLoaded(true);
-            return () => {
-                active = false;
-            };
-        }
-        setCapabilitiesLoaded(false);
-        Promise.all(actionOwners.map(async (plugin) => {
-            try {
-                const capabilities = await client.doFetch(`${client.getUrl()}/plugins/${plugin.id}/admin/capabilities`, {method: 'get'});
-                if (capabilities.version !== 1 || !Array.isArray(capabilities.actions)) {
-                    return [];
-                }
-                return capabilities.actions;
-            } catch {
-                return [];
-            }
-        })).then((capabilities) => {
+        setVisibleCategories(null);
+        async function loadCategories() {
+            const categories = await Promise.all(actionCategories.map((category) => loadActionCategory(client, category)));
             if (active) {
-                setSupportedActions(capabilities.flat());
-                setCapabilitiesLoaded(true);
+                const visible = categories.filter(Boolean);
+                const availableIDs = visible.flatMap((category) => category.actions).map((entry) => entry.id);
+                setInput((value) => {
+                    if (availableIDs.includes(value.action)) {
+                        return value;
+                    }
+                    return {...value, action: availableIDs[0] || '', channel_id: ''};
+                });
+                setVisibleCategories(visible);
             }
-        });
+        }
+        if (currentUserID && systemAdmin) {
+            loadCategories();
+        }
         return () => {
             active = false;
         };
-    }, [client, currentUserID, systemAdmin]);
+    }, [client, siteURL, currentUserID, systemAdmin]);
 
     useEffect(() => {
         generation.current += 1;
@@ -112,39 +131,25 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
         setSearchResults(null);
         setDigestPreview(null);
         setBusy('');
+        setError('');
         return () => {
             generation.current += 1;
         };
-    }, [currentUserID, systemAdmin]);
+    }, [siteURL, currentUserID, systemAdmin]);
 
     useEffect(() => {
         let active = true;
-        if (!currentUserID || !systemAdmin) {
-            setLoading(false);
-            return () => {
-                active = false;
-            };
-        }
-        if (!capabilitiesLoaded) {
-            setLoading(true);
+        if (!currentUserID || !systemAdmin || !action) {
             return () => {
                 active = false;
             };
         }
         setLoading(true);
         setAvailable(false);
-        if (!supportedActions.includes(action.capability)) {
-            setError(`${owner.name} is unavailable or incompatible: The feature plugin does not support this dashboard action.`);
-            setOptions({teams: [], channels: [], system_admin: false});
-            setAvailable(false);
-            setLoading(false);
-            return () => {
-                active = false;
-            };
-        }
         const optionsURL = `${baseURL}/options${digestAction ? '' : `?team_id=${encodeURIComponent(input.team_id)}`}`;
-        client.doFetch(optionsURL, {method: 'get'}).
-            then((data) => {
+        async function loadOptions() {
+            try {
+                const data = await client.doFetch(optionsURL, {method: 'get'});
                 if (active) {
                     if (!Array.isArray(data.teams) || !Array.isArray(data.channels)) {
                         throw new Error('The feature plugin returned invalid options.');
@@ -157,22 +162,22 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                         setInput((value) => ({...value, team_id: data.teams[0].id}));
                     }
                 }
-            }).
-            catch((err) => {
+            } catch (err) {
                 if (active) {
                     setOptions({teams: [], channels: [], system_admin: false});
                     setError(`${owner.name} is unavailable or incompatible: ${err.message || 'Could not load available actions.'}`);
                 }
-            }).
-            finally(() => {
+            } finally {
                 if (active) {
                     setLoading(false);
                 }
-            });
+            }
+        }
+        loadOptions();
         return () => {
             active = false;
         };
-    }, [client, currentUserID, systemAdmin, capabilitiesLoaded, supportedActions, action, owner.name, baseURL, input.action, input.team_id, digestAction, refresh]);
+    }, [client, currentUserID, systemAdmin, action, owner, baseURL, input.team_id, digestAction, refresh]);
 
     useEffect(() => {
         const timer = preview || digestPreview ? setInterval(() => setNow(Date.now()), 1000) : null;
@@ -354,10 +359,10 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
     const account = input.action === 'keycloak_new_user';
     const inspect = input.action === 'keycloak_inspect';
     const team = options.teams.find((entry) => entry.id === input.team_id);
-    const permitted = action.access === 'system' ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
-    const needsUser = action.fields.includes('username');
-    const needsChannel = action.fields.includes('channel');
-    const needsName = action.fields.includes('name');
+    const permitted = action?.access === 'system' ? options.system_admin : input.action === 'mass_add' || (team && team.can_manage);
+    const needsUser = action?.fields.includes('username');
+    const needsChannel = action?.fields.includes('channel');
+    const needsName = action?.fields.includes('name');
     const postSearch = input.action === 'post_search';
     const townSquare = options.channels.find((entry) => entry.built_in);
     const channels = options.channels.filter((entry) => {
@@ -419,20 +424,31 @@ export function AdminPage({siteURL = '', currentUserID, systemAdmin = false}) {
                 </header>
                 {!currentUserID && <p role='alert'>{'Sign in to use the admin dashboard.'}</p>}
                 {currentUserID && !systemAdmin && <p role='alert'>{'Only system admins can access the admin dashboard.'}</p>}
-                {currentUserID && systemAdmin && (
+                {currentUserID && systemAdmin && !action && (
+                    <p role='status'>{visibleCategories ? 'No administrative actions are available.' : 'Loading administrative actions…'}</p>
+                )}
+                {currentUserID && systemAdmin && action && (
                     <div className='admin-layout'>
                         <nav aria-label='Administrative actions'>
-                            {actions.filter((entry) => supportedActions.includes(entry.capability)).map((entry) => (
-                                <button
-                                    key={entry.id}
-                                    type='button'
-                                    aria-pressed={input.action === entry.id}
-                                    disabled={Boolean(busy)}
-                                    onClick={() => changeInput({action: entry.id, channel_id: ''})}
+                            {visibleCategories.map((category) => (
+                                <section
+                                    key={category.owner.id}
+                                    aria-label={category.label}
                                 >
-                                    <span>{entry.label}</span>
-                                    <small>{entry.command}</small>
-                                </button>
+                                    <h2>{category.label}</h2>
+                                    {category.actions.map((entry) => (
+                                        <button
+                                            key={entry.id}
+                                            type='button'
+                                            aria-pressed={input.action === entry.id}
+                                            disabled={Boolean(busy)}
+                                            onClick={() => changeInput({action: entry.id, channel_id: ''})}
+                                        >
+                                            <span>{entry.label}</span>
+                                            <small>{entry.command}</small>
+                                        </button>
+                                    ))}
+                                </section>
                             ))}
                         </nav>
                         <div className='admin-workspace'>

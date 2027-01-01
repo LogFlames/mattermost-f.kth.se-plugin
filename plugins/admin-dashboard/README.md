@@ -14,9 +14,9 @@ applied, audited, and reported by the plugin that owns it.
 3. Open **Admin dashboard** from this plugin's System Console page.
 
 Only users with the **Manage system** permission (system admins) can use the
-dashboard. Actions whose owner plugin is missing, disabled, or a different
-version are shown as unavailable; update the dashboard and owner bundles
-together.
+dashboard. Actions are grouped by plugin, starting with General when it has
+available actions. Disabled actions and actions from stopped, missing, or
+incompatible plugins are hidden, along with any empty categories.
 
 ## Actions
 

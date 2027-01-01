@@ -29,6 +29,13 @@ let request;
 let preview;
 let applyResult;
 
+const ownerActions = {
+    general: ['mass_add', 'post_search', 'town_square_switch', 'team_rename'],
+    'default-channels': ['categories', 'default_set', 'default_unset'],
+    keycloak: ['international_onboarding', 'keycloak_new_user', 'keycloak_inspect'],
+    digest: ['digest_test', 'digest_clear_coverage'],
+};
+
 function button(text, scope = '') {
     return Array.from(container.querySelectorAll(`${scope} button`)).find((entry) => entry.textContent.startsWith(text));
 }
@@ -44,6 +51,18 @@ async function generate() {
     await act(async () => fireEvent.submit(container.querySelector('form')));
 }
 
+async function openDashboard() {
+    await act(async () => {
+        render(
+            <AdminPage
+                currentUserID='admin'
+                systemAdmin={true}
+            />,
+            container,
+        );
+    });
+}
+
 beforeEach(async () => {
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -57,7 +76,8 @@ beforeEach(async () => {
     applyResult = {completed: 0, queued: 26, failed: 0, message: 'Reviewed category moves queued in the background.'};
     request = jest.fn(async (url) => {
         if (url.endsWith('/capabilities')) {
-            return {version: 1, actions: ['categories', 'international_onboarding', 'default_set', 'default_unset', 'mass_add', 'keycloak_new_user', 'keycloak_inspect', 'digest_test', 'digest_clear_coverage', 'post_search', 'town_square_switch', 'team_rename']};
+            const owner = url.match(/\.([^./]+)\/admin\/capabilities$/)[1];
+            return {version: 1, actions: ownerActions[owner]};
         }
         if (url.includes('/options')) {
             return {system_admin: true, teams: [{id: 'team', name: 'Fysiksektionen', can_manage: true}], channels: [{id: 'news', name: 'News', category: 'Reception', can_add: true, is_default: false}]};
@@ -70,16 +90,7 @@ beforeEach(async () => {
     Client4.setUrl.mockReset();
     Client4.getUrl.mockReturnValue('');
     Client4.doFetch.mockImplementation(request);
-    await act(async () => {
-        render(
-            <AdminPage
-                currentUserID='admin'
-                systemAdmin={true}
-            />,
-            container,
-        );
-        await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await openDashboard();
 });
 
 afterEach(() => {
@@ -90,6 +101,7 @@ afterEach(() => {
 });
 
 it('hides the dashboard and discards reviewed changes when system admin access is removed', async () => {
+    await act(async () => button('Sync categories').click());
     await generate();
     expect(request.mock.calls.find(([url]) => url.endsWith('/preview'))[0]).toContain('/plugins/se.fysiksektionen.mattermost.default-channels/admin/');
     expect(container.querySelector('[aria-label="Change preview"]')).not.toBe(null);
@@ -121,6 +133,7 @@ it('hides the dashboard and discards reviewed changes when system admin access i
 });
 
 it('requires explicit review, supports paging and search, and clears the preview after a scope edit', async () => {
+    await act(async () => button('Sync categories').click());
     await generate();
     expect(container.querySelectorAll('tbody tr')).toHaveLength(25);
     expect(button('Apply reviewed').disabled).toBe(true);
@@ -145,6 +158,7 @@ it('requires explicit review, supports paging and search, and clears the preview
 });
 
 it('reports inline actions as completed instead of merely accepted', async () => {
+    await act(async () => button('Sync categories').click());
     applyResult = {completed: 1, queued: 0, failed: 0, message: 'International channel synchronization completed.'};
     await generate();
     act(() => container.querySelector('input[type=checkbox]').click());
@@ -155,6 +169,7 @@ it('reports inline actions as completed instead of merely accepted', async () =>
 });
 
 it('does not allow expired previews or hide a stale-state rejection', async () => {
+    await act(async () => button('Sync categories').click());
     preview.expires_at = Date.now() - 1000;
     await generate();
     expect(button('Apply reviewed').disabled).toBe(true);
@@ -190,7 +205,7 @@ it('asks for a temporary password only after previewing a Keycloak account', asy
     expect(container.textContent).not.toContain('temporary-test-password');
 });
 
-it('disables actions when their owner is unavailable or incompatible', async () => {
+it('disables the selected form when its owner returns invalid options', async () => {
     request.mockImplementationOnce(async () => ({version: 2, actions: []}));
     await act(async () => button('Re-run international onboarding').click());
     expect(container.querySelector('[role=alert]').textContent).toContain('unavailable or incompatible');
@@ -198,35 +213,53 @@ it('disables actions when their owner is unavailable or incompatible', async () 
     expect(request.mock.calls.some(([url]) => url.includes('/plugins/se.fysiksektionen.mattermost.keycloak/admin/capabilities'))).toBe(true);
 });
 
-it('shows only actions advertised by their owning plugins', async () => {
+it('groups actions by plugin and selects General by default', () => {
+    const categories = Array.from(container.querySelectorAll('nav section'), (section) => section.getAttribute('aria-label'));
+    expect(categories).toEqual(['General', 'Default channels', 'Keycloak', 'Dagblad']);
+    expect(button('Add team members', 'nav [aria-label="General"]').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Sync categories', 'nav [aria-label="Default channels"]')).toBeDefined();
+    expect(button('Inspect Keycloak account', 'nav [aria-label="Keycloak"]')).toBeDefined();
+    expect(button('Test digest', 'nav [aria-label="Dagblad"]')).toBeDefined();
+    expect(container.querySelector('form h2').textContent).toBe('Add team members');
+});
+
+it('shows only actions advertised by their owning plugins and skips empty categories', async () => {
     act(() => unmount(container));
+    request.mockClear();
     request.mockImplementation(async (url) => {
         if (url.includes('.default-channels/admin/capabilities')) {
-            return {version: 1, actions: ['categories', 'default_set', 'default_unset']};
+            return {version: 1, actions: ['categories', 'mass_add']};
         }
         if (url.includes('.keycloak/admin/capabilities')) {
-            return {version: 1, actions: ['international_onboarding']};
+            return {version: 2, actions: ['international_onboarding']};
+        }
+        if (url.includes('.digest/admin/capabilities')) {
+            throw Object.assign(new Error('Plugin not found'), {status_code: 404});
         }
         if (url.endsWith('/capabilities')) {
             return {version: 1, actions: []};
         }
         return {system_admin: true, teams: [], channels: []};
     });
-    await act(async () => {
-        render(
-            <AdminPage
-                currentUserID='admin'
-                systemAdmin={true}
-            />,
-            container,
-        );
-        await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    const nav = container.querySelector('nav');
-    expect(nav.textContent).toContain('Sync categories');
-    expect(nav.textContent).toContain('Re-run international onboarding');
-    expect(nav.textContent).not.toContain('Test digest');
-    expect(nav.textContent).not.toContain('Add team members');
+    await openDashboard();
+    const categories = Array.from(container.querySelectorAll('nav section'), (section) => section.getAttribute('aria-label'));
+    expect(categories).toEqual(['Default channels']);
+    expect(container.querySelectorAll('nav button')).toHaveLength(1);
+    expect(button('Sync categories', 'nav').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('form h2').textContent).toBe('Sync categories');
+    expect(request.mock.calls.filter(([url]) => url.includes('/options')).map(([url]) => url)).toEqual([
+        '/plugins/se.fysiksektionen.mattermost.default-channels/admin/options?team_id=',
+    ]);
+});
+
+it('shows no action navigation or form when no actions are available', async () => {
+    act(() => unmount(container));
+    request.mockClear();
+    request.mockRejectedValue(Object.assign(new Error('Feature disabled'), {status_code: 503}));
+    await openDashboard();
+    expect(container.querySelector('nav, form')).toBe(null);
+    expect(container.querySelector('[role=status]').textContent).toContain('No administrative actions');
+    expect(request.mock.calls.every(([url]) => url.endsWith('/capabilities'))).toBe(true);
 });
 
 it('re-runs international onboarding for one user through the Keycloak plugin', async () => {
